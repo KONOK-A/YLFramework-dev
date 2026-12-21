@@ -23,6 +23,10 @@ namespace YLFramework.Editor.Mission
         internal event Action Applied;
         internal Func<bool> MayApply { get; set; }
 
+        /// <summary>创建条件参数选择树，单击有效行时应用到目标条件。</summary>
+        /// <param name="state">参数列表的滚动和选择状态。</param>
+        /// <param name="controller">提供候选参数的任务配表。</param>
+        /// <param name="condition">供树读写的条件元素，调用方须保持其有效。</param>
         public ParamPopupTreeView(ParameterState state, MissionsConfig controller, SerializedProperty condition) : base(state)
         {
             _config = controller;
@@ -31,6 +35,8 @@ namespace YLFramework.Editor.Mission
             rowHeight = 22;
         }
 
+        /// <summary>按源参数列表的位置建立搜索行。</summary>
+        /// <returns>包含所有非空参数行的隐藏根节点。</returns>
         protected override ParameterRow BuildRoot()
         {
             _rows.Clear();
@@ -52,6 +58,8 @@ namespace YLFramework.Editor.Mission
             return root;
         }
 
+        /// <summary>将参数名称写入条件，布尔参数默认比较相等，数值参数默认比较大于。</summary>
+        /// <param name="id">建树时的参数列表下标。对应参数已移除或目标失效时跳过。</param>
         protected override void SingleClickedItem(int id)
         {
             if (!_config || !_rows.TryGetValue(id, out var parameter) || !_config.parameters.Contains(parameter) ||
@@ -74,6 +82,8 @@ namespace YLFramework.Editor.Mission
             Applied?.Invoke();
         }
 
+        /// <summary>显示参数名和类型，标记目标条件正在使用的名称。</summary>
+        /// <param name="args">需要绘制的行和显示范围。</param>
         protected override void RowGUI(RowGUIArgs args)
         {
             if (!_rows.TryGetValue(args.item.id, out var parameter))
@@ -107,6 +117,10 @@ namespace YLFramework.Editor.Mission
         private SearchField _searchField;
         private ParamPopupTreeView _paramTree;
 
+        /// <summary>为指定条件创建参数选择弹窗，建立独立的序列化对象供后续事件使用。</summary>
+        /// <param name="width">弹窗的 GUI 宽度。</param>
+        /// <param name="controller">提供候选参数的任务配表。</param>
+        /// <param name="condition">任务定义中要编辑的条件数组元素。</param>
         public SelectParamPopWindow(float width, MissionsConfig controller, SerializedProperty condition)
         {
             _width = width;
@@ -115,6 +129,7 @@ namespace YLFramework.Editor.Mission
             _owner = new SerializedObject(_mission);
             _condition = _owner.FindProperty(condition.propertyPath);
             _sourceWindow = EditorWindow.focusedWindow;
+            // 数组重排后同一路径可能指向另一条条件。记下原对象，绘制和提交前都要核对。
             string path = condition.propertyPath;
             const string prefix = "conditions.Array.data[";
             if (path.StartsWith(prefix, StringComparison.Ordinal) && path.EndsWith("]", StringComparison.Ordinal) &&
@@ -126,8 +141,12 @@ namespace YLFramework.Editor.Mission
             }
         }
 
+        /// <summary>取得参数选择弹窗的大小。</summary>
+        /// <returns>创建时指定的宽度和固定的 240 GUI 单位高度。</returns>
         public override Vector2 GetWindowSize() => new Vector2(_width, 240);
 
+        /// <summary>绘制搜索和选择树。原条件失效或在列表中被替换时关闭弹窗。</summary>
+        /// <param name="rect">弹窗的内容区域。</param>
         public override void OnGUI(Rect rect)
         {
             if (!CanApply())
@@ -179,6 +198,7 @@ namespace YLFramework.Editor.Mission
                 (!_mission.parent || _mission.parent == _controller);
         }
 
+        /// <summary>弹窗关闭时释放独立创建的条件属性和序列化包装。</summary>
         public override void OnClose()
         {
             _condition?.Dispose();

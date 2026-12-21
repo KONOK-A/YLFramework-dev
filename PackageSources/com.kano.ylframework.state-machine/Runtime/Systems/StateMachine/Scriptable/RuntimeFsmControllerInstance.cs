@@ -9,6 +9,8 @@ namespace YLFramework.StateMachine
     /// <summary>
     /// 一层配置的运行时执行实例，拥有配置克隆、状态脚本、参数、过渡和 Trigger 队列。
     /// </summary>
+    /// <remarks>通常由 <see cref="FsmController"/> 创建和驱动。直接构造时不会登记到宿主，调用方须自行启动、推进和释放。
+    /// 参数按名称哈希与类型匹配，未命中时忽略写入。启动前可以设置参数，运行中改值可同步切换状态。</remarks>
     public class RuntimeFsmControllerInstance
     {
 
@@ -47,18 +49,15 @@ namespace YLFramework.StateMachine
         }
         private bool _isClosing;
 
-        // 所有的参数
         internal Dictionary<int, FsmParameterData> Parameters = new Dictionary<int, FsmParameterData>();
 
         [Tooltip("参数的默认值")]
         internal Dictionary<int, float> ParameterDefaults = new Dictionary<int, float>();
 
-        // 所有的状态
         internal Dictionary<string, FsmStateNode> States = new Dictionary<string, FsmStateNode>();
 
         internal List<FsmTransition> Transitions = new List<FsmTransition>();
 
-        // 默认状态
         internal FsmStateNode DefaultState { get; private set; } = null;
 
         private Dictionary<string, FsmStateNode> _currentStates = new Dictionary<string, FsmStateNode>();
@@ -77,19 +76,11 @@ namespace YLFramework.StateMachine
             get; private set;
         }
 
-        /// <summary>
-        /// 状态切换计数(为了避免状态切换进入死循环)
-        /// </summary>
         private readonly FsmTransitionBudget _transitionBudget = new FsmTransitionBudget();
 
-        /// <summary>
-        /// 当前的帧数
-        /// </summary>
+        // 同一帧内后续请求仍会被拦截，但只报告一次循环错误。
         private int _loopErrorFrame = -1;
 
-        /// <summary>
-        /// 记录Trigger触发的次数
-        /// </summary>
         private readonly FsmTriggerQueue _triggerQueue = new FsmTriggerQueue();
 
         /// <summary>是否已启动且尚未关闭；不等同于源配置或宿主的初始化状态。</summary>
@@ -100,6 +91,9 @@ namespace YLFramework.StateMachine
         /// <param name="runtimeFsmController">共享源配置资产。</param>
         /// <param name="controller">拥有此层的宿主组件。</param>
         /// <param name="layerName">宿主中的层名称。</param>
+        /// <exception cref="System.ArgumentNullException">源配置或宿主缺失、已销毁。</exception>
+        /// <exception cref="System.ArgumentException">配置结构或脚本类型未通过验证。</exception>
+        /// <exception cref="System.Reflection.TargetInvocationException">状态脚本构造函数抛错，已创建的克隆会被释放。</exception>
         public RuntimeFsmControllerInstance(RuntimeFsmController runtimeFsmController, FsmController controller, string layerName)
         {
             FsmController = controller;
@@ -121,7 +115,6 @@ namespace YLFramework.StateMachine
             }
 
             Name = runtimeFsmController.name;
-            // 默认不执行任何状态
             _currentStates.Clear();
 
             RuntimeFsmController = GameObject.Instantiate(runtimeFsmController);
@@ -192,6 +185,7 @@ namespace YLFramework.StateMachine
         private bool CanChangeParameters => !IsDisposed && !_isClosing && (HasStarted || _exitDepth == 0);
 
         /// <summary>启动未释放且未运行的实例，从基础层默认节点进入并检查连锁过渡。</summary>
+        /// <remarks>退出或关闭过程中重入会直接返回。直接调用时若进入回调抛错，调用方仍须清理实例。</remarks>
         public void StartUp()
         {
             if (IsDisposed || HasStarted || _isClosing || _exitDepth != 0)
@@ -230,7 +224,8 @@ namespace YLFramework.StateMachine
             }
         }
 
-        /// <summary>归还本实例拥有的配置克隆；Close仅重置，不销毁以便重新启用。</summary>
+        /// <summary>永久结束本层并销毁自有克隆。需要保留克隆以便重启时使用 <see cref="Close"/>。</summary>
+        /// <remarks>重复释放无操作。即使退出抛错也会清除参数订阅并释放克隆，播放中由 Unity 延迟销毁克隆。</remarks>
         public void Dispose()
         {
             if (IsDisposed)
@@ -377,21 +372,18 @@ namespace YLFramework.StateMachine
                 }
 
                 System.Exception firstError = null;
+                // 显式自环的来源和目标是同一节点。退出目标只属于这次切换，不能存到下一次进入会复用的节点上。
+                string nextStateName = nextState?.Data.name ?? string.Empty;
                 foreach (var current in exitingStates)
                 {
-                    if (nextState != null)
+                    if (nextState != null && nextState.Data.CompareParent(current.Data))
                     {
-                        current.NextState = nextState.Data.name;
-                        if (nextState.Data.CompareParent(current.Data))
-                        {
-                            nextState.LastState = current.Data.name;
-                        }
-                        nextState.NextState = string.Empty;
+                        nextState.LastState = current.Data.name;
                     }
 
                     try
                     {
-                        current.OnExit();
+                        current.OnExit(nextStateName);
                     }
                     catch (System.Exception error)
                     {
@@ -648,6 +640,7 @@ namespace YLFramework.StateMachine
         /// <summary>查询指定直接父层中的当前节点。</summary>
         /// <param name="parent">非 null 的父节点名，空字符串表示基础层。</param>
         /// <returns>该层当前节点；尚未进入或已退出时为 null。</returns>
+        /// <exception cref="System.ArgumentNullException">直接父节点名为 null。</exception>
         public FsmStateNode GetCurrentState(string parent)
         {
             _currentStates.TryGetValue(parent, out var current);

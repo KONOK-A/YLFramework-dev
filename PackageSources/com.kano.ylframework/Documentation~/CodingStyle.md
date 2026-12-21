@@ -41,9 +41,3 @@
 - JSON/Excel/存档键、资源地址、枚举值、布局和签名输入不随 C# 改名漂移；Json.NET 使用显式映射，JsonUtility 按真实协议定义字段。
 - `keepWaiting` 等外部 override、Audio 公开 JSON 字段、`SerializedDictionary.datas/Key/Value` 是合法命名例外。
 - 不借改名改变 API 形状、访问级别、初始化/求值顺序、线程、所有权、取消、异常、重入或 Unity fake-null 语义。
-
-## 格式工具
-
-在源码仓库根用 PowerShell Core `7.6+` 运行 `pwsh -NoLogo -NoProfile -NonInteractive -File Tools/CodeStyle/Format-YL.ps1 -Mode Check`；Apply 必须用 `-Paths` 限定本任务的仓库相对路径（多路径用空格分隔）。产品包不含 `Tools`。
-
-Check 只查编码和排版，排除第三方实现、生成代码及 HybridCLR 本机测试输入；范围和 SDK 以脚本及版本锁为准。命名、结构、外部契约和可读性需另行审查，行为需测试；Analyzer 的构建与验证见 [Attributes](Modules/Attributes.md#重建与验证)。

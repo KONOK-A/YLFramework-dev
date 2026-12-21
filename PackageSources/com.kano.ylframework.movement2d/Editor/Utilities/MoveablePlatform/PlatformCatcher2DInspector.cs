@@ -17,6 +17,8 @@ namespace YLFramework.Editor.Platform2D
 
         private PlatformCatcher2D Catcher => target as PlatformCatcher2D;
 
+        /// <summary>为播放中的最近命中列表请求持续重绘。</summary>
+        /// <returns>处于播放模式且已展开命中列表时返回 true。</returns>
         public override bool RequiresConstantRepaint() => EditorApplication.isPlaying && _showHits;
 
         private void OnEnable()
@@ -31,6 +33,7 @@ namespace YLFramework.Editor.Platform2D
             _areas?.Dispose();
         }
 
+        /// <summary>绘制局部检测线段和 Scene 编辑入口，播放时只读取已缓存的命中。</summary>
         public override void OnInspectorGUI()
         {
             if (!Catcher)
@@ -179,6 +182,7 @@ namespace YLFramework.Editor.Platform2D
             using var start = element.FindPropertyRelative("from");
             using var end = element.FindPropertyRelative("to");
 
+            // 线段随平台变换，手柄按世界坐标吸附。只把实际拖动的端点逆变换回局部坐标。
             using var scope = new Handles.DrawingScope(new Color(0.36f, 0.86f, 0.74f), Matrix4x4.identity);
             var startWorld = toWorld.MultiplyPoint3x4(start.vector3Value);
             var endWorld = toWorld.MultiplyPoint3x4(end.vector3Value);

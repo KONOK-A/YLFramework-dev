@@ -11,6 +11,7 @@ namespace YLFramework.Editor.Localization.Excel
     {
         static LocalizationExcelCommands()
         {
+            // 仅在 DataAssets 和 Excel 适配同时启用时注册。工作簿流程持有行副本，导入预览和导出均在副本上解析引用。
             DataAssetsExcelCommands.References = new LocalizationExcelCommands();
         }
 

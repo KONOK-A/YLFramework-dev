@@ -26,7 +26,7 @@ namespace YLFramework.Core
         /// <summary>按本轮模块快照清理死对象，跳过仍在 View 事务中的模块及已经结束的扫描轮次。</summary>
         private static void PruneDestroyedSessions(object round)
         {
-            // 从未激活的对象没有OnDestroy。仅扫描受管索引，正常帧不分配View快照。
+            // 从未激活过的对象不会收到 OnDestroy。按受管索引补查，发现死对象才为它们建立快照。
             _pruneOwners.Clear();
             _pruneOwners.AddRange(_sceneOwners);
             foreach (var module in _pruneOwners)
@@ -330,7 +330,7 @@ namespace YLFramework.Core
             ThrowCleanupErrors(errors);
         }
 
-        /// <summary>从真实父链取得最近的 checkout。销毁中的组件用最后已知的精确 checkout 身份清理。</summary>
+        /// <summary>沿当前父链找最近的实例租约根。组件已销毁时，只有上次记住的根仍处于原会话才可使用。</summary>
         private static View GetRetiringBackend(View view)
         {
             if (view)
@@ -669,10 +669,6 @@ namespace YLFramework.Core
 
         #region 清空
 
-        /// <summary>
-        /// 清空某一个模块的所有View
-        /// </summary>
-        /// <param name="module"></param>
         internal static void ClearView(Module module)
         {
             ClearSessions(module, Snapshot(module));
@@ -709,7 +705,7 @@ namespace YLFramework.Core
             {
                 sessions.Add(new KeyValuePair<View, object>(view, view.Session));
             }
-            // 取得根先退出，子会话不单独改变缓存子树的activeSelf。
+            // 先从独立借出的实例根发起退出，由它清理内部会话，避免单独停用模板子节点影响下次复用。
             sessions.Sort((left, right) => right.Key.UsesBackend.CompareTo(left.Key.UsesBackend));
             return sessions;
         }
@@ -717,7 +713,6 @@ namespace YLFramework.Core
         /// <summary>先预检整批会话再逐项退出；快照携带会话身份，旧条目不能关闭后来复用的组件会话。</summary>
         private static void ClearSessions(Module module, List<KeyValuePair<View, object>> sessions)
         {
-            // 批量出口先完整预检，不能在后面的受保护会话报错前先归还前面的 checkout。
             foreach (var session in sessions)
             {
                 if (session.Key)

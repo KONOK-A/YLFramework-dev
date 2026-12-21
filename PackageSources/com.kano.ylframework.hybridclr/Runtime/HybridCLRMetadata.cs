@@ -87,6 +87,7 @@ namespace YLFramework.Integrations.HybridCLR
 
             var sectionStart = Add(optional, optionalSize);
             Need(sectionStart, sections * 40);
+            // CLR 目录给出的是映像中的相对虚拟地址。按节映射回文件，只接受完整落在节原始字节内的范围。
             int Rva(uint rva, int size)
             {
                 for (var index = 0; index < sections; index++)
@@ -198,6 +199,7 @@ namespace YLFramework.Integrations.HybridCLR
                 throw new InvalidDataException("The PE is not a manifest module.");
             }
 
+            // Module 是首张表。表头仅为实际存在的表记录行数，先跳过这些计数和可选附加数据才能读首行。
             cursor = tables + 24;
             for (var table = 0; table < 64; table++)
             {
@@ -219,6 +221,7 @@ namespace YLFramework.Integrations.HybridCLR
                 Inside(tables, tableSize, cursor, 4);
                 cursor += 4;
             }
+            // 堆标志决定索引宽度。Mvid 位于 Generation 和 Name 之后，按从 1 开始的 GUID 序号定位。
             var stringIndex = (heaps & 1) == 0 ? 2 : 4;
             var guidIndex = (heaps & 2) == 0 ? 2 : 4;
             Inside(tables, tableSize, cursor, 2 + stringIndex + guidIndex * 3);

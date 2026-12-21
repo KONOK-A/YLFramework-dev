@@ -20,11 +20,12 @@ namespace YLFramework.Editor.Core
                 throw new InvalidOperationException("Cannot locate the YLFramework package for UI input preservation.");
             }
 
-            // Unity 不会自动发现 UPM 包中的 link.xml。
+            // 从处理器所在的安装包显式提供保留规则，避免依赖开发工程的磁盘布局。
             var path = Path.Combine(package.resolvedPath, "Runtime/Core/UI/Input/link.xml");
 #if ENABLE_INPUT_SYSTEM
             return path;
 #else
+            // 未启用新版输入时，仅从本次构建的临时副本移除对应规则，保留包内原件和其他输入规则。
             var document = XDocument.Load(path);
             foreach (var assembly in document.Root.Elements("assembly"))
             {

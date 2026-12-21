@@ -5,7 +5,7 @@ using YLFramework.Pooling;
 
 namespace YLFramework.Core
 {
-    /// <summary>根的短提示资源 owner。普通池只复用实例，每次业务显示由显式 Module 纳管。</summary>
+    /// <summary>管理当前根的短提示实例池。每次展示由调用方指定的 Module 挂接，停用或销毁时结束活动提示。</summary>
     public sealed class UITipsPresenter : MonoBehaviour
     {
         [SerializeField] private GameObject uiTipItemPrefab;
@@ -24,6 +24,18 @@ namespace YLFramework.Core
 
         /// <summary>从池取得提示并由指定 Module 挂载，使用 unscaled 时间；零时长在本调用内完成。</summary>
         /// <remarks>必须预先绑定提示 Prefab、对应位置和池容器；完成回调在归还或丢弃借用后调用，异常可向外传播。</remarks>
+        /// <param name="owner">接受本次提示会话的启动中或运行中模块。</param>
+        /// <param name="content">交给提示文本组件显示的内容。</param>
+        /// <param name="position">使用已配置的容器，默认居中。</param>
+        /// <param name="duration">不受时间缩放影响的持续秒数，默认 2 秒。0 表示在返回前完成。</param>
+        /// <param name="fade">为 true 时在时长的首尾各四分之一淡入、淡出。</param>
+        /// <param name="textColor">覆盖本次文字颜色，null 沿用模板颜色。</param>
+        /// <param name="sprite">借用的背景图，未传入或已销毁时使用模板背景。</param>
+        /// <param name="completed">本次结束时同步通知，可能早于 Show 返回。回调中通过句柄读取结果，组件可能已被复用。</param>
+        /// <returns>本次展示的句柄。需要提前结束时调用 Dispose。</returns>
+        /// <exception cref="ArgumentNullException">模块为 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">位置无效，或时长为负数、NaN 或无穷大。</exception>
+        /// <exception cref="InvalidOperationException">模块或宿主不可用，或提示模板、位置、池容器等绑定不完整。</exception>
         public UITipHandle Show(Module owner, string content, UITipPos position = UITipPos.Middle, float duration = 2,
             bool fade = true, Color? textColor = null, Sprite sprite = null, Action<UITipHandle> completed = null)
         {

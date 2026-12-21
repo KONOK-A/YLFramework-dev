@@ -2,9 +2,7 @@ using System.Collections.Generic;
 
 namespace YLFramework.Audio
 {
-    // 帧窗口为闭区间：请求所在帧仍在有效窗口内时会拒播。
-    // SoundFrames 模式按每个 Clip 自己的记录帧计算；GlobalFrames 模式共用一个窗口起点，
-    // 由第一个落在窗口外的接纳重新开始计算，窗口外的旧记录不再拦截请求。
+    // 两种窗口均包含结束帧。每个 Clip 单独计时，或共用第一个越过全局窗口后获准播放的请求帧。
     /// <summary>按 Clip 实例和接纳帧记录 Sound 去重窗口，不管理并发容量或资源保活。</summary>
     internal sealed class SoundDeduplicator
     {

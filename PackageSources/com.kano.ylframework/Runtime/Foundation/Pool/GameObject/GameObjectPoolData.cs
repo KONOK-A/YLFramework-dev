@@ -7,10 +7,8 @@ using Object = UnityEngine.Object;
 
 namespace YLFramework.Pooling
 {
-    /// <summary>
-    /// 单个 key 的 FIFO 实例缓存；只在 Unity 主线程使用，不拥有 Prefab 资产。
-    /// Data 经 SafeObjectPool 复用，GameObject 的归属绑定不可复用的桶生命周期。
-    /// </summary>
+    /// <summary>在 Unity 主线程按先进先出顺序缓存同一名称下的场景实例，不持有 Prefab 资产的所有权。</summary>
+    /// <remarks>管理缓存的对象可以复用。每次初始化都有独立的归属记录，避免上次借出的实例混入新缓存。</remarks>
     public class GameObjectPoolData : IOfPool, IPoolType
     {
         /// <summary>区分借出、空闲与生命周期转换阶段，防止 Unity 回调重入时重复接纳同一实例。</summary>
@@ -55,7 +53,7 @@ namespace YLFramework.Pooling
             get; private set;
         }
 
-        /// <summary>存活空闲队列的只读快照；扫描并分配快照，不用于热路径。</summary>
+        /// <summary>存活空闲队列的只读快照。仅复制引用，实例仍归桶所有，不能把快照中的对象当作借出实例。</summary>
         public IReadOnlyCollection<GameObject> PoolQueue
         {
             get
@@ -87,6 +85,7 @@ namespace YLFramework.Pooling
         }
 
         /// <summary>空闲上限：-1 无限，0 禁缓存；缩容立即退休多余空闲实例。</summary>
+        /// <exception cref="ArgumentOutOfRangeException">容量小于 -1。</exception>
         public int MaxCapacity
         {
             get => _maxCapacity;
@@ -102,11 +101,12 @@ namespace YLFramework.Pooling
             }
         }
 
-        /// <summary>创建使用默认队列容量的 Data，缓存根与桶归属须另行 Init。</summary>
+        /// <summary>创建使用默认队列容量的实例缓存，使用前须调用 Init 建立缓存根和归属记录。</summary>
         public GameObjectPoolData() : this(-1) { }
 
         /// <summary>capacity 是队列初始容量，-1 使用默认值，不是缓存上限。</summary>
         /// <param name="capacity">队列初始容量，必须不小于 -1；不会创建 GameObject。</param>
+        /// <exception cref="ArgumentOutOfRangeException">容量小于 -1。</exception>
         public GameObjectPoolData(int capacity = -1)
         {
             ValidateCapacity(capacity);
@@ -187,6 +187,11 @@ namespace YLFramework.Pooling
         /// <param name="assetPath">桶的非空 key，仅用作名称，不在此加载资产。</param>
         /// <param name="poolRootObj">新建失活缓存根的父节点，不能为 null 或已销毁对象。</param>
         /// <param name="capacity">空闲实例上限，-1 表示不限，0 禁止缓存。</param>
+        /// <exception cref="ArgumentException">桶名称为 null 或空字符串。</exception>
+        /// <exception cref="ArgumentNullException">缓存根的父节点为空或已销毁。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">容量小于 -1。</exception>
+        /// <exception cref="InvalidOperationException">桶尚未关闭或正在初始化、清理。</exception>
+        /// <exception cref="ObjectDisposedException">挂接缓存根期间桶已关闭或层级失效。</exception>
         public void Init(string assetPath, Transform poolRootObj, int capacity = -1) =>
             Init(assetPath, poolRootObj, capacity, _identity);
 
@@ -323,11 +328,14 @@ namespace YLFramework.Pooling
         }
 
         /// <summary>
-        /// 接管未登记的场景实例，或归还本桶借出实例；跨桶抛错且无副作用。
-        /// false 仅表示未缓存，满池/旧桶晚还已消费并销毁引用；重复/转换期不重复处理。
+        /// 接收未登记的场景实例，或归还从这里借出的实例。归属不匹配时在修改前抛错。
+        /// 满池或归还到已关闭的原缓存时会销毁对象。即使返回 false 也不要继续使用。
         /// </summary>
         /// <param name="obj">待接纳或归还的场景实例，null 或已销毁对象会被忽略。</param>
-        /// <returns>是否进入当前桶的空闲缓存。</returns>
+        /// <returns>成功加入空闲缓存时为 true。未缓存、重复归还或在借还时重入则为 false。</returns>
+        /// <exception cref="ArgumentException">输入不是已加载场景实例、是缓存根或是本桶缓存根的祖先。</exception>
+        /// <exception cref="InvalidOperationException">桶未初始化或对象的归属不匹配。</exception>
+        /// <exception cref="ObjectDisposedException">试图向失效的桶加入未登记的实例。</exception>
         public bool Recycle(GameObject obj) => Recycle(obj, int.MaxValue, _lifetime);
 
         /// <summary>按指定生命周期接纳或消费借用；停用和换父节点后复核归属、存活与容量，再发布为空闲实例。</summary>
@@ -420,6 +428,7 @@ namespace YLFramework.Pooling
         /// </summary>
         /// <param name="parent">借出后的父节点，不能位于任何缓存根层级内。</param>
         /// <returns>当前桶可交付的借出实例；无有效缓存或桶已关闭时为 null。</returns>
+        /// <exception cref="ArgumentException">桶有效但目标父节点位于缓存层级内，或无父节点且活动场景无效。</exception>
         public GameObject Allocate(Transform parent = null) => Allocate(parent, SceneManager.GetActiveScene());
 
         // 异步调用方可捕获目标场景；不能在完成时误用后来切换的 active scene。
@@ -584,16 +593,17 @@ namespace YLFramework.Pooling
             }
         }
 
-        /// <summary>Data 的普通池标记，不是 GameObject 的身份判断。</summary>
+        /// <summary>表示此缓存管理对象是否已被回收，不能用来判断某个 GameObject 归哪个池管理。</summary>
         public bool IsRecycled
         {
             get; set;
         }
 
-        /// <summary>捕获既有类型单例入口，避免跨会话晚归还误用新 Safe 池；宿主会覆盖精确 owner。</summary>
+        /// <summary>由池在借出时记录归还入口。使用方仍需调用 Init 开启新一轮缓存。</summary>
         public void OnAllocate() => CacheOwner = SafeObjectPool<GameObjectPoolData>.Instance;
 
-        /// <summary>仅适用于从 Safe 类型单例借出的 Data，关闭后归还原缓存；私有 Safe 使用者应显式归还其 owner。</summary>
+        /// <summary>将通过 SafeObjectPool 普通借用的桶归还原池。直接构造的桶应使用 OnRecycle 关闭。</summary>
+        /// <exception cref="InvalidOperationException">没有原池、实例并非由该池借出或借用必须通过租约结束。</exception>
         public void RecycleToCache()
         {
             if (CacheOwner == null)

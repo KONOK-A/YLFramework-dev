@@ -95,7 +95,7 @@ else if (_session.LogFilePath != null)
 
 - `WriteToFile` 默认 false。Manager 未收到 Directory 时使用 `Application.persistentDataPath/YLFramework/Logs`；可传应用明确拥有且可写的目录。
 - `ConsoleFilter` 与 `FileFilter` 独立：null 表示所有已知 LogType 开启，空字典表示全关，非空字典只放行明确为 true 的类型。过滤不影响 `OnLogEvent`。
-- 创建会话时复制过滤配置；之后修改原 options 或字典不改变当前会话。重复 `Enable` 返回同一会话并忽略新配置，更换配置先由 owner `Disable`。
+- 创建会话时复制过滤配置；之后修改原 options 或字典不改变当前会话。已有会话时，`TryEnable` 返回 `false`，输出为 `null`，原配置继续生效。要更换配置，由启用者先调用 `LoggerManager.Disable(session)`，再用新配置启用。
 - 只有首条通过文件过滤的日志才创建目录和文件，此前 `LogFilePath` 为 null。文件采用独占新建的唯一名称、UTF-8 无 BOM，按 UTC 时间、LogType、正文写入并逐条 Flush。
 - 没有自动轮转、大小配额、压缩、上传或旧日志清理。文件输出是同步 IO，不是后台写入队列；路径权限、容量和保留策略由应用管理。
 - 日志可能包含账号、令牌或个人信息，写盘和上传前由应用筛选或脱敏。关闭会话不删除已写文件。

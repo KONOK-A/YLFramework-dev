@@ -86,7 +86,7 @@ namespace YLFramework.Editor.Audio
         internal static bool ShowWhen(SerializedProperty property) =>
             property.hasMultipleDifferentValues || property.boolValue;
 
-        /// <summary>混合模式下只读显示组引用，统一为 Inherit 或 Direct 后才可清除隐藏引用。</summary>
+        /// <summary>路由模式混合时保护各对象原有的组引用。统一为 Inherit 或 Direct 后，可显式清除隐藏的引用。</summary>
         internal static void Route(SerializedProperty route)
         {
             var mode = route.FindPropertyRelative("Mode");

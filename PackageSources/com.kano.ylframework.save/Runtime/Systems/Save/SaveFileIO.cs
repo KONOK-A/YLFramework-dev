@@ -10,7 +10,7 @@ using Newtonsoft.Json.Linq;
 namespace YLFramework.Save
 {
     /// <summary>
-    /// Save 内部文件边界。读取不改盘；原子替换不可用时失败关闭，不删除原件降级写入。
+    /// 统一处理存档文件。读取不改盘，无法原子替换时保留原件并报告失败。
     /// </summary>
     /// <remarks>
     /// 每次写入独占临时文件，flush 后检查取消。File.Replace / File.Move 为提交点；
@@ -83,14 +83,12 @@ namespace YLFramework.Save
                 return false;
             }
 
-            // Windows 会忽略文件名末尾的点与空白，拒绝以避免与合法名称互相覆盖
             var last = fileName[fileName.Length - 1];
             if (last == '.' || char.IsWhiteSpace(last))
             {
                 return false;
             }
 
-            // Windows 保留设备名（"CON"、"CON.txt" 均不可用）
             var baseName = fileName.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
             return !_reservedDeviceNames.Contains(baseName);
         }
@@ -150,7 +148,7 @@ namespace YLFramework.Save
         }
 
         /// <summary>
-        /// 尽力删除文件：文件不存在或删除失败（IO / 权限）时静默忽略，不抛异常。
+        /// 尝试清理临时文件。忽略 IO 和权限错误，以免掩盖先前的写入异常。
         /// </summary>
         /// <param name="path">要删除的文件路径。</param>
         public static void TryDelete(string path)
@@ -180,6 +178,7 @@ namespace YLFramework.Save
             try
             {
                 json = File.ReadAllText(path, _utf8NoBom);
+                // 先检查文档结构，再按原文反序列化。避免重复属性被覆盖，也避免用解析树重新生成 JSON 改变日期等字符串。
                 var document = JToken.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
                 if (document.Type == JTokenType.Null)
                 {

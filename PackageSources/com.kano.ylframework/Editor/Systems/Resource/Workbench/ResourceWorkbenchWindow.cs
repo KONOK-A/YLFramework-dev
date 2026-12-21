@@ -11,7 +11,8 @@ using YLFramework.Resource;
 
 namespace YLFramework.Editor.Resource
 {
-    /// <summary>浏览和编辑官方 Addressables 作者数据，显式执行校验、生成和构建。</summary>
+    /// <summary>在编辑器中编排 Addressables 资源，检查配置、生成常量、构建内容并查看运行诊断。</summary>
+    /// <remarks>通过 <see cref="OpenWorkbench"/> 打开。浏览时读取已有设置，生成和构建须显式触发。</remarks>
     public sealed partial class ResourceWorkbenchWindow : EditorWindow
     {
         private const string OpenMenu = "YLFramework/资源工作台";
@@ -71,6 +72,9 @@ namespace YLFramework.Editor.Resource
         private TabView _tabs;
 #endif
 
+        /// <summary>打开或聚焦资源工作台，优先使用当前选中的设置或分组所属的设置，否则读取工程已有的默认设置。</summary>
+        /// <remarks>没有设置时显示总览，不自动创建配置。运行中已录制、正在录制或等待会话时优先显示诊断。
+        /// 已有模态操作时只聚焦窗口，保留当前选择。</remarks>
         [MenuItem(OpenMenu + " %#r", false, 10)]
         public static void OpenWorkbench()
         {
@@ -182,6 +186,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
+        // 用资产 GUID 和文件内 ID 关联各页的草稿与回执，避免同名设置串用状态。未保存的设置只在原实例内复用。
         private static (string Guid, long LocalId, AddressableAssetSettings Transient) SettingsIdentity(AddressableAssetSettings selected) =>
             selected && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(selected, out string guid, out long localId)
                 ? (guid, localId, null)
@@ -242,6 +247,8 @@ namespace YLFramework.Editor.Resource
             _shell = null;
         }
 
+        /// <summary>由 Unity 调用，重建工作台页面和交互绑定。重建会取消尚未执行的排队构建。</summary>
+        /// <remarks>从当前安装包加载布局和样式。资源缺失时显示错误提示，不会创建替代资产。</remarks>
         public void CreateGUI()
         {
             CancelPendingDeliveryBuild();
@@ -397,6 +404,7 @@ namespace YLFramework.Editor.Resource
         {
             ResourceWorkbenchInteraction.DismissToast(_shell);
             _filterUpdate?.Pause();
+            // 搜索框跨页复用，先将它移出即将释放的页面。重新进入编排页时再恢复对应设置的查询条件。
             _searchParking.Add(_searchWrapper);
             _authoring?.Dispose();
             _authoringSession = null;

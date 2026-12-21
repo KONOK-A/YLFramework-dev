@@ -14,7 +14,7 @@
 
 ## 安装与作者工作流
 
-- 安装方式见源码仓库当前的[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。Addressables 等传递依赖的实际版本以 UPM lock 为准。
+- 安装方式见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)。Addressables 等传递依赖的实际版本以 UPM lock 为准。
 - 使用 TMP 时，Unity 6 采用 UGUI 内置版本，Unity 2022 需另装 `com.unity.textmeshpro`。可通过 `LocalizationTMPSupport.IsAvailable` 检查支持情况。
 - 用 `Edit/Project Settings/Localization` 配置官方设置、Locale、启动选择器和回退。通过 `Window/Asset Management/Localization Tables` 维护正文、CSV/XLIFF/Sheets、属性变体和伪本地化。
 - 本地化表、Locale、字体和 Sprite 走官方 Addressables。业务 DataAssets 根仍可走 YL Resource，但本地化内容不通过第二套 Provider 重复加载。
@@ -90,7 +90,7 @@ protected override void OnOpen()
 }
 ```
 
-无参窗口在 `OnOpen()` 配置本次展示，`Panel<TArgs>` 在 `OnOpen(TArgs)` 接收数据。普通 View 在 `OnLoaded()` 中读取 `LoadArgs`，只将需要的业务值传给配置委托，不捕获借用的参数袋。普通 GameObject 可启用「自动开始会话」，或显式调用 `BeginSession`。Panel 装配见源码仓库当前的 [UI 指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/UI.md)。
+无参窗口在 `OnOpen()` 配置本次展示，`Panel<TArgs>` 在 `OnOpen(TArgs)` 接收数据。普通 View 在 `OnLoaded()` 中读取 `LoadArgs`，只将需要的业务值传给配置委托，不捕获借用的参数袋。普通 GameObject 可启用「自动开始会话」，或显式调用 `BeginSession`。Panel 装配见 [UI 指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/UI.md)。
 
 - State 为 Inactive/Loading/Ready/Failed；Error 暴露失败，Retry 仅重试本轮。
 - UGUI、TMP 和图片组件重复赋予同一模板实例时保留原绑定。需要更换内容时请赋予新的模板实例。在 `configure` 中多次替换同一成员的模板会合并为一次，以最后一次赋值为准，保留本轮 `StringBinding.BindVariable` 建立的变量和注销句柄。组不会为这些赋值重放 `configure`。
@@ -105,7 +105,7 @@ protected override void OnOpen()
 
 ## 配置表引用
 
-使用可选 [DataAssets](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.data-assets/Documentation~/README.md) 给业务行保存官方引用；只做引用校验不需要 Excel。若要预览和导出引用工作簿，再安装 [Excel](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.excel/Documentation~/README.md)。两条链接指向源码仓库当前文档。
+使用可选 [DataAssets](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.data-assets/Documentation~/README.md) 给业务行保存官方引用；只做引用校验不需要 Excel。若要预览和导出引用工作簿，再安装 [Excel](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.excel/Documentation~/README.md)。两条链接指向其他包的对应手册。
 
 **API 示意** 在 `YLFramework.DataAssets.ScriptableObjectData` 派生类中声明必填文本和可选图片字段。引用 `YLFramework.Runtime`、`YLFramework.Localization`、`YLFramework.DataAssets` 和 `Unity.Localization`，引入 `UnityEngine.Localization` 与 `YLFramework.Localization`。
 

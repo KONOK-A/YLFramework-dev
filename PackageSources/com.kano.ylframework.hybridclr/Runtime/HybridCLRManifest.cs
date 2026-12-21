@@ -13,7 +13,7 @@ using YLFramework.Resource;
 
 namespace YLFramework.Integrations.HybridCLR
 {
-    /// <summary>一个热更 DLL 或 AOT metadata 文件的身份、字节校验和引用描述。</summary>
+    /// <summary>描述一个热更 DLL 或 AOT 元数据文件的程序集标识、大小、校验值及引用。</summary>
     [JsonObject(ItemRequired = Required.Always)]
     public sealed class HybridCLRPayload
     {
@@ -56,7 +56,7 @@ namespace YLFramework.Integrations.HybridCLR
         /// <summary>本清单内的直接热更依赖名称；AOT metadata 必须为空。</summary>
         [UnityEngine.Scripting.Preserve, JsonProperty(Order = 6)]
         public string[] Dependencies { get; set; } = Array.Empty<string>();
-        /// <summary>DLL 声明的完整程序集引用身份，封口后按序排列。</summary>
+        /// <summary>此 DLL 引用的完整程序集名称。调用清单的 Seal 后按 Ordinal 排序。</summary>
         [UnityEngine.Scripting.Preserve, JsonProperty(Order = 7)]
         public string[] References { get; set; } = Array.Empty<string>();
     }
@@ -76,10 +76,10 @@ namespace YLFramework.Integrations.HybridCLR
         /// <summary>每个 Resource 项目内固定的代码清单路径。</summary>
         public const string ManifestPath = "hybridclr/manifest.json";
 
-        /// <summary>Addressables 代码合同，仅接受新版；旧清单与基座须重新构建。</summary>
+        /// <summary>代码清单的格式版本，当前仅接受版本 2。</summary>
         [UnityEngine.Scripting.Preserve, JsonProperty(Order = 0)]
         public int SchemaVersion { get; set; } = 2;
-        /// <summary>拥有清单及全部代码资源的 Resource 项目身份。</summary>
+        /// <summary>清单及其引用的全部代码资源所在的 Resource 项目标识。</summary>
         [UnityEngine.Scripting.Preserve, JsonProperty(Order = 1)]
         public string ProjectId
         {
@@ -103,7 +103,7 @@ namespace YLFramework.Integrations.HybridCLR
         {
             get; set;
         }
-        /// <summary>应用基座的内容兼容身份，不由代码包自行推断。</summary>
+        /// <summary>应用基座指定的内容兼容标识，加载前须与基座要求的值匹配。</summary>
         [UnityEngine.Scripting.Preserve, JsonProperty(Order = 6)]
         public string AppContentCompatibilityId
         {
@@ -136,6 +136,7 @@ namespace YLFramework.Integrations.HybridCLR
         /// <summary>严格读取有界清单，拒绝重复字段、尾随数据及非规范描述，并核对代码包摘要。</summary>
         /// <param name="json">UTF-8 字节预算内的完整 JSON 清单文本。</param>
         /// <returns>已通过结构、顺序与摘要检查的清单，不代表 DLL 字节已验证。</returns>
+        /// <exception cref="InvalidDataException">输入为空、超出预算、格式有误、依赖顺序无效或摘要不符。</exception>
         public static HybridCLRManifest Parse(string json)
         {
             if (string.IsNullOrWhiteSpace(json) || Encoding.UTF8.GetByteCount(json) > MaximumManifestBytes)
@@ -169,6 +170,8 @@ namespace YLFramework.Integrations.HybridCLR
         public string ToJson() => JsonConvert.SerializeObject(this, Formatting.None, Settings());
 
         /// <summary>仅构建端使用；排序后计算不包含自身 ID 的规范化描述摘要。</summary>
+        /// <remarks>直接重排本实例中的程序集、依赖和引用数组并写入 CodePackageId。修改描述后须重新封口。</remarks>
+        /// <exception cref="InvalidDataException">描述不规范、超过预算或热更依赖存在环。</exception>
         public void Seal()
         {
             ValidateStructure(false);
@@ -187,6 +190,7 @@ namespace YLFramework.Integrations.HybridCLR
         /// <param name="appContentCompatibilityId">应用提供的基座兼容身份。</param>
         /// <param name="unityVersion">当前 Unity 版本字符串。</param>
         /// <param name="development">当前运行环境的 Development 标记。</param>
+        /// <exception cref="InvalidDataException">结构、依赖、代码包摘要无效，或任一运行条件与清单不匹配。</exception>
         public void Validate(string projectId, string appContentCompatibilityId, string unityVersion, bool development)
         {
             ValidateStructure(true);
@@ -202,6 +206,7 @@ namespace YLFramework.Integrations.HybridCLR
         /// <summary>校验 DLL 的非空长度、单文件预算及 SHA256，不解析程序集身份或 MVID。</summary>
         /// <param name="payload">已声明的文件描述。</param>
         /// <param name="bytes">从资源读取的原始 DLL 字节。</param>
+        /// <exception cref="InvalidDataException">描述或字节为空、超过预算，或长度、摘要不符。</exception>
         public static void ValidatePayload(HybridCLRPayload payload, byte[] bytes)
         {
             if (payload == null || bytes == null || bytes.LongLength != payload.Length ||
@@ -214,6 +219,7 @@ namespace YLFramework.Integrations.HybridCLR
         /// <summary>计算字节内容的小写十六进制 SHA256。</summary>
         /// <param name="bytes">非空引用的输入字节数组，可为零长度。</param>
         /// <returns>64 个十六进制字符组成的摘要。</returns>
+        /// <exception cref="ArgumentNullException">输入为 null。</exception>
         public static string Hash(byte[] bytes)
         {
             if (bytes == null)
@@ -231,7 +237,11 @@ namespace YLFramework.Integrations.HybridCLR
         /// <returns>以 hybridclr 开头、以 .dll.bytes 结尾的相对路径。</returns>
         public static string PayloadAddress(string name, bool aot) => "hybridclr/" + (aot ? "metadata/" : "assemblies/") + name + ".dll.bytes";
 
-        /// <summary>将业务命名空间与规范代码路径投影为官方唯一 address，不使用旧冒号分隔格式。</summary>
+        /// <summary>将项目标识和代码资源路径组合为 Addressables 键。</summary>
+        /// <param name="projectId">清单与载荷所属的资源项目标识。</param>
+        /// <param name="path">项目内的清单或 DLL 逻辑路径，不含项目标识。</param>
+        /// <returns>保留大小写的 projectId/path，不查询目录或检查资产是否存在。</returns>
+        /// <exception cref="ArgumentException">任一部分不符合 ResourceAddress 约束。</exception>
         public static string ResourceKey(string projectId, string path)
         {
             return new ResourceAddress(projectId, path).ToKey();

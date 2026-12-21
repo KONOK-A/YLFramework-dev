@@ -66,6 +66,7 @@ namespace YLFramework.Editor.Resource
             }
 
             using var serialized = new SerializedObject(settings);
+            // 菜单打开后 Settings 可能被其他窗口改写。用本次重新读取的活动 ID 和目标列表核对用户看到的选择。
             var snapshot = Read(settings, serialized, checkFile: true, forSwitch: true);
             if (snapshot.ReadOnlyReason != null)
             {
@@ -218,6 +219,7 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 
+            // 撤销只应切换活动 ID。先还原反序列化时被 SDK 补齐的 Provider，再让监听者读取设置。
             ResourceEntryEdits.RestoreProviderState(settings, SessionState.GetString(key + ".Providers", string.Empty));
             var warning = Notify(settings, ResourceGroupPolicyEdits.ReadActiveProfileId(settings));
             if (warning != null)

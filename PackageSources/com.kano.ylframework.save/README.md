@@ -6,7 +6,7 @@
 
 本包可以独立安装，不要求主包或其他选装包；由 UPM 解析 `com.unity.nuget.newtonsoft-json`。业务 asmdef 引用 `YLFramework.Save`。完整前置与独立用法都在[本包使用手册](Documentation~/README.md)，无需安装主包才能阅读或运行示例。
 
-统一源码接入步骤见[公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，框架基础示例见[快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)。这些链接指向源码仓库当前文档，不是 Save 的额外安装依赖。
+统一源码接入步骤见[公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，框架基础示例见[快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)。这些链接指向其他包的对应手册，不是 Save 的额外安装依赖。
 
 ## 开始使用
 

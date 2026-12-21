@@ -14,14 +14,22 @@ using Version = YLFramework.Resource.ResourceContentStore.Version;
 
 namespace YLFramework.Resource
 {
+    /// <summary>本次签名内容启动最终选择版本的原因。</summary>
     public enum ResourceContentStartupStatus
     {
+        /// <summary>首次提交随 Player 安装的基线。</summary>
         Baseline,
+        /// <summary>使用已提交的活动版本，没有执行候选激活或回滚。</summary>
         Active,
+        /// <summary>上次尝试未完成提交，本次沿用已提交版本，不自动重复该尝试。</summary>
         Interrupted,
+        /// <summary>已验证并提交准备好的新版本。</summary>
         Activated,
+        /// <summary>候选预检被拒绝，本次仍使用原活动版本。</summary>
         ActivationRejected,
+        /// <summary>已切换到上一版并消耗回滚点，历史最高记录保留。</summary>
         RolledBack,
+        /// <summary>回滚预检被拒绝，仍使用原活动版本。再次回滚需显式排定。</summary>
         RollbackRejected
     }
 
@@ -35,14 +43,17 @@ namespace YLFramework.Resource
             Rejection = rejection;
         }
 
+        /// <summary>此次启动采用基线、活动版本、激活或回滚的结果。</summary>
         public ResourceContentStartupStatus Status
         {
             get;
         }
+        /// <summary>当前进程实际采用的清单。发生回退时指向保留的活动版本。</summary>
         public ResourceContentManifest Manifest
         {
             get;
         }
+        /// <summary>激活或回滚预检被拒绝时的原因，其余情况为 null。</summary>
         public Exception Rejection
         {
             get;
@@ -87,6 +98,7 @@ namespace YLFramework.Resource
                     throw new InvalidDataException("The installed baseline differs from the recorded application content history. " +
                         "A Player shipping a new signed baseline must select its own content storage directory at startup.");
 
+                // 先核对尝试记录对应的提交代次。若上次只写了尝试就退出，保留候选但先回到活动版，避免每次启动都重复失败。
                 if (journal.Attempt != null)
                 {
                     bool interrupted = journal.Attempt.Intent.Matches(state);
@@ -104,6 +116,7 @@ namespace YLFramework.Resource
                 var intent = rollback ? journal.Rollback : journal.Activation;
                 if (intent != null && intent.Matches(state))
                 {
+                    // 先落盘本次意图，再进入可能中断的预检。只有官方初始化和路由复核都成功，Commit 才推进活动版。
                     var attempting = new ResourceContentStore.Attempt(intent, rollback);
                     boot.Writer.WriteJournal(new ResourceContentStore.Journal(journal.Ready, journal.Activation, journal.Rollback, attempting), cancellation);
                     try
@@ -122,6 +135,7 @@ namespace YLFramework.Resource
                     {
                         cancellation.ThrowIfCancellationRequested();
                         boot.ReleaseSelection();
+                        // 内容密钥或认证问题可能在下次启动前得到修正。只为这两类激活失败保留自动重试意图。
                         bool retry = !rollback && error is ResourceException resourceError &&
                             (resourceError.Kind == ResourceError.ContentKeyUnavailable || resourceError.Kind == ResourceError.ContentAuthenticationFailed);
                         var activation = retry ? intent : null;
@@ -194,6 +208,10 @@ namespace YLFramework.Resource
         }
 
         /// <summary>清理可确认归属的暂存文件及无引用缓存，返回实际移除的文件数。</summary>
+        /// <param name="cancellation">取消后续清理，不恢复已删除的文件。</param>
+        /// <returns>实际移除的文件数。保留当前会话、已提交版本、上一版及仍可激活的候选所需文件。</returns>
+        /// <remarks>持有写入权后按最新记录重新核对文件，不按之前盘点的候选列表直接删除。</remarks>
+        /// <exception cref="ResourceException">签名会话尚未就绪、其他写入者占用记录或本地状态不可用。</exception>
         public Task<int> CleanupAsync(CancellationToken cancellation = default) => Task.Run(() =>
         {
             var serving = RequireServing();
@@ -381,6 +399,7 @@ namespace YLFramework.Resource
                 RequireUnstartedOfficial();
                 if (!SamePath(Addressables.RuntimePath, _owner._installRoot))
                     throw new ResourceException(ResourceError.ConfigurationConflict, "Addressables does not point at the installed startup configuration.");
+                // 一旦向官方安装路由，即使后续初始化失败，本进程也不能再尝试第二份目录。
                 _transform = Transform;
                 Addressables.InternalIdTransformFunc = _transform;
                 _officialStartupClaimed = true;

@@ -11,8 +11,9 @@ using UnityEngine.SceneManagement;
 
 namespace YLFramework.Resource
 {
-    /// <summary>Owns one scene load handle until that exact native scene has actually ended.</summary>
-    /// <remarks>Dispose only requests asynchronous cleanup. Failed cleanup remains owned and can be retried with UnloadAsync.</remarks>
+    /// <summary>持有单次场景加载的引用，直到确认该场景已结束并归还加载句柄。</summary>
+    /// <remarks>在 Unity 主线程领取、激活和卸载。延迟激活会阻塞后续原生操作，关闭时也须先放行激活。
+    /// <see cref="Dispose"/> 只发起清理，需观察结果或重试卸载时调用 <see cref="UnloadAsync"/>。</remarks>
     public sealed class SceneLease : IDisposable, IResourceLease
     {
         private readonly int _priority;
@@ -67,38 +68,38 @@ namespace YLFramework.Resource
             get => Scope; set => Scope = value;
         }
 
-        /// <summary>The requested Addressables key, preserved as supplied and not used to find a replacement scene.</summary>
+        /// <summary>本次加载的原始键，不会按此键重新查找同名替代场景。</summary>
         public string Key
         {
             get;
         }
-        /// <summary>The load mode of this independent scene intent.</summary>
+        /// <summary>本次加载使用的叠加或替换模式。</summary>
         public LoadSceneMode Mode
         {
             get;
         }
-        /// <summary>The owning system's load generation, not merely a reusable native integer handle.</summary>
+        /// <summary>所属服务为本次加载分配的序号，用于区分可能复用原生句柄的不同加载。</summary>
         public long LoadSequence
         {
             get;
         }
-        /// <summary>Cleanup has been requested or an external unload has finished; this does not imply settlement.</summary>
+        /// <summary>已开始关闭或已完成外部卸载的收尾。为 true 时不可再借用，清理可能尚未结束。</summary>
         public bool IsDisposed
         {
             get; private set;
         }
-        /// <summary>All loading, activation and native unload obligations have ended and the load handle has been returned.</summary>
+        /// <summary>加载、激活和卸载已全部结束，需归还的加载引用也已释放。</summary>
         public bool IsSettled
         {
             get; private set;
         }
-        /// <summary>The most recent load, activation or cleanup failure. An unload failure retains the owner for retry.</summary>
+        /// <summary>当前记录的加载、激活或清理错误。没有错误时为 null，开始重试时可能清空。</summary>
         public ResourceException LastError
         {
             get; private set;
         }
 
-        /// <summary>Whether the live scene identity can still be borrowed, including a not-yet-activated scene.</summary>
+        /// <summary>是否仍可借用本次场景。延迟激活的场景可在尚未激活时有效。</summary>
         public bool IsValid
         {
             get
@@ -109,7 +110,9 @@ namespace YLFramework.Resource
             }
         }
 
-        /// <summary>Borrow this load's actual Scene. Deferred scenes can be valid without being loaded/activated yet.</summary>
+        /// <summary>借用本次加载对应的场景。延迟激活时，场景有效不代表已加载并激活。</summary>
+        /// <exception cref="ObjectDisposedException">租约已关闭。</exception>
+        /// <exception cref="ResourceException">会话已结束或场景不再可用。</exception>
         public Scene Scene
         {
             get
@@ -199,8 +202,9 @@ namespace YLFramework.Resource
             }
         }
 
-        /// <summary>Activate a deferred scene and observe actual native activation with an independent waiter.</summary>
-        /// <remarks>Canceling this waiter does not close the lease or reverse activation.</remarks>
+        /// <summary>请求激活延迟加载的场景，每次调用独立等待原生激活结束。</summary>
+        /// <returns>已激活或激活成功时交付 true。租约已关闭、场景失效或激活失败时请求失败。</returns>
+        /// <remarks>取消等待不会关闭租约或撤回激活。</remarks>
         public ResourceRequest<bool> ActivateAsync()
         {
             System.CheckThread();
@@ -224,8 +228,10 @@ namespace YLFramework.Resource
             return request;
         }
 
-        /// <summary>Request or retry cleanup and independently observe its real completion.</summary>
-        /// <remarks>Null/throwing native submission and last-scene rejection do not return the load handle.</remarks>
+        /// <summary>发起或重试场景清理，独立等待本次租约完成收尾。</summary>
+        /// <returns>完成时交付 true，已完成时立即成功。取消等待不会中止清理。</returns>
+        /// <remarks>如仍有待激活场景、目标为最后一个场景或原生卸载提交失败，保留加载引用供排除阻塞后重试。
+        /// 若归还加载句柄本身失败，后续调用返回该错误，不会重复归还。</remarks>
         public ResourceRequest<bool> UnloadAsync()
         {
             System.CheckThread();
@@ -247,7 +253,7 @@ namespace YLFramework.Resource
 
         ResourceRequest<bool> IResourceLease.CloseAsync() => UnloadAsync();
 
-        /// <summary>Begin the same asynchronous cleanup without waiting or discarding a failed owner.</summary>
+        /// <summary>发起异步清理，不等待完成。清理失败时仍须保留租约检查错误。</summary>
         public void Dispose()
         {
             System.CheckThread();
@@ -441,7 +447,7 @@ namespace YLFramework.Resource
                 {
                     throw Error(ResourceError.Unsupported, "The scene requires official default scene/bundled asset data providers.");
                 }
-                // Register native intent before entering provider/Unity code, including synchronous callbacks.
+                // 提交时可能同步收到卸载事件，须先标记这次原生加载，等取到具体场景后再匹配事件。
                 _nativeStarted = true;
                 _activationDeadline = Time.realtimeSinceStartup + _activationTimeoutSeconds;
                 _loadWork = _trace.StartWork(ResourceEventPhase.SceneLoad);
@@ -555,7 +561,7 @@ namespace YLFramework.Resource
             {
                 if (_scene.IsValid())
                 {
-                    // A completed operation cannot activate the still-valid deferred scene on retry.
+                    // 已完成的操作无法再次激活仍有效的场景，重试必须重新提交。
                     _activation = null;
                     _activationStarted = false;
                 }
@@ -603,7 +609,7 @@ namespace YLFramework.Resource
             }
             if (!_scene.IsValid() || !_scene.isLoaded)
             {
-                // A scene in an external unload is not proof of its actual end. Await its event.
+                // 外部卸载期间 isLoaded 可能已经变为 false，仍需等待卸载事件确认结束。
                 return;
             }
             if (!System.CanSubmitSceneUnload(this, out var failure))
@@ -646,7 +652,7 @@ namespace YLFramework.Resource
             }
             else if (_hasScene && _scene == scene && _unloadedFrame < 0)
             {
-                // Events only record evidence. Never release a handle or notify users on this stack.
+                // 事件只记录场景已结束的证据。由 Pump 在回调栈外核对原生操作，再归还句柄和通知调用者。
                 _unloadedFrame = Time.frameCount;
             }
         }

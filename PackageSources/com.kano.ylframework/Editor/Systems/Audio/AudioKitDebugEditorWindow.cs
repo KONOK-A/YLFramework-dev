@@ -13,7 +13,7 @@ using SessionState = YLFramework.Editor.Audio.AudioDiagnosticsSnapshot.SessionSt
 
 namespace YLFramework.Editor.Audio
 {
-    /// <summary>在编辑器中展示被动音频快照，保留按请求展开的播放诊断。</summary>
+    /// <summary>显示现有音频会话的快照。只有显式操作才会切换运行时浮窗或重置音效统计。</summary>
     [MovedFrom(true, "Project.AudioKit.Editor", "Project.AudioKit.Editor", "AudioKitDebugEditorWindow")]
     internal sealed class AudioKitDebugEditorWindow : EditorWindow
     {
@@ -106,7 +106,7 @@ namespace YLFramework.Editor.Audio
             Repaint();
         }
 
-        // IMGUI 的 Layout 和后续绘制使用同一组行，避免播放结束或声部复用改变当前布局。
+        // 仅在 Layout 时更新快照，后续绘制沿用同一组行，避免播放结束或声部复用打乱本次布局。
         private void RefreshLayout()
         {
             _isWide = position.width >= WideWindowWidth;

@@ -70,6 +70,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
     }
 
     /// <summary>在 Editor 主线程编排新基座或冻结基座上的补丁发布，不自动安装或切换官方设置。</summary>
+    /// <remarks>各阶段的异常、取消及 Unity 错误会写入报告并中止后续步骤。请查看 HasSucceeded 和实际记录的阶段。</remarks>
     [InitializeOnLoad]
     public static class HybridCLRBuildPipeline
     {
@@ -93,9 +94,9 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         /// <summary>生成全局原生能力、发布项目资源并构建真实 Player，最后冻结最终 AOT 基线。</summary>
         /// <param name="profile">直接拥有新基座且未绑定 BaseProfile 的已保存配置。</param>
         /// <param name="options">与配置及 enabled scenes 精确匹配、输出目录全新或为空的 Player 选项。</param>
-        /// <param name="cancellation">在阶段开始前检查并传入资源流程的取消令牌。</param>
+        /// <param name="cancellation">首次预检照常执行，此后各阶段开始前检查取消，并传给资源发布流程。取消记录在阶段报告中。</param>
         /// <returns>截至失败或最终基线冻结的实际阶段报告。</returns>
-        /// <remarks>取消不强制中断同步原生步骤，也不回滚此前已完成的生成、发布或部署。</remarks>
+        /// <remarks>会更新本配置的代码资产和官方分组，并在本地构建内容。取消不强制中断同步原生步骤，也不回滚已完成的写入。</remarks>
         public static HybridCLRBuildReport BuildBasePlayer(HybridCLRBuildProfile profile, BuildPlayerOptions options,
             CancellationToken cancellation = default)
         {
@@ -143,8 +144,8 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 }
 
                 string addressablesLink = null;
-                // Packed content supplies additional linker roots. A cold strip may precede those roots.
-                // Repeat once from the actual packed inputs; never freeze a base whose roots still differ.
+                // 首次 AOT 裁剪时可能还没有打包生成的 Addressables 链接器输入。
+                // 若打包改变了输入，只用实际结果再裁剪一次，仍不稳定就拒绝冻结基座。
                 for (var attempt = 0; attempt < 2; attempt++)
                 {
                     if (!Run(report, "EmptyMethodBridge", () =>
@@ -275,9 +276,10 @@ namespace YLFramework.Integrations.HybridCLR.Editor
 
         /// <summary>按持久冻结基线检查项目热更闭包并发布补丁，不裁剪 AOT、重建原生桥或构建 Player。</summary>
         /// <param name="profile">拥有或显式一层绑定完整基线的已保存项目配置。</param>
-        /// <param name="cancellation">阶段前及资源发布流程使用的取消令牌。</param>
+        /// <param name="cancellation">首次预检照常执行，此后各阶段开始前检查取消，并传给资源发布流程。取消记录在阶段报告中。</param>
         /// <returns>基线读取、编译、兼容检查及已执行发布阶段的报告。</returns>
-        /// <remarks>超出冻结登记的 metadata 或原生需求须建立新基座；本入口不部署也不修改冻结基线。</remarks>
+        /// <remarks>更新本配置的代码资产和分组，并按基线内容状态在本地构建更新，不执行部署或改写冻结基线。
+        /// 若需要基座未登记的 metadata 或原生能力，须构建新基座。</remarks>
         public static HybridCLRBuildReport PublishPatch(HybridCLRBuildProfile profile, CancellationToken cancellation = default)
         {
             var report = Validate(profile);

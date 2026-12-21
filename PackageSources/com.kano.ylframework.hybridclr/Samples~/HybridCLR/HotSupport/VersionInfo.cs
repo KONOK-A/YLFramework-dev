@@ -3,7 +3,7 @@ using System.Threading.Tasks;
 
 namespace YLFramework.Samples.HybridCLR.HotUpdate
 {
-    /// <summary>供 Entry 引用的热更支持程序集，提供版本及泛型、异步调用示例。</summary>
+    /// <summary>在 Support 程序集中提供版本信息，供 Entry 演示跨程序集泛型和异步调用。</summary>
     public static class VersionInfo
     {
         /// <summary>补丁实验使用的版本文本，不表示基座或发布兼容性已通过。</summary>

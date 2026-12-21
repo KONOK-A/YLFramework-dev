@@ -3,21 +3,21 @@ using UnityEngine;
 
 namespace YLFramework.Overlap
 {
-    /// <summary>
-    /// Caller-owned, main-thread geometry storage for Sector queries. No Unity object references or geometry cache.
-    /// Defaults: 256 native shapes/collider, 4096 vertices/shape, 1e-5 world-unit narrow-phase tolerance.
-    /// Limits are checked against trusted type bounds BEFORE GetShapes; capacities never silently grow.
-    /// </summary>
+    /// <summary>在主线程为二维扇区查询复用形状和顶点缓冲区，不缓存目标碰撞体。</summary>
+    /// <remarks>由创建者独占并在最后一次查询后释放。查询先检查每个碰撞体的形状数与顶点上界，超预算时失效，不擅自扩容。</remarks>
     public sealed class OverlapQueryWorkspace2D : IDisposable
     {
+        /// <summary>每个候选碰撞体允许导出的最大原生形状数。</summary>
         public int MaxShapesPerCollider
         {
             get;
         }
+        /// <summary>每个原生形状可容纳的顶点数。提取前使用该类型的保守上界检查，实际顶点较少也可能超出预算。</summary>
         public int MaxVerticesPerShape
         {
             get;
         }
+        /// <summary>扇区边界判断的正容差，单位为世界单位。外圆候选范围也按此值扩展。</summary>
         public float GeometryTolerance
         {
             get;
@@ -27,6 +27,11 @@ namespace YLFramework.Overlap
         private bool _inUse;
         private const double Roundoff = 2.2204460492503131e-16;
 
+        /// <summary>为连续多次扇区查询预留单个原生形状槽和顶点存储。</summary>
+        /// <param name="maxShapesPerCollider">单个碰撞体可包含的形状数上限，默认 256。</param>
+        /// <param name="maxVerticesPerShape">单个形状的顶点数上限，默认 4096。</param>
+        /// <param name="geometryTolerance">距离容差，默认 0.00001 个世界单位。</param>
+        /// <exception cref="ArgumentOutOfRangeException">任一上限非正，或容差非有限、非正。</exception>
         public OverlapQueryWorkspace2D(int maxShapesPerCollider = 256, int maxVerticesPerShape = 4096,
             float geometryTolerance = 0.00001f)
         {
@@ -54,6 +59,8 @@ namespace YLFramework.Overlap
             }
         }
 
+        /// <summary>解除对形状和顶点缓冲区的引用，重复释放无操作，释放后不能再参与查询。</summary>
+        /// <exception cref="InvalidOperationException">工作区仍在查询中。</exception>
         public void Dispose()
         {
             if (_inUse)
@@ -91,7 +98,7 @@ namespace YLFramework.Overlap
             {
                 return false;
             }
-            // Round outward: the native broad phase must also include the declared narrow-phase tolerance.
+            // 原生外圆也要覆盖窄相允许的容差。转成 float 后若半径缩小，就向外取相邻可表示值。
             if (radius < expanded)
             {
                 radius = BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(radius) + 1);
@@ -128,7 +135,7 @@ namespace YLFramework.Overlap
                 }
                 else if (composite.geometryType == CompositeCollider2D.GeometryType.Outlines)
                 {
-                    // A closed native chain repeats its first point. Total authored points bound every path.
+                    // 闭合边链会重复起点。用所有路径的总点数再加一，为单条路径预留上界。
                     vertexBound = (long)composite.pointCount + 1;
                 }
                 else
@@ -138,7 +145,7 @@ namespace YLFramework.Overlap
             }
             else
             {
-                // Tilemap/Custom/unknown types have no established pre-extraction per-shape vertex bound here.
+                // Tilemap、自定义及未知类型在导出前缺少可靠的单形状顶点上界，不能先写满缓冲再判断。
                 return OverlapQueryInvalidationReason.UnsupportedGeometry;
             }
             if (shapeCount <= 0 || vertexBound <= 0)
@@ -211,7 +218,7 @@ namespace YLFramework.Overlap
                 for (int j = 0; j < count; j++)
                 {
                     var vertex = _group.GetShapeVertex(0, j);
-                    // Exported vertices already include collider offset/scale; only the returned body pose is applied.
+                    // 导出顶点已包含碰撞体偏移及缩放。只使用返回的位姿矩阵，再转到以扇区圆心为原点的坐标系。
                     if (!TryRelativeCoordinate((double)matrix.m00 * vertex.x, (double)matrix.m01 * vertex.y,
                         matrix.m03, sector.Center.x, GeometryTolerance, out double x) ||
                         !TryRelativeCoordinate((double)matrix.m10 * vertex.x, (double)matrix.m11 * vertex.y,
@@ -231,6 +238,7 @@ namespace YLFramework.Overlap
                     }
                     _vertices[j] = new Point(rotatedX, rotatedY);
                 }
+                // 统一比较圆心或边线到扇区的距离。即使已命中仍检查后续形状，不能漏报导出或精度错误。
                 double margin = (double)shape.radius + GeometryTolerance;
                 double squaredMargin = margin * margin;
                 if (shape.shapeType == PhysicsShapeType2D.Circle)
@@ -273,7 +281,7 @@ namespace YLFramework.Overlap
                         {
                             return OverlapQueryInvalidationReason.InvalidGeometry;
                         }
-                        // Boundary distances alone miss a filled convex shape enclosing the entire region.
+                        // 凸多边形可能完全包住扇区而边界互不相交。再检查扇区中线上的代表点是否位于各边同一侧。
                         hit |= !(positive && negative);
                     }
                 }
@@ -284,7 +292,7 @@ namespace YLFramework.Overlap
         private static bool TryRelativeCoordinate(double first, double second, double translation, double center,
             double tolerance, out double coordinate)
         {
-            // Float matrix*vertex products are exact in double. Cancel the common translation BEFORE adding them.
+            // 先抵消刚体与扇区共有的大世界平移，再加局部偏移，避免小偏移在远离原点时被舍去。
             double delta = translation - center;
             double local = first + second;
             coordinate = delta + local;
@@ -322,7 +330,7 @@ namespace YLFramework.Overlap
 
         private readonly struct Region
         {
-            // NaN marks uncertified cancellation/interval decisions; the query converts it to InvalidGeometry, never a miss.
+            // 无法在容差预算内判定的消去误差或区间关系用 NaN 传回。上层将整次查询标为失效，不能当成未命中。
             private readonly double _outer;
             private readonly double _inner;
             private readonly double _halfAngle;
@@ -376,7 +384,7 @@ namespace YLFramework.Overlap
 
             internal double SegmentDistanceSquared(Point a, Point b)
             {
-                // Once the running minimum is reliably zero, no remaining boundary can reduce it.
+                // 依次检查端点、内外圆弧和两条径向边。已确认最小距离为零时，后续边界不会再改变结论。
                 double distance = Math.Min(PointDistanceSquared(a), PointDistanceSquared(b));
                 if (distance == 0)
                 {
@@ -441,7 +449,7 @@ namespace YLFramework.Overlap
                     {
                         return double.NaN;
                     }
-                    // Do not reconstruct roots via a + direction*t: enormous segments can round both t values to 0.5.
+                    // 从垂足沿单位方向定位交点。极长线段的两个插值参数可能都被舍入为 0.5，直接插值会丢失交点。
                     var nearest = line.Normal * line.Offset;
                     if (-offset >= line.Start && -offset <= line.End && InAngle(nearest - line.Unit * offset) ||
                         offset >= line.Start && offset <= line.End && InAngle(nearest + line.Unit * offset))
@@ -449,7 +457,7 @@ namespace YLFramework.Overlap
                         return 0;
                     }
                 }
-                // Interior extrema have the circle radius perpendicular to the segment; both sides matter for >180 degrees.
+                // 线段内部的距离极值出现在半径垂直于线段处。开口超过 180 度时，正反两侧都可能落在弧内。
                 var normal = line.Normal * radius;
                 if (InAngle(normal))
                 {
@@ -527,6 +535,7 @@ namespace YLFramework.Overlap
 
             internal SegmentLine(Point a, Point b)
             {
+                // 沿线投影给出有限区间，法向投影给出直线到圆心的有符号距离。分别跟踪误差以判断靠近端点的交点。
                 var direction = b - a;
                 if (direction.X == 0 || direction.Y == 0)
                 {

@@ -2,13 +2,9 @@ using System;
 
 namespace YLFramework.FSM
 {
-    /// <summary>
-    /// 通过委托快速定义状态行为的轻量状态实现，适合普通业务代码即时拼装简单状态。
-    /// 各 OnXxx 方法链式返回自身；未设置的委托不会执行；
-    /// 同一委托重复设置时以后一次为准（覆盖而非叠加）；Condition 未设置时默认允许切入。
-    /// 状态对象由调用方创建并持有，FSM 回收时会清空全部委托（DeInit），之后可重新配置复用。
-    /// 委托状态不接收 FSM / 状态 ID / Owner 注入（Init 为空实现）；委托中需要这些引用时请自行捕获外部变量。
-    /// </summary>
+    /// <summary>通过委托配置代码状态机的行为，可直接构造或由状态机按标识创建。</summary>
+    /// <typeparam name="TStateId">注册此状态所用的标识类型。</typeparam>
+    /// <remarks>每个设置入口替换原委托，传 null 可单独清除。Init 不保存上下文，需要时由委托捕获。DeInit 清空所有委托，复用前需重新配置。</remarks>
     public sealed class CustomState<TStateId> : IState<TStateId>
     {
         private Func<bool> _onCondition;
@@ -19,49 +15,63 @@ namespace YLFramework.FSM
         private Action _onGui;
         private Action _onExit;
 
-        /// <summary>设置切入条件；未设置时默认允许切入。重复设置以后一次为准。</summary>
+        /// <summary>设置切换到此状态前的条件，不影响初次启动和原地恢复。</summary>
+        /// <param name="onCondition">返回 true 允许切入，未设置时默认允许。</param>
+        /// <returns>当前状态，便于继续配置。</returns>
         public CustomState<TStateId> OnCondition(Func<bool> onCondition)
         {
             _onCondition = onCondition;
             return this;
         }
 
-        /// <summary>设置切入回调。重复设置以后一次为准。</summary>
+        /// <summary>设置启动、恢复或切入时的处理。</summary>
+        /// <param name="onEnter">进入本状态时同步执行的回调。</param>
+        /// <returns>当前状态，便于继续配置。</returns>
         public CustomState<TStateId> OnEnter(Action onEnter)
         {
             _onEnter = onEnter;
             return this;
         }
 
-        /// <summary>设置 Update 回调。重复设置以后一次为准。</summary>
+        /// <summary>设置当前状态的逐帧处理。</summary>
+        /// <param name="onUpdate">收到 Update 时执行，状态计时在回调返回后结算。</param>
+        /// <returns>当前状态，便于继续配置。</returns>
         public CustomState<TStateId> OnUpdate(Action onUpdate)
         {
             _onUpdate = onUpdate;
             return this;
         }
 
-        /// <summary>设置 LateUpdate 回调。重复设置以后一次为准。</summary>
+        /// <summary>设置后期更新处理。</summary>
+        /// <param name="onLateUpdate">收到状态机转发的 LateUpdate 时执行的回调。</param>
+        /// <returns>当前状态，便于继续配置。</returns>
         public CustomState<TStateId> OnLateUpdate(Action onLateUpdate)
         {
             _onLateUpdate = onLateUpdate;
             return this;
         }
 
-        /// <summary>设置 FixedUpdate 回调。重复设置以后一次为准。</summary>
+        /// <summary>设置固定步更新处理。</summary>
+        /// <param name="onFixedUpdate">收到状态机转发的 FixedUpdate 时执行的回调。</param>
+        /// <returns>当前状态，便于继续配置。</returns>
         public CustomState<TStateId> OnFixedUpdate(Action onFixedUpdate)
         {
             _onFixedUpdate = onFixedUpdate;
             return this;
         }
 
-        /// <summary>设置 OnGUI 回调。重复设置以后一次为准。</summary>
+        /// <summary>配置界面绘制回调，本次调用不触发绘制。</summary>
+        /// <param name="onGui">收到状态机转发的 OnGUI 时执行的回调。</param>
+        /// <returns>当前状态，便于继续配置。</returns>
         public CustomState<TStateId> OnGUI(Action onGui)
         {
             _onGui = onGui;
             return this;
         }
 
-        /// <summary>设置切出回调。重复设置以后一次为准。</summary>
+        /// <summary>设置本次运行结束时的处理。</summary>
+        /// <param name="onExit">切出、暂停或清理运行中的状态机时执行的回调。</param>
+        /// <returns>当前状态，便于继续配置。</returns>
         public CustomState<TStateId> OnExit(Action onExit)
         {
             _onExit = onExit;
@@ -76,11 +86,12 @@ namespace YLFramework.FSM
         }
 
         /// <inheritdoc />
+        /// <remarks>此实现不保存参数，需要上下文时由业务委托自行捕获。</remarks>
         public void Init(Fsm<TStateId> machine, TStateId id, IFsmOwner owner)
         {
         }
 
-        /// <inheritdoc />
+        /// <summary>清空条件和全部生命周期委托，释放对回调目标的引用。</summary>
         public void DeInit()
         {
             _onCondition = null;

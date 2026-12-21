@@ -17,12 +17,14 @@ namespace YLFramework.Core
         {
             get;
         }
-        /// <summary>该身份匹配时逐字段应用的覆盖值。</summary>
+        /// <summary>开窗使用的地址或 Prefab 命中这条规则时，逐字段应用的配置。</summary>
         public PanelOverrides Overrides
         {
             get;
         }
         /// <summary>创建地址规则；绑定 Module 时统一校验并复制，不触发资源加载。</summary>
+        /// <param name="assetName">与开窗时完全相同的项目内非空白路径。</param>
+        /// <param name="overrides">优先于模板默认值、低于单次打开参数的字段覆盖。</param>
         public PanelRule(string assetName, PanelOverrides overrides)
         {
             AssetName = assetName;
@@ -30,6 +32,8 @@ namespace YLFramework.Core
             Overrides = overrides;
         }
         /// <summary>创建直接来源规则；绑定时拒绝空引用、销毁引用和重复规则。</summary>
+        /// <param name="prefab">用于引用匹配的存活模板根对象，绑定规则不会接管其生命周期。</param>
+        /// <param name="overrides">命中该模板时应用的配置，单次打开仍可按字段覆盖。</param>
         public PanelRule(GameObject prefab, PanelOverrides overrides)
         {
             AssetName = null;

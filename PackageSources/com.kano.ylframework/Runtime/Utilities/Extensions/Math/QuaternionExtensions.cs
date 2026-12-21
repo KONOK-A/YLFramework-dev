@@ -9,16 +9,14 @@ namespace YLFramework.Extensions
     public class QuaternionExtensions
     {
 
-        /// <summary>
-        /// 返回 current 到 from 的最短旋转角与 from/to 最短角的比值，不限制在 0..1。
-        /// 接受有限非零 Quaternion 并归一化；q/-q 等价，同端点返回 0。
-        /// 这是角距离比，不判断 current 是否位于同一插值弧上；非法旋转抛 ArgumentException，
-        /// 无法表示为有限 float 的比例抛 InvalidOperationException。
-        /// </summary>
-        /// <param name="from">作为角距离起点的旋转。</param>
-        /// <param name="to">确定分母角距离的终点旋转。</param>
-        /// <param name="current">待计算相对角距离的旋转。</param>
-        /// <returns>起点到 current 的最短角距离除以起终点角距离；端点等价时返回 0。</returns>
+        /// <summary>按最短角距离求旋转进度，不要求当前旋转落在起终点的插值弧上。</summary>
+        /// <param name="from">测量角距离的起点。</param>
+        /// <param name="to">确定总角距离的终点。</param>
+        /// <param name="current">计算进度时使用的当前旋转。</param>
+        /// <returns>起点到当前旋转的角距离与总角距离之比，可超过 1，起终点等价时返回 0。</returns>
+        /// <remarks>三个旋转均先归一化，互为相反数的四元数表示同一旋转。</remarks>
+        /// <exception cref="ArgumentException">任一四元数为零或包含非有限分量。</exception>
+        /// <exception cref="InvalidOperationException">比例超出有限 float 的表示范围。</exception>
         public static float InverseLerp(Quaternion from, Quaternion to, Quaternion current)
         {
             from = NormalizeRotation(from, nameof(from));

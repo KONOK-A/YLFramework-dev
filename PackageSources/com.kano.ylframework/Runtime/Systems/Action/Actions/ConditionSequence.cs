@@ -43,6 +43,7 @@ namespace YLFramework.Actions
         /// <param name="condition">每次启动时求值一次的条件，不持续轮询。</param>
         /// <param name="sequenceSetting">条件为真时配置新子序列的回调。</param>
         /// <returns>尚未判断条件的分支动作；配置回调不在分配时执行。</returns>
+        /// <exception cref="ArgumentNullException">条件或子序列配置委托为 null。</exception>
         public static ConditionSequence Allocate(Func<bool> condition, Action<ISequence> sequenceSetting)
         {
             if (condition == null)
@@ -236,6 +237,7 @@ namespace YLFramework.Actions
         /// <param name="condition">每次启动时求值一次的条件，不等待其变为真。</param>
         /// <param name="sequenceSetting">条件为真时配置新子序列的回调。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合、条件或配置委托为 null。</exception>
         public static ISequence ConditionSequence(this ISequence self, Func<bool> condition, Action<ISequence> sequenceSetting)
         {
             return ActionLease.AppendOwned(self, global::YLFramework.Actions.ConditionSequence.Allocate(condition, sequenceSetting));

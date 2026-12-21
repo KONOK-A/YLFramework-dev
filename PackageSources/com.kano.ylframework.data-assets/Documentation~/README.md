@@ -142,4 +142,4 @@ DataAssets 工作簿读写 `root.configs` 中的条目，按配置根已绑定�
 - [Resource 使用说明](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/Resource.md)
 - [公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)与[框架快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)
 
-跨包链接指向源码仓库当前文档。
+跨包资料按包 ID 和包内路径定位。

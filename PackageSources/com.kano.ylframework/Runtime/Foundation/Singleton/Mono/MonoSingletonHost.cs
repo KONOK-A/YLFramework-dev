@@ -3,12 +3,10 @@ using UnityEngine;
 
 namespace YLFramework.Singletons
 {
-    /// <summary>
-    /// 可选的单例宿主基类：支持从场景（含未激活对象）收养实例，并按所有权区分“自建宿主”与“借用组件”的释放行为。
-    /// 模块必须在 <see cref="OnHostRelease"/> 中清理自身资源——宿主销毁流程会先同步调用该钩子。
-    /// 该类不改变 MonoSingleton 的默认行为，仅在显式选择使用时生效。
-    /// </summary>
+    /// <summary>可复用场景组件的单例宿主基类，释放时区分自建对象与借来的组件。</summary>
     /// <typeparam name="T">单例类型（继承时传入自身）。</typeparam>
+    /// <remarks>默认可采用未激活的组件。派生类在 <see cref="OnHostRelease"/> 中清理资源。
+    /// 通常释放自建宿主时销毁整个 GameObject，释放借用宿主时只销毁组件。</remarks>
     public abstract class MonoSingletonHost<T> : MonoBehaviour, ISingleton where T : MonoSingletonHost<T>
     {
         private static T _instance;
@@ -17,7 +15,7 @@ namespace YLFramework.Singletons
         private bool _isInitialized;
 
         /// <summary>
-        /// 宿主是否已释放；释放后 HasInstance 为 false，模块应停止使用该宿主。
+        /// 当前组件是否已经释放。释放后须停止使用该组件，类型缓存中可能已有其他宿主。
         /// </summary>
         protected bool IsHostReleased
         {
@@ -25,7 +23,7 @@ namespace YLFramework.Singletons
         }
 
         /// <summary>
-        /// 宿主 GameObject 是否由本类创建：true 时释放会销毁整个 GameObject，false（借用组件）时只销毁或禁用组件。
+        /// 宿主是否由创建流程提供。为 true 时正常释放会销毁整个 GameObject，收养的场景组件则只销毁组件。
         /// </summary>
         protected bool OwnsHostGameObject => _ownsGameObject;
 
@@ -35,7 +33,7 @@ namespace YLFramework.Singletons
         protected bool IsCurrentHost => ReferenceEquals(_instance, this);
 
         /// <summary>
-        /// 缓存的宿主引用；在同步释放钩子返回前仍可见，便于模块清理逻辑访问。
+        /// 当前类型的缓存引用。释放当前宿主时，在释放钩子返回后才清除仍指向它的引用。
         /// </summary>
         protected static T CachedHost => _instance;
 
@@ -45,7 +43,7 @@ namespace YLFramework.Singletons
         protected virtual Transform HostParent => null;
 
         /// <summary>
-        /// 自建宿主是否跨场景常驻（仅播放模式下生效），默认 true。
+        /// 自建宿主没有指定父节点时是否跨场景常驻，默认在播放中常驻。
         /// </summary>
         protected virtual bool PersistentHost => true;
 
@@ -56,7 +54,7 @@ namespace YLFramework.Singletons
         }
 
         /// <summary>
-        /// 单例实例；首次访问时收养场景实例或创建宿主。
+        /// 取得并初始化宿主，允许采用未激活的场景组件。非播放或退出期间没有有效缓存时返回 null。
         /// </summary>
         public static T Instance => GetInstance();
 
@@ -68,21 +66,21 @@ namespace YLFramework.Singletons
         /// <summary>
         /// 尝试获取有效宿主；不会触发查找或创建。
         /// </summary>
+        /// <param name="instance">当前未释放的缓存宿主，失败时为 null。</param>
+        /// <returns>有有效缓存时返回 true，不保证已通过 Instance 完成初始化。</returns>
         public static bool TryGetInstance(out T instance)
         {
             instance = HasInstance ? _instance : null;
             return instance != null;
         }
 
-        /// <summary>
-        /// 查找或创建宿主：优先复用缓存；否则收养场景中的实例，同一时刻只保留一个（多余的未释放宿主会调用 ReleaseHost）；
-        /// 仍无则创建新宿主（创建方式可由 createGameObject 自定义，为 null 时新建以类型名命名的 GameObject 并挂载 T）。
-        /// 非播放模式下默认返回 null，allowEditMode 为 true 时允许。
-        /// </summary>
-        /// <param name="allowEditMode">非播放模式下是否允许查找/创建。</param>
-        /// <param name="createGameObject">自定义宿主 GameObject 的创建方式；null 时使用默认创建。</param>
+        /// <summary>获取并初始化宿主，依次尝试有效缓存、已有场景组件和新建对象。</summary>
+        /// <param name="allowEditMode">是否允许在编辑模式下查找或创建宿主。已有缓存不受此限制。</param>
+        /// <param name="createGameObject">自定义创建器必须返回已挂载 T 且可整体销毁的对象。传入 null 使用默认创建流程。</param>
         /// <param name="includeInactive">查找时是否包含未激活对象，默认 true。</param>
-        /// <returns>宿主实例；不可用时返回 null。</returns>
+        /// <returns>正常获取或初始化中重入时返回当前宿主。无有效缓存且不允许创建时返回 null，包括应用退出期间。</returns>
+        /// <remarks>场景扫描按 InstanceID 升序采用首个未释放组件，并释放其余可用候选。
+        /// 未指定创建器时，新建以类型名命名的 GameObject 并挂载组件。初始化抛错会向上传播，后续获取可重试。</remarks>
         protected static T GetInstance(bool allowEditMode = false, Func<GameObject> createGameObject = null,
             bool includeInactive = true)
         {
@@ -136,6 +134,8 @@ namespace YLFramework.Singletons
         /// <summary>
         /// 当前是否允许创建宿主：播放中受退出状态限制，非播放中由 allowEditMode 决定。
         /// </summary>
+        /// <param name="allowEditMode">非播放时是否允许创建，默认不允许。</param>
+        /// <returns>播放中未进入退出流程，或在编辑模式显式允许创建时返回 true。</returns>
         protected static bool CanCreateHost(bool allowEditMode = false) =>
             Application.isPlaying ? !_isQuitting && !SingletonSessionState.IsApplicationQuitting : allowEditMode;
 
@@ -163,7 +163,7 @@ namespace YLFramework.Singletons
         }
 
         /// <summary>
-        /// 宿主初始化回调；仅在首次取得宿主时调用一次（初始化失败会回滚标记，允许重试）。
+        /// 首次取得宿主时同步执行，基类默认不执行操作。回调中可重入 Instance，抛错后下次获取会重试。
         /// </summary>
         public virtual void OnSingletonInit()
         {
@@ -172,6 +172,7 @@ namespace YLFramework.Singletons
         /// <summary>
         /// 激活时登记：若已有其他缓存实例，则释放自己（后激活的让位于先登记者）。
         /// </summary>
+        /// <remarks>重写时先调用基类，再确认自身未被释放。登记只设置缓存，初始化由首次获取触发。</remarks>
         protected virtual void Awake()
         {
             if (!Application.isPlaying || IsHostReleased)
@@ -195,7 +196,7 @@ namespace YLFramework.Singletons
         /// （自建宿主销毁整个 GameObject；借用组件只销毁组件）。
         /// 重复调用安全；不会影响替换实例。
         /// </summary>
-        /// <param name="keepBorrowedComponent">true 且宿主为借用组件时，只清空缓存，不销毁组件。</param>
+        /// <param name="keepBorrowedComponent">为 true 且宿主为借用组件时，只解除缓存，不禁用组件或调用释放钩子，后续可再次采用。</param>
         protected void ReleaseHost(bool keepBorrowedComponent = false)
         {
             if (IsHostReleased)
@@ -237,10 +238,9 @@ namespace YLFramework.Singletons
             }
         }
 
-        /// <summary>
-        /// 宿主释放时的资源清理钩子；在销毁 GameObject / 组件之前同步调用，模块必须在此清理自身资源。
-        /// 钩子抛异常时异常向上传播，但清引用与销毁流程仍会继续（由 finally 保证）。
-        /// </summary>
+        /// <summary>宿主释放时同步清理派生类持有的资源。基类默认不执行操作。</summary>
+        /// <remarks>主动释放时先调用此钩子，即使抛错也会继续清除自身缓存和销毁对象。
+        /// 外部销毁后补做释放时 Unity 对象可能已失效，避免无条件访问其原生成员。</remarks>
         protected virtual void OnHostRelease()
         {
         }
@@ -248,6 +248,7 @@ namespace YLFramework.Singletons
         /// <summary>
         /// 外部销毁宿主时调用：若尚未释放则先执行 <see cref="OnHostRelease"/>，最后清空缓存引用。
         /// </summary>
+        /// <remarks>重写时保留基类调用，模块资源清理应集中在 OnHostRelease。</remarks>
         protected virtual void OnDestroy()
         {
             try
@@ -264,18 +265,13 @@ namespace YLFramework.Singletons
             }
         }
 
-        /// <summary>
-        /// 应用退出时标记退出状态，退出期间不再创建新宿主。
-        /// </summary>
+        /// <summary>应用退出时禁止本类型在运行模式下再创建宿主。重写时先调用基类，避免退出逻辑触发新建。</summary>
         protected virtual void OnApplicationQuit() => _isQuitting = true;
 
-        /// <summary>
-        /// 清理已被 Unity 销毁（fake-null）但缓存仍持有的宿主引用。
-        /// 从未激活过的对象不会收到 OnDestroy，因此需要在访问时兜底释放。
-        /// </summary>
+        /// <summary>访问缓存时补做宿主清理，覆盖从未激活因而收不到 OnDestroy 的对象。</summary>
         private static void ReleaseDestroyedHost()
         {
-            // Unity 不会给从未激活过的对象发送 OnDestroy
+            // 托管引用仍存在但 Unity 对象已销毁时，仍可通过原引用执行托管资源清理。
             if (!ReferenceEquals(_instance, null) && _instance == null)
             {
                 _instance.ReleaseHost();

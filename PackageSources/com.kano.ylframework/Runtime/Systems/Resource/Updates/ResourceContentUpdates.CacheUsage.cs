@@ -85,6 +85,8 @@ namespace YLFramework.Resource
         }
 
         /// <summary>只读盘点本应用和渠道的补丁缓存。可在内容会话启动前调用。</summary>
+        /// <param name="cancellation">取消本轮后台盘点，不停止内容会话或准备任务。</param>
+        /// <returns>文件和逻辑字节数的观察结果。读取不完整时应同时检查 Issues 和各项统计的可信程度。</returns>
         public Task<ResourceCacheUsageReport> InspectCacheAsync(CancellationToken cancellation = default) =>
             Task.Run(() => InspectCache(cancellation), cancellation);
 
@@ -109,6 +111,7 @@ namespace YLFramework.Resource
             if (versionsPresent)
                 scan.ReadFiles(VersionsRoot, name => TryClassifyPatchFile(name, true, out var kind) ? kind : null, Classify);
 
+            // 初次盘点后复核写入者、控制记录和暂存路径。引用若已变化，仍可报告文件长度，但不能沿用去留判断。
             bool stable = true;
             if (idle && writerObservation == null)
             {
@@ -365,7 +368,7 @@ namespace YLFramework.Resource
 
             void AddManifest(ResourceContentManifest manifest, ResourceCacheRetention reason)
             {
-                // Include downloaded optional chapters and their signed dependencies.
+                // 已下载的可选章节及其签名依赖也属于版本的保留范围，不能只从必需文件推断。
                 Add(AnnouncementPath(manifest.Digest), reason);
                 foreach (var artifact in manifest.Artifacts.Values)
                 {

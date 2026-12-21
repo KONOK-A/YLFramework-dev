@@ -25,7 +25,7 @@ namespace YLFramework.Editor.Buff
         private int? _pendingSelection;
         private bool _refresh = true;
 
-        /// <summary>等待下一次 Layout 切换详情的事件数，保留原窗口的公开字段。</summary>
+        /// <summary>选择变化后等待 Layout 切换详情的事件数，完成绑定或释放列表时归零。</summary>
         public int idChangeCount;
 
         internal static string SelectGuid
@@ -91,6 +91,7 @@ namespace YLFramework.Editor.Buff
         }
 
         /// <summary>按配表恢复各自的树状态，清除旧详情和输入焦点。</summary>
+        /// <param name="item">目标 Buff 配表。传入空引用时释放当前列表。</param>
         public void SetCurrentConfigs(BuffsConfig item)
         {
             ReleaseTree();
@@ -135,7 +136,8 @@ namespace YLFramework.Editor.Buff
             _refresh = false;
         }
 
-        /// <summary>支持从 Inspector 打开后立即定位Buff，以及修改Buff ID 后重新选中原条目。</summary>
+        /// <summary>清除搜索并定位指定的 Buff。列表尚未创建时暂存选择。</summary>
+        /// <param name="id">当前配表中的 Buff ID。</param>
         public void SetSelection(int id)
         {
             if (BuffListTree == null)
@@ -157,6 +159,7 @@ namespace YLFramework.Editor.Buff
         private static string TableName(BuffsConfig table) =>
             string.IsNullOrWhiteSpace(table.displayName) ? table.name : table.displayName;
 
+        /// <summary>在布局阶段刷新列表和详情，绘制当前 Buff 配表的工具栏与编辑区域。</summary>
         protected override void OnGUI()
         {
             if (Event.current.type == EventType.Layout && _refresh)
@@ -178,6 +181,8 @@ namespace YLFramework.Editor.Buff
                 GetStatus());
         }
 
+        /// <summary>绘制 Buff 列表、搜索框和创建菜单。</summary>
+        /// <param name="rect">分配给列表的窗口区域。</param>
         protected override void DrawGuiLeft(Rect rect)
         {
             _gui.DrawEntries(rect, BuffListTree, "Buff", BuffListTree.TotalCount,
@@ -216,6 +221,8 @@ namespace YLFramework.Editor.Buff
             BuffConfigDataInspector.Instance.ReleaseSelection();
         }
 
+        /// <summary>显示唯一可见选中项的 Buff 详情，多选或无选择时显示提示。</summary>
+        /// <param name="rect">分配给详情的窗口区域。</param>
         protected override void DrawGuiRight(Rect rect)
         {
             if (!_detail)

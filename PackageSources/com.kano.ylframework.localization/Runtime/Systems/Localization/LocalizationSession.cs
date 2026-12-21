@@ -12,7 +12,9 @@ using UnityEditor;
 
 namespace YLFramework.Localization
 {
-    /// <summary>主线程消费者的本地化绑定作用域；不拥有官方全局设置、表或业务数据。</summary>
+    /// <summary>在 Unity 主线程集中管理一组本地化订阅，不接管官方语言设置、表或业务数据。</summary>
+    /// <remarks>创建者须将会话保留到异步内容使用完毕，再在创建线程释放。手动会话可分别交付已就绪的绑定，
+    /// 需要文字和资产全部就绪后再显示时使用 <see cref="LocalizationGroup"/> 或独立的类型化组件。</remarks>
     public sealed class LocalizationSession : IDisposable
     {
         private static readonly HashSet<LocalizationSession> _sessions = new HashSet<LocalizationSession>();
@@ -37,7 +39,7 @@ namespace YLFramework.Localization
         internal bool IsConfiguring => _configurationDepth != 0;
         internal event Action Changed;
 
-        /// <summary>本会话已释放后不能再次绑定。</summary>
+        /// <summary>是否已开始释放。为 true 时拒绝新绑定，旧引用的延迟清理可能尚未结束。</summary>
         public bool IsDisposed
         {
             get; private set;
@@ -57,7 +59,7 @@ namespace YLFramework.Localization
             }
         }
 
-        /// <summary>官方初始化及本轮所有有效绑定均已完成。</summary>
+        /// <summary>官方初始化和所有有效绑定均已就绪，且没有待处理的语言刷新或错误。显示回调可能尚未执行。</summary>
         public bool IsReady
         {
             get
@@ -87,6 +89,8 @@ namespace YLFramework.Localization
         }
 
         /// <summary>在 Unity 主线程创建；项目必须已显式配置官方 Localization Settings。</summary>
+        /// <remarks>初始化未结束时可以先登记绑定。初始化失败通过 <see cref="Error"/> 报告。</remarks>
+        /// <exception cref="InvalidOperationException">正在关闭会话、应用退出中、当前没有同步上下文或尚未配置官方设置。</exception>
         public LocalizationSession()
         {
             if (_isClosing || SingletonSessionState.IsApplicationQuitting)
@@ -114,6 +118,14 @@ namespace YLFramework.Localization
         }
 
         /// <summary>复制引用模板，先配置局部变量，再激活官方字符串订阅。</summary>
+        /// <param name="reference">已选择字符串表项的官方模板，保留语言覆盖、回退设置、参数及已有变量。</param>
+        /// <param name="apply">在主线程接收格式化结果，缺译遵循官方策略，可能收到空文本。</param>
+        /// <param name="configure">可选的同步配置回调。此处可先绑定变量，配置抛错会尝试释放本次绑定并传播异常。</param>
+        /// <returns>本次独立绑定，可单独释放，也会随会话清理。加载、格式化或交付失败可查看绑定的 Error。</returns>
+        /// <exception cref="ArgumentNullException">模板或交付回调为 null。</exception>
+        /// <exception cref="ArgumentException">模板未选择表项。</exception>
+        /// <exception cref="ObjectDisposedException">会话已释放。</exception>
+        /// <exception cref="InvalidOperationException">未在会话创建线程调用。</exception>
         public LocalizedStringBinding BindString(LocalizedString reference, Action<string> apply,
             Action<LocalizedStringBinding> configure = null)
         {
@@ -138,6 +150,15 @@ namespace YLFramework.Localization
         }
 
         /// <summary>绑定类型化官方资产引用；本会话只归还自己持有的句柄引用。</summary>
+        /// <typeparam name="T">资产表项应提供的 Unity 资产类型。</typeparam>
+        /// <param name="reference">已选择资产表项的模板。优先使用模板指定的语言，回退按模板设置处理。</param>
+        /// <param name="apply">在主线程接收借用资产的回调。绑定在回调结束后归还旧显示引用，即使回调抛错也会归还。
+        /// 解除绑定时归还当前显示引用。</param>
+        /// <returns>可提前解除本次绑定的句柄。加载或交付失败通过 <see cref="Error"/> 报告。</returns>
+        /// <exception cref="ArgumentNullException">模板或交付回调为 null。</exception>
+        /// <exception cref="ArgumentException">模板未选择资产表项。</exception>
+        /// <exception cref="ObjectDisposedException">会话已释放。</exception>
+        /// <exception cref="InvalidOperationException">未在会话创建线程调用。</exception>
         public IDisposable BindAsset<T>(LocalizedAsset<T> reference, Action<T> apply) where T : UnityEngine.Object
         {
             CheckActive();
@@ -150,7 +171,9 @@ namespace YLFramework.Localization
             return binding;
         }
 
-        /// <summary>重新请求本会话内容，不清空官方数据库或其他消费者。</summary>
+        /// <summary>按当前语言重新请求所有有效绑定。初始化未成功或仍在配置时直接返回，不重启官方初始化。</summary>
+        /// <exception cref="ObjectDisposedException">会话已释放。</exception>
+        /// <exception cref="InvalidOperationException">未在会话创建线程调用。</exception>
         public void Refresh()
         {
             CheckActive();
@@ -206,6 +229,7 @@ namespace YLFramework.Localization
             {
                 return;
             }
+            // 先提交字体和图片，再提交文本。快照隔离回调中的增删，已释放的绑定即使还在快照里也要跳过。
             var bindings = _bindings.ToArray();
             Array.Sort(bindings, (first, second) => first.CommitOrder.CompareTo(second.CommitOrder));
             foreach (var binding in bindings)
@@ -315,6 +339,7 @@ namespace YLFramework.Localization
         {
             if (IsDisposed)
                 return;
+            // 连续切换语言共用一次延迟刷新，但每次先更新目标语言，避免任务执行时仍读取首次切换的值。
             _locale = locale;
             if (!_locale)
             {
@@ -339,7 +364,10 @@ namespace YLFramework.Localization
             }
         }
 
-        /// <summary>幂等结束作用域；即使某个释放动作失败也继续清理其余绑定。</summary>
+        /// <summary>结束本会话，解除语言监听并逐个释放绑定。失败的清理可再次调用此方法重试。</summary>
+        /// <remarks>字符串引用的最终释放可能延后到官方事件分发结束。不会关闭官方全局系统或其他会话。</remarks>
+        /// <exception cref="InvalidOperationException">需要清理时未在创建线程调用。</exception>
+        /// <exception cref="AggregateException">至少一项绑定清理失败，已尝试清理其余绑定。</exception>
         public void Dispose()
         {
             if (IsDisposed && _bindings.Count == 0 && _retiredReferences.Count == 0)

@@ -3,11 +3,12 @@ using UnityEngine.UI;
 
 namespace YLFramework.UI
 {
-    /// <summary>自绘黑白双线游标，不依赖未授权图片。</summary>
+    /// <summary>用 UGUI 网格绘制取色器的黑白双环游标，无需外部贴图。</summary>
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class ColorSelectorCursor : MaskableGraphic
     {
-        /// <summary>按矩形短边绘制外黑内白的双环游标，并用 Graphic.color 调制顶点颜色。</summary>
+        /// <summary>按矩形短边绘制外黑内白的双环，并用 Graphic.color 调制顶点颜色。</summary>
+        /// <param name="mesh">由 UGUI 提供的网格缓冲区，本次清空并重建，不保留引用。</param>
         protected override void OnPopulateMesh(VertexHelper mesh)
         {
             mesh.Clear();

@@ -14,7 +14,7 @@
 
 用 `Fsm<TStateId>` 在代码中声明状态、回调和转换，适用于需要由业务自行驱动的小型状态机。
 
-需要资产驱动状态和转换配置时，查看 [StateMachine 包手册（源码仓库当前文档）](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.state-machine/Documentation~/README.md)。两者独立：轻量 FSM 不读取状态机资产，也不需要 Module、统一 Manager 或公共 Root。调用方自行驱动并管理回收，关闭 Module 不会自动停止外部 FSM。
+需要资产驱动状态和转换配置时，查看 [StateMachine 包手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.state-machine/Documentation~/README.md)。两者独立：轻量 FSM 不读取状态机资产，也不需要 Module、统一 Manager 或公共 Root。调用方自行驱动并管理回收，关闭 Module 不会自动停止外部 FSM。
 
 ## 位置
 

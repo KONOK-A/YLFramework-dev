@@ -35,11 +35,17 @@ namespace YLFramework.Editor.Buff
 
         internal static void Open() => SettingsService.OpenProjectSettings(SettingsPath);
 
+        /// <summary>建立效果分类的设置页，首次绘制时读取 Buff 项目设置。</summary>
+        /// <param name="path">Unity 设置树中的页面路径。</param>
+        /// <param name="scopes">页面显示范围，内置入口使用项目范围。</param>
+        /// <param name="keywords">设置搜索所用的关键词。默认不额外指定。</param>
         public BuffSettingsProvider(string path, SettingsScope scopes, IEnumerable<string> keywords = null)
             : base(path, scopes, keywords)
         {
         }
 
+        /// <summary>绘制分类列表与效果分组，提交修改时尝试保存。保存失败后可重试或重新读取。</summary>
+        /// <param name="searchContext">Unity 传入的搜索词。本页不据此过滤效果分类。</param>
         public override void OnGUI(string searchContext)
         {
             if (_loadError != null)
@@ -126,6 +132,7 @@ namespace YLFramework.Editor.Buff
             _pendingSave = settings;
             try
             {
+                // 首次写入失败后，磁盘文件可能被其他窗口更新。只在重试时对照上次读取的内容，避免覆盖新版本。
                 if (_saveError != null)
                 {
                     var current = BuffSystemSettings.ReadPersistedSettings();
@@ -410,6 +417,8 @@ namespace YLFramework.Editor.Buff
     /// <summary>向 Unity 注册 Buff 项目设置。</summary>
     public static class BuffSystemProjectSettings
     {
+        /// <summary>为 Unity 提供 Buff 项目设置入口。</summary>
+        /// <returns>供设置窗口复用的分类编辑页。</returns>
         [SettingsProvider]
         public static SettingsProvider Settings() => BuffSettingsProvider.Instance;
     }

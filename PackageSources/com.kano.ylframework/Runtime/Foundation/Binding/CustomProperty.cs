@@ -11,13 +11,10 @@ namespace YLFramework.Binding
         }
     }
 
-    /// <summary>
-    /// 外部来源只读属性：值始终由构造时传入的 getter 决定。
-    /// 读取 Value 时会调用 getter 并把结果缓存到内部字段；通过 Value 赋值写入的值会在下一次读取时被 getter 覆盖，
-    /// 因此写入主要用于“比较后触发通知”，不能改变最终值。
-    /// 适用于把外部数据（配置、时间、第三方状态）适配成可绑定属性。
-    /// </summary>
-    /// <typeparam name="T">属性值类型。</typeparam>
+    /// <summary>将外部取值函数包装成可订阅属性。外部数据变化后，调用 ForceNotify 重新取值并通知。</summary>
+    /// <typeparam name="T">取值函数返回的类型。</typeparam>
+    /// <remarks>每次读取 Value 都会用取值函数的结果更新缓存。给 Value 赋值只改变内部存储，
+    /// 一旦通知或读取就会重新取值，无法通过此属性改写外部数据。</remarks>
     [Serializable]
     public class CustomProperty<T> : BindableProperty<T>, ISampledProperty<T>
     {
@@ -37,6 +34,8 @@ namespace YLFramework.Binding
         /// <summary>
         /// 调用 getter 取值并更新内部缓存；getter 抛出异常时异常向上传播。
         /// </summary>
+        /// <returns>本次外部取值的结果，同时作为映射监听读取的最新样本。</returns>
+        /// <exception cref="NullReferenceException">构造时传入的取值委托为 null。</exception>
         protected override T GetValue()
         {
             StoredValue = _valueGetter.Invoke();

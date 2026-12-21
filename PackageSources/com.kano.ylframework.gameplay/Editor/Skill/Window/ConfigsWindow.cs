@@ -23,7 +23,7 @@ namespace YLFramework.Editor.Skill
         private int _selectedCount;
         private int? _pendingSelection;
         private bool _refresh = true;
-        /// <summary>等待下一次 Layout 切换详情的事件数，保留原窗口的公开字段。</summary>
+        /// <summary>发现详情选择变化后等待 Layout 的事件计数，绑定新详情或释放列表时归零。</summary>
         public int idChangeCount;
 
         internal static string SelectGuid
@@ -89,6 +89,7 @@ namespace YLFramework.Editor.Skill
         }
 
         /// <summary>按配表恢复各自的树状态，清除旧详情和输入焦点。</summary>
+        /// <param name="item">要编辑的技能配表。传入空引用时释放当前列表。</param>
         public void SetCurrentConfigs(SkillsConfig item)
         {
             ReleaseTree();
@@ -134,6 +135,7 @@ namespace YLFramework.Editor.Skill
         }
 
         /// <summary>支持从 Inspector 打开后立即定位技能，以及修改技能 ID 后重新选中原条目。</summary>
+        /// <param name="id">当前表内的技能 ID。列表建好后会清除搜索并定位该行。</param>
         public void SetSelection(int id)
         {
             if (SkillListTree == null)
@@ -155,6 +157,7 @@ namespace YLFramework.Editor.Skill
         private static string TableName(SkillsConfig table) =>
             string.IsNullOrWhiteSpace(table.displayName) ? table.name : table.displayName;
 
+        /// <summary>在布局阶段刷新技能列表及详情绑定，绘制配表工具栏和当前页面。</summary>
         protected override void OnGUI()
         {
             if (Event.current.type == EventType.Layout && _refresh)
@@ -175,6 +178,8 @@ namespace YLFramework.Editor.Skill
             _gui.DrawBody(this, ref horizontalSplitPercent, ref showDetails, "技能", DrawGuiLeft, DrawGuiRight, GetStatus());
         }
 
+        /// <summary>绘制技能搜索、创建菜单和可重排列表。</summary>
+        /// <param name="rect">分配给列表的窗口区域。</param>
         protected override void DrawGuiLeft(Rect rect)
         {
             _gui.DrawEntries(rect, SkillListTree, "技能", SkillListTree.TotalCount,
@@ -214,6 +219,8 @@ namespace YLFramework.Editor.Skill
             SkillConfigDataInspector.Instance.ReleaseSelection();
         }
 
+        /// <summary>为唯一可见的选中技能绘制详情，其他选择状态只显示提示。</summary>
+        /// <param name="rect">分配给详情的窗口区域。</param>
         protected override void DrawGuiRight(Rect rect)
         {
             if (!_detail)

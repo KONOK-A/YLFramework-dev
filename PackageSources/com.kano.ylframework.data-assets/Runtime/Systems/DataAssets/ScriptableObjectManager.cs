@@ -5,7 +5,11 @@ using YLFramework.Resource;
 
 namespace YLFramework.DataAssets
 {
-    /// <summary>按根名称/hash查询的显式入口，不扫描资产、不自动加载、不接管其他系统配置。</summary>
+    /// <summary>在主线程按登记名称或哈希借读共享配置根，不扫描资产或自动加载。</summary>
+    /// <remarks>
+    /// <para>外部持有的根用 AddConfig 登记，已由 YL 持有的根可用 Load 增持，冷资源用 LoadAsync。各调用方独立释放自己的句柄。</para>
+    /// <para>登记期间保持资产对象名不变。RemoveConfig 会撤销匹配根的所有登记，Clear 还会结束在途加载及单例配置。</para>
+    /// </remarks>
     public static class ScriptableObjectManager
     {
         private static readonly DataAssetRegistry<ScriptableObjectConfigs> _registry = new DataAssetRegistry<ScriptableObjectConfigs>(
@@ -18,7 +22,7 @@ namespace YLFramework.DataAssets
             });
         private static readonly HashSet<ScriptableObjectRegistration> _registrations = new HashSet<ScriptableObjectRegistration>();
 
-        /// <summary>当前有效owner登记数（同一根的两个owner计两次），用于定位未归还责任。</summary>
+        /// <summary>清除失效登记后的有效登记数，同一根的多份登记分别计数。</summary>
         public static int RegistrationCount
         {
             get
@@ -28,8 +32,12 @@ namespace YLFramework.DataAssets
             }
         }
 
-        /// <summary>借用已加载根；返回值归调用owner Dispose。多个owner可登记同一根。</summary>
-        /// <param name="config">由外部负责保活的共享配置根。</param>
+        /// <summary>登记外部持有的配置根，同一根可独立登记多次。</summary>
+        /// <param name="config">由外部提供方负责保活的共享配置根。</param>
+        /// <returns>本次登记句柄，停止借读后释放，不转移资产所有权。</returns>
+        /// <exception cref="ArgumentNullException">根为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">根的资产对象名为空。</exception>
+        /// <exception cref="InvalidOperationException">ID 重复、登记名称或哈希冲突、原根尚未注销就改名，或本域正在清理。</exception>
         public static ScriptableObjectRegistration AddConfig(ScriptableObjectConfigs config) => Register(config, null, null);
 
         /// <summary>先校验根内 ID 和名称身份，再建立独立登记及可选的资源释放责任。</summary>
@@ -58,10 +66,15 @@ namespace YLFramework.DataAssets
             return owner;
         }
 
-        /// <summary>只同步增持已加载根并登记；冷资源要求 LoadAsync，登记失败自动归还本次租约。</summary>
-        /// <param name="resource">负责取得根资产的资源系统。</param>
-        /// <param name="address">根资产在资源目录中的地址。</param>
-        /// <returns>拥有本次租约的登记，由调用方释放。</returns>
+        /// <summary>只同步增持资源系统中已就绪的配置根并登记，不发起加载或阻塞等待。</summary>
+        /// <param name="resource">持有该根有效单项租约的资源系统。</param>
+        /// <param name="address">配置根主资产的精确地址。</param>
+        /// <returns>负责本次登记和独立租约的句柄，停止借读后释放。登记失败会归还本次租约。</returns>
+        /// <exception cref="ArgumentNullException">资源系统为 null。</exception>
+        /// <exception cref="ArgumentException">根名为空。</exception>
+        /// <exception cref="ResourceException">地址未初始化、资源系统不可用或尚未持有该根。未命中时错误种类为 InProgress。</exception>
+        /// <exception cref="OperationCanceledException">同步取得租约期间 DataAssets 会话被清理。</exception>
+        /// <exception cref="InvalidOperationException">不在主线程、本域正在清理或登记校验失败。</exception>
         public static ScriptableObjectRegistration Load(ResourceSystem resource, ResourceAddress address)
         {
             if (resource == null)
@@ -91,22 +104,28 @@ namespace YLFramework.DataAssets
             }
         }
 
-        /// <summary>通过资源请求取得根，成功后登记；调用方持有返回句柄至借读结束。</summary>
-        /// <param name="resource">负责取得根资产的资源系统。</param>
-        /// <param name="address">根资产在资源目录中的地址。</param>
-        /// <returns>拥有本消费者请求、成功租约及关联登记的句柄。</returns>
+        /// <summary>异步取得配置根并登记，加载或登记失败时通过句柄报告。</summary>
+        /// <param name="resource">提供独立资产租约的资源系统。</param>
+        /// <param name="address">配置根主资产的精确地址。</param>
+        /// <returns>由调用方持有至借读结束的句柄，失败或中断等待也应释放。</returns>
+        /// <remarks>登记失败时归还本次租约，将状态置为 Failed 并保留异常。其他持有者的登记不受影响。</remarks>
+        /// <exception cref="ArgumentNullException">资源系统为 null。</exception>
+        /// <exception cref="ResourceException">地址未初始化。</exception>
+        /// <exception cref="InvalidOperationException">不在主线程或本域正在清理。</exception>
         public static ScriptableObjectAsset<ScriptableObjectConfigs> LoadAsync(ResourceSystem resource, ResourceAddress address)
         {
             ScriptableObjectRegistration registration = null;
             var owner = new ScriptableObjectAsset<ScriptableObjectConfigs>();
+            // 两个入口都能结束这次借用。登记被批量移除时关闭加载句柄，句柄主动释放时也撤销关联登记。
             owner.Start(resource, address,
                 root => registration = Register(root, () => owner.IsValid, owner.Dispose),
                 () => registration?.Dispose());
             return owner;
         }
 
-        /// <summary>按登记时的根名称借读配置，清除失效登记后查询；未找到时为空。</summary>
-        /// <param name="name">按 Ordinal 比较的资产对象名，不是显示名称。</param>
+        /// <summary>清理失效登记后按登记时的资产对象名查询。</summary>
+        /// <param name="name">按 Ordinal 比较的对象名，不使用 displayName。</param>
+        /// <returns>借读的配置根，名称为空或未找到有效匹配时为 null。</returns>
         public static ScriptableObjectConfigs GetConfig(string name)
         {
             PruneInvalid();
@@ -114,8 +133,9 @@ namespace YLFramework.DataAssets
             return root ? root : null;
         }
 
-        /// <summary>按已登记名称的哈希借读配置，未找到时为空；登记阶段会拒绝哈希冲突。</summary>
+        /// <summary>清理失效登记后按名称哈希查询。</summary>
         /// <param name="nameHash">由 StringToHash 计算的根名称哈希。</param>
+        /// <returns>借读的配置根，未找到有效匹配时为 null。</returns>
         public static ScriptableObjectConfigs GetConfig(int nameHash)
         {
             PruneInvalid();
@@ -123,8 +143,10 @@ namespace YLFramework.DataAssets
             return root ? root : null;
         }
 
-        /// <summary>将非空根名称转换为登记使用的 Animator 字符串哈希。</summary>
+        /// <summary>计算管理器登记名称使用的哈希。</summary>
         /// <param name="value">根的资产对象名。</param>
+        /// <returns>Animator.StringToHash 的结果，登记时会另外检查名称冲突。</returns>
+        /// <exception cref="ArgumentException">名称为 null 或空串。</exception>
         public static int StringToHash(string value)
         {
             if (string.IsNullOrEmpty(value))
@@ -135,7 +157,8 @@ namespace YLFramework.DataAssets
             return Animator.StringToHash(value);
         }
 
-        /// <summary>按根引用释放全部登记及各自资源责任，不直接销毁传入对象。</summary>
+        /// <summary>按引用撤销同一根的全部登记，归还关联租约，不直接销毁根。</summary>
+        /// <param name="config">已登记的根引用，即使登记后改名仍可匹配。</param>
         public static void RemoveConfig(ScriptableObjectConfigs config)
         {
             foreach (var owner in new List<ScriptableObjectRegistration>(_registrations))
@@ -147,7 +170,8 @@ namespace YLFramework.DataAssets
             }
         }
 
-        /// <summary>释放登记名称精确匹配的全部登记，使用登记时的名称而非根当前名称。</summary>
+        /// <summary>按登记时的名称撤销匹配根的全部登记及关联租约。</summary>
+        /// <param name="name">区分大小写的登记名称，未找到时不处理。</param>
         public static void RemoveConfig(string name)
         {
             foreach (var owner in new List<ScriptableObjectRegistration>(_registrations))
@@ -159,7 +183,8 @@ namespace YLFramework.DataAssets
             }
         }
 
-        /// <summary>按名称哈希定位有效根，再释放该根的全部登记。</summary>
+        /// <summary>清理失效登记后撤销匹配根的全部登记及关联租约。</summary>
+        /// <param name="nameHash">登记名称的哈希，未找到有效根时不处理。</param>
         public static void RemoveConfig(int nameHash)
         {
             PruneInvalid();
@@ -191,7 +216,9 @@ namespace YLFramework.DataAssets
             }
         }
 
-        /// <summary>关闭本域全部配置加载/登记（包含Singleton配置），不关闭ResourceSystem。</summary>
+        /// <summary>结束 DataAssets 的全部登记和加载，包括单例配置。共享资源服务仍由应用管理。</summary>
+        /// <remarks>只在整个 DataAssets 域停止借读后调用。正在清理时的嵌套调用直接返回。</remarks>
+        /// <exception cref="AggregateException">一项或多项清理失败，在尝试释放所有已跟踪句柄后汇总抛出。</exception>
         public static void Clear() => DataAssetLifetime.Clear();
 
         /// <summary>从管理器的登记集合移除已结束责任的句柄，不重复执行释放。</summary>
@@ -214,11 +241,12 @@ namespace YLFramework.DataAssets
         {
             get;
         }
-        /// <summary>本登记的释放责任是否已经结束。</summary>
+        /// <summary>是否已开始释放本次登记。资源释放回调运行前即为 true。</summary>
         public bool IsDisposed => _entry == null;
         /// <summary>登记未结束、根仍存活且可选租约校验通过时为真。</summary>
         public bool IsValid => !IsDisposed && Root && (_valid == null || _valid());
-        /// <summary>借读有效登记的共享根；登记或底层租约失效时抛出异常。</summary>
+        /// <summary>借读本登记的共享根，停止使用后再释放登记。</summary>
+        /// <exception cref="InvalidOperationException">登记已释放、根已销毁或绑定租约已失效。</exception>
         public ScriptableObjectConfigs Config => IsValid ? Root : throw new InvalidOperationException("The DataAssets registration is no longer valid.");
 
         /// <summary>绑定根身份、底层登记和可选租约校验及释放回调。</summary>
@@ -231,7 +259,7 @@ namespace YLFramework.DataAssets
             this._release = release;
         }
 
-        /// <summary>先结束自身可见状态，再移除底层登记并执行资源释放回调；可重复调用。</summary>
+        /// <summary>先让此登记失效，再撤销配置注册并调用资源释放回调。重复调用无影响。</summary>
         public void Dispose()
         {
             if (_entry == null)
@@ -241,6 +269,7 @@ namespace YLFramework.DataAssets
 
             var owned = _entry;
             var onRelease = _release;
+            // 先让本登记失效并退出跟踪，再释放租约。关联的加载句柄可能同步回调此处。
             _entry = null;
             _valid = null;
             _release = null;

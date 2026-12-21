@@ -1,11 +1,11 @@
 namespace YLFramework.Compression
 {
-    /// <summary>
-    /// 解压配额选项。各限制为 0 表示不限制，负数非法（解压入口抛 <see cref="System.ArgumentOutOfRangeException"/>）；
-    /// 恰好等于上限允许，超过即拒绝。用于批量解压的预扫描与复制限制，不改变 zip 解析。
-    /// 网络来源（热更、下载）建议使用 <see cref="ForNetworkDownloads"/> 预设。
-    /// </summary>
-    /// <remarks>只对带配额的批量解压入口生效，不约束单条目提取、字节数组读取或条目流；配额不提供来源认证。</remarks>
+    /// <summary>限制批量解压的条目数、单条目大小和解压总量。0 表示不限，恰好达到上限仍允许。</summary>
+    /// <remarks>
+    /// 带配额的批量解压入口在预扫描和复制时执行限制。传入负数上限会抛出 <see cref="System.ArgumentOutOfRangeException"/>。
+    /// 单条目提取、字节数组读取和条目流不受这些配额约束。
+    /// <para>网络下载可从 <see cref="ForNetworkDownloads"/> 预设开始调整。限制解压量不能验证文件来源。</para>
+    /// </remarks>
     public sealed class UnzipOptions
     {
         /// <summary>
@@ -32,9 +32,8 @@ namespace YLFramework.Compression
             get; set;
         }
 
-        /// <summary>
-        /// 返回网络下载来源的推荐预设新实例：总量 4 GiB / 单条目 1 GiB / 10 万条目，可由调用方独立调整。
-        /// </summary>
+        /// <summary>为网络下载归档创建带上限的批量解压配置。</summary>
+        /// <returns>独立可调的新实例，限制总量为 4 GiB、单文件为 1 GiB、条目总数为 10 万。</returns>
         public static UnzipOptions ForNetworkDownloads()
         {
             return new UnzipOptions

@@ -10,13 +10,15 @@ namespace YLFramework.Core
         private string _lastError;
 
         /// <summary>按当前设备安全区刷新；失败时保留已有布局并报告一次错误。</summary>
+        /// <returns>安全区可映射到父布局时为 true。尺寸、层级、渲染模式或相机不满足要求时为 false。</returns>
         public bool Refresh() => Refresh(Screen.safeArea, new Vector2(Screen.width, Screen.height));
 
-        /// <summary>
-        /// 按指定屏幕尺寸中的安全区刷新，可用于设备布局预览。
-        /// 坐标先按 screenSize 归一化，再转换到实际 Canvas 显示尺寸与事件 Camera。
-        /// 只支持主显示器的 ScreenSpaceOverlay/Camera 内容子容器；容器保持单位缩放且与 Canvas 轴向一致。
-        /// </summary>
+        /// <summary>按给定屏幕尺寸和安全区计算内容布局，可用于预览不同设备。</summary>
+        /// <param name="safeArea">以屏幕左下为原点的像素矩形，超出屏幕和父布局的部分会裁去。</param>
+        /// <param name="screenSize">与安全区同一坐标系下的屏幕像素宽高，均须为有限正数。</param>
+        /// <returns>成功写入锚点并清零偏移时为 true。无法转换或与父布局没有交集时保留原布局并返回 false。</returns>
+        /// <remarks>先将安全区归一化，再按 Canvas 的显示尺寸和事件相机映射。
+        /// 只支持主显示器的屏幕空间 Canvas。内容容器须保持单位缩放，坐标轴与 Canvas 对齐。</remarks>
         public bool Refresh(Rect safeArea, Vector2 screenSize)
         {
             if (!_rect)
@@ -75,6 +77,7 @@ namespace YLFramework.Core
                 return Reject("SafeAreaAdaptation requires a positive finite rendering size.");
             }
 
+            // 预览屏幕、实际渲染目标和父布局可能有三种尺寸。先投到渲染目标，再用事件相机转换父节点坐标。
             Vector2 screenMin = new Vector2(Mathf.Max(0, safeArea.xMin) / screenSize.x * displaySize.x,
                 Mathf.Max(0, safeArea.yMin) / screenSize.y * displaySize.y);
             Vector2 screenMax = new Vector2(Mathf.Min(screenSize.x, safeArea.xMax) / screenSize.x * displaySize.x,
@@ -141,11 +144,9 @@ namespace YLFramework.Core
         /// <summary>检查屏幕、安全区或父布局尺寸是否为正且有限。</summary>
         private static bool IsPositiveFinite(Vector2 value) => value.x > 0 && value.y > 0 && IsFinite(value.x) && IsFinite(value.y);
 
-        /// <summary>重新启用内容容器时立即按当前设备安全区适配。</summary>
         private void OnEnable() => Refresh();
         /// <summary>跟随设备安全区、显示尺寸和父布局变化更新内容锚点。</summary>
         private void LateUpdate() => Refresh();
-        /// <summary>启用期间换父级后重新转换安全区，避免继续沿用旧父坐标。</summary>
         private void OnTransformParentChanged()
         {
             if (isActiveAndEnabled)

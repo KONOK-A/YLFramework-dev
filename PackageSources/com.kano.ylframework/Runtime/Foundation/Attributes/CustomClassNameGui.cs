@@ -29,6 +29,7 @@ namespace YLFramework.Attributes
         /// <summary>
         /// 获取构造时传入的显示名称，可能为 null 或空字符串。
         /// </summary>
+        /// <returns>未经处理的名称。需要显示非空文本时由调用方提供后备名称。</returns>
         public string GetName()
         {
             return _name;

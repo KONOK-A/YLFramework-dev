@@ -77,6 +77,7 @@ namespace YLFramework.Editor.Resource
 
             internal void Record(ResourceDiagnosticsReport report, IReadOnlyList<ResourceDiagnosticsReport> history)
             {
+                // 历史容量可以为零，仍要独立保留本次采集结果。浏览旧报告时只替换 Selected。
                 Current = report;
                 Selected = report;
                 History = history;
@@ -428,6 +429,7 @@ namespace YLFramework.Editor.Resource
             Section firstMatch = null;
             foreach (var section in _sections)
             {
+                // 扫描按批次轮换。前面的分区若还没扫完，后面先发现的命中项不一定是界面顺序上的第一项。
                 if (!isSearching && firstMatch == null && section.MatchCount > 0)
                 {
                     firstMatch = section;
@@ -648,6 +650,7 @@ namespace YLFramework.Editor.Resource
                     {
                         continue;
                     }
+                    // 只保存能展示的行号，超过展示上限后仍继续统计，以免把已显示条数当成命中总数。
                     if (MatchCount < Limit)
                     {
                         (_matchedIndices ??= new List<int>()).Add(index);

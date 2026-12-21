@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace YLFramework.RedDots.Editor
 {
-    /// <summary>在编辑器中浏览按需采集的只读红点快照。</summary>
+    /// <summary>显示只读红点快照。可手动刷新，窗口聚焦或开启后台刷新时每 0.25 秒最多自动采集一次。</summary>
     public sealed class ReddotDebugWindow : EditorWindow
     {
         private const double SampleIntervalSeconds = 0.25;
@@ -178,6 +178,7 @@ namespace YLFramework.RedDots.Editor
         {
             if (_pendingSnapshot != null)
             {
+                // 重置后同名路径可能已属于新一轮业务，不能沿用旧树中的选中目标。
                 if (_snapshot?.Generation != _pendingSnapshot.Generation)
                 {
                     ResetTree();

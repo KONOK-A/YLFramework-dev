@@ -18,6 +18,7 @@ namespace YLFramework.Editor.Skill
         private int _removeIndex = -1;
 
         /// <summary>展示现有引用，新增或替换时直接选择有效候选，避免插入临时 ID。</summary>
+        /// <param name="simultaneousSkillIdsProperty">当前技能定义中的并行技能 ID 列表。</param>
         public override void OnPropertyGui(SerializedProperty simultaneousSkillIdsProperty)
         {
             if (_property != simultaneousSkillIdsProperty)

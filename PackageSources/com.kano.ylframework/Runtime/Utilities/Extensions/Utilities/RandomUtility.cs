@@ -7,20 +7,20 @@ namespace YLFramework.Extensions
     /// </summary>
     public static class RandomUtility
     {
-        /// <summary>
-        /// 按概率返回 true。p 为 0~1 的概率：p ≤ 0 恒为 false，p ≥ 1 恒为 true；
-        /// 内部使用 [0, 100) 的整数随机数，实际触发概率按 1% 粒度离散（如 p=0.005 实际为 1%）。
-        /// </summary>
-        /// <param name="p">触发概率。</param>
+        /// <summary>每次抽取 0 到 99 的整数判定是否触发，包含概率为 0 或 1 的调用。</summary>
+        /// <param name="p">通常为 0 到 1，小数百分比向上离散，例如 0.005 对应 1%。</param>
+        /// <returns>随机整数小于 p 乘以 100 时为 true，不大于 0 的概率必定失败，不小于 1 必定成功。</returns>
         public static bool Percent(float p)
         {
             return Random.Range(0, 100) < p * 100;
         }
 
-        /// <summary>
-        /// 等概率返回参数中的一个。args 为空时抛 <see cref="System.IndexOutOfRangeException"/>。
-        /// </summary>
-        /// <param name="args">候选集合。</param>
+        /// <summary>按候选项的位置等概率选择一项，重复值占多个位置。</summary>
+        /// <typeparam name="T">候选元素的类型。</typeparam>
+        /// <param name="args">至少含一项的候选数组，不修改原数组。</param>
+        /// <returns>选中位置的元素。</returns>
+        /// <exception cref="System.IndexOutOfRangeException">未提供任何候选项。</exception>
+        /// <exception cref="System.NullReferenceException">显式传入 null 数组。</exception>
         public static T Choose<T>(params T[] args)
         {
             return args[Random.Range(0, args.Length)];

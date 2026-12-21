@@ -61,7 +61,7 @@ function Assert-YLIntegrationInstalledPackage([Collections.IDictionary] $Request
     }
     $git = $Request.packageOrigin -ceq 'GitRemote'
     $name = $Expected.name
-    $locator = if ($git) { $Request.gitRepository + '?path=/PackageSources/' + $name + '#' + $Request.gitRevision } else { 'file:../PackageSources/' + $name }
+    $locator = if ($git) { $Request.gitRepository + '?path=/Packages/' + $name + '#' + $Request.gitRevision } else { 'file:../PackageSources/' + $name }
     foreach ($field in @('name', 'version', 'source', 'assetPath', 'resolvedPath', 'packageId', 'contentSha256')) {
         if ($Row[$field] -isnot [string]) { throw "Invalid actual installed package identity: $field" }
     }
@@ -201,7 +201,7 @@ try {
         $packagePaths = @(Get-YLIntegrationPackageFiles -Repository $repository -Packages $products)
     }
     $inventories = @{}
-    foreach ($package in $products) { $inventories[$package.id] = Get-YLIntegrationPackageContent -Root $package.root -PackageId $package.id -NormalizeManifest:($git -or $artifact) }
+    foreach ($package in $products) { $inventories[$package.id] = Get-YLIntegrationPackageContent -Root $package.root -PackageId $package.id -NormalizeManifest:($git -or $artifact) -ProductSource:$git }
     $planInputs = @($products | ForEach-Object { @{ name = $_.id; version = $_.version; files = $inventories[$_.id].files } })
     $mode = if ($profileName -ceq 'DOTween') { $DOTweenSdkMode } else { $null }
     $assemblyPlan = @(Get-YLPackageAssemblyPlan -Catalog $catalog -Packages $planInputs -Profile $profileName -DOTweenSdkMode $mode)
@@ -213,6 +213,7 @@ try {
     $inputPaths = @(@(if (-not $git) { $packagePaths }) + $profileInputs + @('Tools/Testing/Tests/Test-YLIntegrationPackages.ps1', 'Tools/Testing/IntegrationEntry.cs', 'Tools/Testing/PackageCatalogContract.cs', 'Tools/Packaging/PackageCatalog.json',
         'Tools/Testing/Common/Packages.ps1', 'Tools/Testing/Common/IntegrationPackageContent.ps1', 'Tools/Testing/Common/Workspace.ps1', 'Tools/Testing/Common/Process.ps1', 'Tools/Testing/Common/Results.ps1', 'Tools/Testing/UnityHost.ps1', 'Tools/Testing/TestSuites.json') | Sort-Object -Unique)
     if ($artifact) { $inputPaths += 'Tools/Packaging/Build-YLRegistryPackages.ps1' }
+    if ($git -or $artifact) { $inputPaths += 'Tools/Packaging/Product/Links.ps1' }
     if ($artifact -and $profileName -ceq 'HybridCLR') { $inputPaths += @('Tools/Testing/RegistryAuthoringEntry.cs', 'Tools/Testing/Common/RegistryAuthoring.ps1') }
     if (($PackageSource -ceq 'Registry' -and -not ($profileName -ceq 'DOTween' -and $DOTweenSdkMode -ceq 'Absent')) -or
         ($PackageSource -ceq 'LocalTarball' -and $profileName -cin @('ExcelGameplay', 'ReddotSave', 'MovementOverlap', 'AllPackages'))) { $inputPaths += @('Tools/Testing/RegistryLifecycleEntry.cs', 'Tools/Testing/Common/RegistryLifecycle.ps1') }
@@ -287,7 +288,7 @@ try {
     $files = [ordered]@{}
     if (-not $git -and -not $artifact) { foreach ($relative in $packagePaths) { $files[$relative] = [IO.File]::ReadAllBytes((Join-Path $repository $relative)) } }
     if (-not $artifact) { foreach ($package in $products) {
-        $dependencies[$package.id] = if ($git) { $source.gitRepository + '?path=/' + $package.relative + '#' + $source.gitRevision } else { 'file:../' + $package.relative }
+        $dependencies[$package.id] = if ($git) { $source.gitRepository + '?path=/Packages/' + $package.id + '#' + $source.gitRevision } else { 'file:../' + $package.relative }
     } }
     if ($profileName -ceq 'DOTween' -and $DOTweenSdkMode -cin @('Required', 'SdkOnly')) {
         foreach ($relative in $sdk.files.Keys) { $files['Assets/Plugins/Demigiant/DOTween/' + $relative] = [IO.File]::ReadAllBytes((Join-Path $sdk.root $relative)) }

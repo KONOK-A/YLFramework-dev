@@ -126,7 +126,10 @@ function Get-YLDocumentationReport([string[]] $PackageIds, [string[]] $Paths, [s
     $mainId = 'com.kano.ylframework'
     $mainDocs = "PackageSources/$mainId/Documentation~"
     $nav = "$mainDocs/README.md"
-    $top = @('README.md', 'Tools/Testing/README.md', 'Tools/Packaging/README.md')
+    $top = @(
+        'README.md', 'Tools/Testing/README.md', 'Tools/Packaging/README.md',
+        'Tools/Documentation/README.md', 'Tools/Documentation/ManualTemplate.md', 'Tools/Documentation/ApiTemplate.md'
+    )
     $files = [Collections.Generic.HashSet[string]]::new($Paths, [StringComparer]::Ordinal)
     $directories = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $null = $directories.Add('')
@@ -234,6 +237,9 @@ function Test-YLDocumentationFixtures {
         'README.md' = "[Guide]($nav)"
         'Tools/Testing/README.md' = '# Testing'
         'Tools/Packaging/README.md' = '# Packaging'
+        'Tools/Documentation/README.md' = '[Manual](ManualTemplate.md) [API](ApiTemplate.md)'
+        'Tools/Documentation/ManualTemplate.md' = '# Manual template'
+        'Tools/Documentation/ApiTemplate.md' = '# API template'
         "$main/Documentation~/QuickStart.md" = '# Quick start'
         "$main/package.json" = '{"name":"com.kano.ylframework"}'
         "$main/README.md" = '`com.kano.ylframework` [guide](Documentation~/README.md)'
@@ -280,6 +286,7 @@ function Test-YLDocumentationFixtures {
     $ids = @('com.kano.ylframework', 'com.kano.ylframework.example')
     $variants = @(
         @{ name = 'missing path'; path = $module; text = '[Bad](missing.md)'; want = 'missing.md' },
+        @{ name = 'broken template link'; path = 'Tools/Documentation/ApiTemplate.md'; text = '[Bad](ManualTemplate.md#missing)'; want = '#missing' },
         @{ name = 'wrong path case'; path = $module; text = '[Bad](../../runtime/Source.cs)'; want = '../../runtime/Source.cs' },
         @{ name = 'missing Markdown anchor'; path = $module; text = '[Bad](#absent)'; want = '#absent' },
         @{ name = 'comment is not an anchor'; path = $nav; text = '[Bad](#comment-only)'; want = '#comment-only' },

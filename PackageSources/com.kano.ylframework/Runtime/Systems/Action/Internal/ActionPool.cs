@@ -8,8 +8,7 @@ namespace YLFramework.Actions
     {
         private readonly ObjectPool<T> _pool;
 
-        // LIFO 空闲缓存；每次回收都调用可选重置回调；-1表示不限，保留原Action容量策略。
-        // 预热使用 Raw 模式跳过重置回调，因为新建实例无需重置。
+        // 预热只构造新实例，不做正常借出时的初始化，以免预热就分配动作标识。空闲实例按后进先出复用，不设数量上限。
         internal ActionPool(Func<T> factory, Action<T> reset = null, int initCount = 0,
             Action<T> onAllocate = null)
         {

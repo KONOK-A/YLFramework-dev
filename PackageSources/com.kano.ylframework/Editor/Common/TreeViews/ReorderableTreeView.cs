@@ -13,12 +13,9 @@ using TreeViewItem = UnityEditor.IMGUI.Controls.TreeViewItem<int>;
 
 namespace YLFramework.Editor.Common
 {
-    /// <summary>
-    /// 构建及重排平面列表的TreeView，按索引移动以保留空项和重复引用。
-    /// 窗口停用时须Dispose；getter应返回owner当前的序列化列表，以跟随Undo替换。
-    /// </summary>
-    /// <typeparam name="T">按引用身份维护的列表元素类型，允许空项和重复引用。</typeparam>
-    /// <remarks>实际重排记录 owner 的 Undo 并标脏；资产保存仍由宿主编辑器负责。</remarks>
+    /// <summary>用可拖动的平面树编辑列表顺序，按槽位移动，保留空项和重复引用。</summary>
+    /// <typeparam name="T">用引用身份区分的列表元素类型。</typeparam>
+    /// <remarks>重排会记录所属对象的 Undo 并标记为已修改。宿主负责保存资产，在窗口停用时调用 <see cref="Dispose"/>。</remarks>
     public class ReorderableTreeView<T> : TreeView, IDisposable where T : class
     {
         private static readonly string _dragKey = typeof(ReorderableTreeView<T>).FullName;
@@ -38,20 +35,24 @@ namespace YLFramework.Editor.Common
             public T[] Snapshot;
         }
 
-        /// <summary>以owner当前的序列化列表建立平面树，创建后调用Reload。</summary>
+        /// <summary>创建无表头的列表视图。准备好派生类的数据后调用 Reload 构建行。</summary>
         /// <param name="owner">实际序列化该列表、接收 Undo 记录的对象。</param>
-        /// <param name="getData">每次返回 owner 当前列表的函数，不能返回 null。</param>
-        /// <param name="state">由宿主保存的树展开、选择等界面状态。</param>
+        /// <param name="getData">每次取得当前列表的函数。Undo 可能替换整个列表，请勿捕获旧引用。</param>
+        /// <param name="state">由宿主保存的树界面状态。</param>
+        /// <exception cref="ArgumentNullException">列表所有者不存在或未提供取列表的函数。</exception>
+        /// <exception cref="ArgumentException">构造时取到的列表为 null。</exception>
         public ReorderableTreeView(ScriptableObject owner, Func<IList<T>> getData, TreeViewState state)
             : this(owner, getData, state, null)
         {
         }
 
-        /// <summary>保留原作者工具的多列表头入口；数据与Undo责任仍归owner。</summary>
+        /// <summary>用指定的多列表头创建视图。准备好派生类的数据后调用 Reload 构建行。</summary>
         /// <param name="owner">实际序列化该列表、接收 Undo 记录的对象。</param>
-        /// <param name="getData">取得 owner 当前列表的函数，不能返回 null。</param>
+        /// <param name="getData">每次取得当前列表的函数。Undo 可能替换整个列表，请勿捕获旧引用。</param>
         /// <param name="state">由宿主保存的树界面状态。</param>
-        /// <param name="header">可选多列表头，null 表示不使用。</param>
+        /// <param name="header">多列表头，传入 null 时不显示表头。</param>
+        /// <exception cref="ArgumentNullException">列表所有者不存在或未提供取列表的函数。</exception>
+        /// <exception cref="ArgumentException">构造时取到的列表为 null。</exception>
         public ReorderableTreeView(ScriptableObject owner, Func<IList<T>> getData, TreeViewState state,
             MultiColumnHeader header) : base(state, header)
         {
@@ -90,7 +91,7 @@ namespace YLFramework.Editor.Common
             base.OnGUI(rect);
         }
 
-        /// <summary>经派生类构建平面行，并保存本次构建所对应的元素引用快照。</summary>
+        /// <summary>构建行并保存对应的列表快照。自定义行时请重写 <see cref="OnBuildRoot"/>，保留此处的快照维护。</summary>
         /// <returns>深度为 -1 的隐藏根节点。</returns>
         protected override TreeViewItem BuildRoot()
         {
@@ -101,7 +102,7 @@ namespace YLFramework.Editor.Common
             return root;
         }
 
-        /// <summary>默认每个槽位一行；派生类可沿用原编辑器的行构建和RowGUI。</summary>
+        /// <summary>默认每个槽位构建一行。若自行填充根节点，无需调用基类以免重复添加行。</summary>
         /// <param name="root">接收行节点的隐藏根。</param>
         /// <param name="datas">owner 当前的原始列表，不是独立副本。</param>
         protected virtual void OnBuildRoot(TreeViewItem root, IList<T> datas)
@@ -248,7 +249,7 @@ namespace YLFramework.Editor.Common
             return indices.Any(i => i < 0 || i >= Data.Count) ? null : indices;
         }
 
-        /// <summary>默认行与列表槽位一一对应；筛选/分组行须覆盖此方法返回真实列表索引。</summary>
+        /// <summary>把行 ID 转成列表下标。默认按根节点的子行顺序映射，筛选行或改变显示顺序时须自行映射。</summary>
         /// <param name="id">当前树的行 ID。</param>
         /// <returns>对应的原始列表索引；节点不存在时为 -1。</returns>
         protected virtual int GetItemIndex(int id)
@@ -257,7 +258,7 @@ namespace YLFramework.Editor.Common
             return item == null || rootItem.children == null ? -1 : rootItem.children.IndexOf(item);
         }
 
-        /// <summary>沿用来源的刷新扩展点，但不再隐式删除空项、去重或改脏资产。</summary>
+        /// <summary>撤销、重做或行内容变化时重建列表。重写时应调用基类或自行 Reload，确保拖动使用新快照。</summary>
         protected virtual void RefreshDatas() => Reload();
 
         /// <summary>比较行快照与当前列表，变化时清除本树待完成的拖拽并刷新行。</summary>
@@ -280,7 +281,7 @@ namespace YLFramework.Editor.Common
             return true;
         }
 
-        /// <summary>一次实际重排完成后通知派生编辑器；悬停与原位放回不通知。</summary>
+        /// <summary>重排和选择更新后调用一次，基类留空。悬停或原位放回不会触发。</summary>
         protected virtual void OnDragEnd()
         {
         }
@@ -311,7 +312,7 @@ namespace YLFramework.Editor.Common
             }
         }
 
-        /// <summary>窗口停用时归还本实例的Undo订阅和拖拽上下文，不清除其他窗口的拖拽。</summary>
+        /// <summary>解除本树的 Undo 订阅并清除它发起的拖拽，不影响其他窗口。重复调用无副作用。</summary>
         public void Dispose()
         {
             if (_isDisposed)

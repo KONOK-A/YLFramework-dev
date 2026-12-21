@@ -236,6 +236,7 @@ namespace YLFramework.Editor.Resource
             {
                 ResourceConfigurationSave.ValidateFile(settings, path);
             }
+            // 备份首项是只读核对的 Settings，后续按移动顺序保存原件。savedData 则记录每次移动或保存后的实际字节。
             var backups = preview.Paths.Select(path => new Backup(path)).ToArray();
             var savedData = new byte[preview.RenameMoves.Count][];
             var liveState = new LiveState(preview);
@@ -274,6 +275,7 @@ namespace YLFramework.Editor.Resource
                     group.SetDirty(Renamed, group, postEvent: true, groupModified: false);
                     ResourceGroupsWindowRefresh.Refresh(settings);
                 }
+                // 通知会同步调用外部代码。即使 GUID 没变，也要确认文件内容和分组关系仍与刚才验证的结果一致。
                 save.ThrowIfRejected();
                 VerifyRename(preview, backups, savedData);
                 var groupMove = preview.RenameMoves[0];
@@ -388,6 +390,7 @@ namespace YLFramework.Editor.Resource
         {
             var errors = new List<string>();
             bool allRestored = true;
+            // 逆序恢复 Schema 和分组。移回原路径前先核对目标仍由本次移动产生，失败时保留冲突文件并继续检查其余项。
             for (int index = preview.RenameMoves.Count - 1; index >= 0; --index)
             {
                 var move = preview.RenameMoves[index];
@@ -491,7 +494,7 @@ namespace YLFramework.Editor.Resource
                 if (currentPath == move.Destination && hasDestinationAsset && !File.Exists(destination + ".meta") &&
                     MatchesRenameContent(move.Destination, backup, savedData))
                 {
-                    // .meta 遗失时，仅移除确认仍与原文件逐字节一致的副本。
+                    // .meta 遗失时，仅删除内容仍与本次已核实版本逐字节相同的副本。
                     File.Delete(destination);
                 }
                 return null;

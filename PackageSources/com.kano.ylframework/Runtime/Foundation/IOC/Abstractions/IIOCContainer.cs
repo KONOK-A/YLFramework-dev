@@ -7,7 +7,10 @@ namespace YLFramework.DependencyInjection
     /// 类型/实例注册、解析与成员注入的容器契约。
     /// 解析优先级、冲突覆盖、循环检测与对象所有权等具体语义以 <see cref="IOCContainer"/> 的文档为准。
     /// </summary>
-    /// <remarks>容器不接管对象的释放责任；解析中的构造与注入错误会抛出，不统一转为 null。</remarks>
+    /// <remarks>
+    /// 注册实例与类型映射可以共存。解析时实例优先，显式注册 null 也会阻止创建。
+    /// 容器不接管实例和解析结果的释放责任。立即注入失败保留注册和已写入的成员，构造与注入异常向外传播。
+    /// </remarks>
     public interface IIOCContainer
     {
         /// <summary>
@@ -15,112 +18,46 @@ namespace YLFramework.DependencyInjection
         /// </summary>
         void Clear();
 
-        /// <summary>
-        /// 向目标对象注入带 <see cref="InjectAttribute"/> 的实例字段与属性。
-        /// </summary>
-        /// <param name="obj">注入目标；null 时不执行任何操作。</param>
+        /// <inheritdoc cref="IOCContainer.Inject"/>
         void Inject(object obj);
 
-        /// <summary>
-        /// 对已注册的非空引用类型实例各执行一次成员注入（快照 + 按引用去重）。
-        /// </summary>
+        /// <inheritdoc cref="IOCContainer.InjectAll"/>
         void InjectAll();
 
-        /// <summary>
-        /// 注册 TSource 到自身的类型映射。
-        /// </summary>
-        /// <param name="name">注册名称；null 与空字符串等价。</param>
+        /// <inheritdoc cref="IOCContainer.Register{TSource}(string)"/>
         void Register<TSource>(string name = null);
 
-        /// <summary>
-        /// 注册从 TSource 到 TTarget 的类型映射。
-        /// </summary>
-        /// <param name="name">注册名称；null 与空字符串等价。</param>
+        /// <inheritdoc cref="IOCContainer.Register{TSource,TTarget}(string)"/>
         void Register<TSource, TTarget>(string name = null);
 
-        /// <summary>
-        /// 注册类型映射；同一键重复注册时后注册覆盖先注册。
-        /// </summary>
-        /// <param name="source">服务类型。</param>
-        /// <param name="target">目标实现类型，必须可赋值给 <paramref name="source"/>。</param>
-        /// <param name="name">注册名称；null 与空字符串等价。</param>
+        /// <inheritdoc cref="IOCContainer.Register(Type, Type, string)"/>
         void Register(Type source, Type target, string name = null);
 
-        /// <summary>
-        /// 注册关系映射 (TFor, TBase) → TConcrete。
-        /// </summary>
-        /// <typeparam name="TFor">关系主体类型。</typeparam>
-        /// <typeparam name="TBase">关系基类型。</typeparam>
-        /// <typeparam name="TConcrete">具体实现类型，必须可赋值给 TBase。</typeparam>
+        /// <inheritdoc cref="IOCContainer.RegisterRelation{TFor,TBase,TConcrete}"/>
         void RegisterRelation<TFor, TBase, TConcrete>();
 
-        /// <summary>
-        /// 注册关系映射；同一键重复注册时后注册覆盖先注册。
-        /// </summary>
-        /// <param name="tfor">关系主体类型。</param>
-        /// <param name="tbase">关系基类型。</param>
-        /// <param name="tconcrete">具体实现类型，必须可赋值给 <paramref name="tbase"/>。</param>
+        /// <inheritdoc cref="IOCContainer.RegisterRelation(Type, Type, Type)"/>
         void RegisterRelation(Type tfor, Type tbase, Type tconcrete);
 
-        /// <summary>
-        /// 注册实例（无名），显式指定是否立即执行成员注入。
-        /// </summary>
-        /// <param name="baseType">服务类型。</param>
-        /// <param name="instance">实例，可为 null（显式注册空值）。</param>
-        /// <param name="injectNow">是否立即执行成员注入。</param>
+        /// <inheritdoc cref="IOCContainer.RegisterInstance(Type, object, bool)"/>
         void RegisterInstance(Type baseType, object instance, bool injectNow);
 
-        /// <summary>
-        /// 注册命名实例，默认立即执行成员注入。
-        /// </summary>
-        /// <param name="baseType">服务类型。</param>
-        /// <param name="instance">实例，可为 null（显式注册空值）。</param>
-        /// <param name="name">注册名称；null 与空字符串等价。</param>
-        /// <param name="injectNow">是否立即执行成员注入。</param>
+        /// <inheritdoc cref="IOCContainer.RegisterInstance(Type, object, string, bool)"/>
         void RegisterInstance(Type baseType, object instance = null, string name = null, bool injectNow = true);
 
-        /// <summary>
-        /// 注册实例（无名），默认立即执行成员注入。
-        /// </summary>
-        /// <typeparam name="TBase">服务类型。</typeparam>
-        /// <param name="instance">实例，可为 null（显式注册空值）。</param>
+        /// <inheritdoc cref="IOCContainer.RegisterInstance{TBase}(TBase)"/>
         void RegisterInstance<TBase>(TBase instance) where TBase : class;
 
-        /// <summary>
-        /// 注册实例（无名），可指定是否立即执行成员注入。
-        /// </summary>
-        /// <typeparam name="TBase">服务类型。</typeparam>
-        /// <param name="instance">实例，可为 null（显式注册空值）。</param>
-        /// <param name="injectNow">是否立即执行成员注入。</param>
+        /// <inheritdoc cref="IOCContainer.RegisterInstance{TBase}(TBase, bool)"/>
         void RegisterInstance<TBase>(TBase instance, bool injectNow) where TBase : class;
 
-        /// <summary>
-        /// 注册命名实例，可指定是否立即执行成员注入。
-        /// </summary>
-        /// <typeparam name="TBase">服务类型。</typeparam>
-        /// <param name="instance">实例，可为 null（显式注册空值）。</param>
-        /// <param name="name">注册名称；null 与空字符串等价。</param>
-        /// <param name="injectNow">是否立即执行成员注入。</param>
+        /// <inheritdoc cref="IOCContainer.RegisterInstance{TBase}(TBase, string, bool)"/>
         void RegisterInstance<TBase>(TBase instance, string name, bool injectNow = true) where TBase : class;
 
-        /// <summary>
-        /// 解析对象（泛型）：优先已注册实例，其次类型映射，最后自动构造未注册的具体类（仅无名），不可用时返回 null。
-        /// </summary>
-        /// <typeparam name="T">要解析的服务类型。</typeparam>
-        /// <param name="name">注册名称；null 与空字符串等价。</param>
-        /// <param name="requireInstance">为 true 时只返回已注册实例。</param>
-        /// <param name="args">映射或自动构造时传给构造函数的显式参数。</param>
-        /// <returns>解析结果；不可用时返回 null。</returns>
+        /// <inheritdoc cref="IOCContainer.Resolve{T}"/>
         T Resolve<T>(string name = null, bool requireInstance = false, params object[] args) where T : class;
 
-        /// <summary>
-        /// 解析对象（非泛型）：优先已注册实例，其次类型映射，最后自动构造未注册的具体类（仅无名），不可用时返回 null。
-        /// </summary>
-        /// <param name="baseType">要解析的服务类型。</param>
-        /// <param name="name">注册名称；null 与空字符串等价。</param>
-        /// <param name="requireInstance">为 true 时只返回已注册实例。</param>
-        /// <param name="constructorArgs">映射或自动构造时传给构造函数的显式参数。</param>
-        /// <returns>解析结果；不可用时返回 null。</returns>
+        /// <inheritdoc cref="IOCContainer.Resolve(Type, string, bool, object[])"/>
         object Resolve(Type baseType, string name = null, bool requireInstance = false, params object[] constructorArgs);
 
         /// <summary>
@@ -129,20 +66,15 @@ namespace YLFramework.DependencyInjection
         /// <param name="type">要创建的类型。</param>
         /// <param name="args">至少含一个元素时按显式实参匹配构造函数；null 或空数组使用自动构造注入。</param>
         /// <returns>新创建的实例。</returns>
+        /// <exception cref="ArgumentNullException">待创建的类型为 null。</exception>
+        /// <exception cref="IOCResolutionException">无法构造目标或其依赖，包括循环依赖。</exception>
+        /// <exception cref="IOCInjectionException">实例不支持注入或成员注入失败。</exception>
         object CreateInstance(Type type, params object[] args);
 
-        /// <summary>
-        /// 解析所有匹配的注册（含无名与命名）。
-        /// </summary>
-        /// <typeparam name="TType">要匹配的服务类型。</typeparam>
-        /// <returns>匹配的实例序列；无匹配时为空序列。</returns>
+        /// <inheritdoc cref="IOCContainer.ResolveAll{TType}"/>
         IEnumerable<TType> ResolveAll<TType>();
 
-        /// <summary>
-        /// 解析所有匹配的注册（含无名与命名）。
-        /// </summary>
-        /// <param name="type">要匹配的服务类型。</param>
-        /// <returns>匹配的实例序列；无匹配时为空序列。</returns>
+        /// <inheritdoc cref="IOCContainer.ResolveAll(Type)"/>
         IEnumerable<object> ResolveAll(Type type);
 
         /// <summary>
@@ -152,6 +84,8 @@ namespace YLFramework.DependencyInjection
         /// <param name="tbase">关系基类型。</param>
         /// <param name="arg">传给具体实现构造函数的显式参数。</param>
         /// <returns>解析结果；关系缺失时返回 null。</returns>
+        /// <exception cref="ArgumentNullException">主体类型或关系基类型为 null。</exception>
+        /// <exception cref="IOCException">找到关系但构造或成员注入失败。</exception>
         object ResolveRelation(Type tfor, Type tbase, params object[] arg);
 
         /// <summary>
@@ -161,52 +95,27 @@ namespace YLFramework.DependencyInjection
         /// <param name="tfor">关系主体类型。</param>
         /// <param name="arg">传给具体实现构造函数的显式参数。</param>
         /// <returns>解析结果；关系缺失时返回 default。</returns>
+        /// <exception cref="ArgumentNullException">主体类型为 null。</exception>
+        /// <exception cref="IOCException">找到关系但无法创建或转换具体实现。</exception>
         TBase ResolveRelation<TBase>(Type tfor, params object[] arg);
 
-        /// <summary>
-        /// 按 TFor + TBase 解析关系映射；关系缺失时返回 default。
-        /// </summary>
-        /// <typeparam name="TFor">关系主体类型。</typeparam>
-        /// <typeparam name="TBase">关系基类型。</typeparam>
-        /// <param name="arg">传给具体实现构造函数的显式参数。</param>
-        /// <returns>解析结果；关系缺失时返回 default。</returns>
+        /// <inheritdoc cref="IOCContainer.ResolveRelation{TFor,TBase}"/>
         TBase ResolveRelation<TFor, TBase>(params object[] arg);
 
-        /// <summary>
-        /// 判断类型（可带名称）是否已有显式注册（实例或映射）。
-        /// </summary>
-        /// <typeparam name="T">要判断的类型。</typeparam>
-        /// <param name="name">注册名称；null 与空字符串等价。</param>
-        /// <returns>已注册返回 true。</returns>
+        /// <inheritdoc cref="IOCContainer.IsRegistered{T}"/>
         bool IsRegistered<T>(string name = null);
 
-        /// <summary>
-        /// 判断类型与名称是否已有显式注册（实例或映射）。
-        /// </summary>
-        /// <param name="type">要判断的类型。</param>
-        /// <param name="name">注册名称；null 与空字符串等价。</param>
-        /// <returns>已注册返回 true。</returns>
+        /// <inheritdoc cref="IOCContainer.IsRegistered(Type, string)"/>
         bool IsRegistered(Type type, string name = null);
 
-        /// <summary>
-        /// 尝试解析（泛型）；仅当解析结果为空时返回 false，创建与注入阶段的真实错误照常抛出。
-        /// </summary>
-        /// <typeparam name="T">要解析的服务类型。</typeparam>
-        /// <param name="value">解析结果；失败时为 null。</param>
-        /// <param name="name">注册名称；null 与空字符串等价。</param>
-        /// <returns>解析到非 null 结果返回 true。</returns>
+        /// <inheritdoc cref="IOCContainer.TryResolve{T}"/>
         bool TryResolve<T>(out T value, string name = null) where T : class;
 
-        /// <summary>
-        /// 尝试解析（非泛型）；仅当解析结果为空时返回 false，创建与注入阶段的真实错误照常抛出。
-        /// </summary>
-        /// <param name="type">要解析的服务类型。</param>
-        /// <param name="value">解析结果；失败时为 null。</param>
-        /// <param name="name">注册名称；null 与空字符串等价。</param>
-        /// <returns>解析到非 null 结果返回 true。</returns>
+        /// <inheritdoc cref="IOCContainer.TryResolve(Type, out object, string)"/>
         bool TryResolve(Type type, out object value, string name = null);
 
         /// <summary>按需复制当前注册表。实例值保留原引用，不触发解析或成员注入。</summary>
+        /// <returns>与后续注册和清空操作相互独立的只读表副本。</returns>
         IOCRegistrationSnapshot GetRegistrationSnapshot();
     }
 }

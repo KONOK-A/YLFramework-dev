@@ -130,6 +130,48 @@ try {
         Check ($set.Count -eq (Get-YLRegistryPackageIds).Count) 'Expected the complete catalog package batch.'
         Check (@($set | Where-Object version -CNE '0.1.0-preview.1').Count -eq 0) 'The first preview changed.'
     }
+    Case 'Product manifests reject developer URLs and source directories' {
+        foreach ($field in 'url','directory') {
+            Mutate 'com.kano.ylframework/package.json' {
+                param($path)
+                $json = [IO.File]::ReadAllText($path) | ConvertFrom-Json -AsHashtable
+                $json.repository[$field] = if ($field -eq 'url') { 'https://github.com/KONOK-A/YLFramework-dev.git' } else { 'PackageSources/com.kano.ylframework' }
+                Save $path (ConvertTo-Json -InputObject $json -Depth 30)
+            } { Reject { Get-YLRegistryPackageSet -Root $sources } 'repository metadata' }
+        }
+    }
+    Case 'Package links stay local, aggregate links resolve, and authored examples remain verbatim' {
+        $pipeline = New-YLProductMarkdownPipeline
+        $from = 'Packages/com.kano.ylframework.save/Documentation~/README.md'
+        $to = 'Packages/com.kano.ylframework/Documentation~/Installation.md'
+        $ref = '[安装](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md#环境与依赖)'
+        $text = @'
+## Git 接入
+
+保留标题与正文。`PackageSources/` 示例不应被改写。
+
+```text
+### 重建与验证
+[字面量](../../other.md)
+```
+HybridCLR 的官方 SDK
+'@
+        $body = "$text`n`n$ref · [同包](Guide.md) · [外部](https://example.invalid/page)"
+        $portable = Convert-YLProductLinks $from $from $body @{} $pipeline
+        Check ($portable -ceq $body.Replace($ref, '安装 (`com.kano.ylframework/Documentation~/Installation.md#环境与依赖`)')) 'Standalone link rewrote unrelated text.'
+        $map = @{ $to = 'Documentation/GettingStarted/Installation.md' }
+        $central = Convert-YLProductLinks $from 'Documentation/Save.md' $body $map $pipeline
+        Check ($central.Contains('[安装](GettingStarted/Installation.md#环境与依赖)') -and $central.StartsWith($text)) 'Aggregate links must keep fragments and untouched Markdown.'
+        $address = 'https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md#环境与依赖'
+        $references = "[甲][guide] [乙][guide] [本包][local]`n`n[guide]: $address`n[local]: Guide.md"
+        $portable = Convert-YLProductLinks $from $from $references @{} $pipeline
+        $hint = '(`com.kano.ylframework/Documentation~/Installation.md#环境与依赖`)'
+        Check ($portable -ceq "甲 $hint 乙 $hint [本包][local]`n`n`n[local]: Guide.md") 'Shared reference definition leaked or damaged local links.'
+        $central = Convert-YLProductLinks $from 'Documentation/Save.md' $references $map $pipeline
+        Check ($central.Contains('[guide]: GettingStarted/Installation.md#环境与依赖')) 'Shared reference definition lost its aggregate destination.'
+        Reject { Convert-YLProductLinks $from $from '[invalid](../../../../secret.txt)' @{} $pipeline } 'outside product'
+        Reject { Convert-YLProductLinks $from $from $ref @{} $pipeline ([Collections.Generic.HashSet[string]]::new()) } 'missing package link'
+    }
     Case 'Retired content crypto cannot re-enter the registry payload even with metadata' {
         $relative = 'Plugins/BouncyCastle/BouncyCastle.Cryptography.dll'
         $path = Join-Path $sources ('com.kano.ylframework/' + $relative)
@@ -527,14 +569,8 @@ try {
                 Check ($nodeVersion -ceq 'v22.23.3') "Workspace npm diagnostic requires Node.js 22.23.3; found $nodeVersion."
                 $npmVersion = (Invoke-YLRegistryProcess -Exe $node -Arguments @($npm, '--version') -Directory $environment -Log (Join-Path $diagnostic.path 'npm-version.log') -EnvironmentRoot $environment).Trim()
                 Check ($npmVersion -ceq '10.9.9') "Workspace npm diagnostic requires npm 10.9.9; found $npmVersion."
-                $copyRoot = Join-Path $diagnostic.path 'PackageSources'
-                $null = [IO.Directory]::CreateDirectory($copyRoot)
-                foreach ($file in @(Get-YLTestTreeFiles $sources)) {
-                    $target = Join-Path $copyRoot ([IO.Path]::GetRelativePath($sources, $file))
-                    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
-                    [IO.File]::Copy($file, $target, $false)
-                }
-                $packages = @(Get-YLRegistryPackageSet -Root $copyRoot)
+                $copyRoot = Join-Path $diagnostic.path 'Packages'
+                $packages = @(New-YLProductPackageSet -Sources @(Get-YLRegistryPackageSet -Root $sources) -Destination $copyRoot)
                 foreach ($pass in @('pack', 'repack')) { $null = [IO.Directory]::CreateDirectory((Join-Path $diagnostic.path $pass)) }
                 foreach ($package in $packages) {
                     $first = $null

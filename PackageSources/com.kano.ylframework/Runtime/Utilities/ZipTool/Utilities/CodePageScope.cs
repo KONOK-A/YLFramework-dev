@@ -3,10 +3,8 @@ using YLFramework.Utilities.ZipTool.Zip;
 
 namespace YLFramework.Compression
 {
-    /// <summary>
-    /// nameCodePage 的 try/finally 临时切换作用域。ZipConstants.DefaultCodePage 为进程级静态，非线程安全。
-    /// 嵌套使用时按 LIFO 恢复；重复 Dispose 安全。
-    /// </summary>
+    /// <summary>临时切换 ZIP 文件名编码，退出作用域时恢复先前的编码。</summary>
+    /// <remarks>修改的是进程共享的 ZipConstants.DefaultCodePage，不能并发切换。嵌套时按创建的逆序释放，同一份结构体可重复释放。</remarks>
     internal struct CodePageScope : IDisposable
     {
         private readonly bool _isChanged;

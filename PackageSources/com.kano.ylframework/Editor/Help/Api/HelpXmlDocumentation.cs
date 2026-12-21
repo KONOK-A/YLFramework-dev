@@ -58,6 +58,7 @@ namespace YLFramework.Editor.Help
                     Parameters(entry, "param"), Parameters(entry, "typeparam"));
                 foreach (var inherit in entry.Elements("inheritdoc"))
                 {
+                    // 这里只合并完整成员。忽略要求筛选子节点的 path，避免把未选中的内容也展示出来。
                     if (!string.IsNullOrWhiteSpace((string)inherit.Attribute("path")))
                     {
                         continue;

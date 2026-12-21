@@ -33,7 +33,7 @@ namespace YLFramework.Editor.StateMachine
                     string.IsNullOrEmpty(guid) ? "请在项目窗口选择源配置资产。" : null);
                 if (GUILayout.Button(open, GUILayout.Height(24f)))
                 {
-                    // 保留显式打开时的脚本绑定刷新。
+                    // 只在显式打开时刷新绑定，避免 Inspector 重绘时给仅供查看的资产写入新的类型名。
                     controller.RefreshStateScripts();
                     Context.Instance.RuntimeFsmControllerGuid = guid;
                     Context.Instance.FsmControllerInstanceId = 0;

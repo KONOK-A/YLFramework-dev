@@ -272,7 +272,7 @@ namespace YLFramework.Editor.Resource
             List<string> skipped = null)
         {
             var sources = new List<Object>();
-            // 拖动子资产时 Unity 也会提供主资产的路径，优先使用对象以保留明确的主资产选择。
+            // Unity 拖动子资产时也会附带主资产路径。优先检查所拖对象，避免未确认就把登记范围扩大到主资产。
             if (objects?.Count > 0)
             {
                 foreach (var asset in objects)
@@ -759,6 +759,7 @@ namespace YLFramework.Editor.Resource
             }
             if (labels != null)
             {
+                // 已从官方设置删除的标签不能再提交。记住被丢弃的选择，让用户在新预览中看到差异。
                 foreach (var removed in _labelChanges.Keys.Except(labels, StringComparer.Ordinal).ToArray())
                 {
                     _labelChanges.Remove(removed);
@@ -920,6 +921,7 @@ namespace YLFramework.Editor.Resource
                 {
                     _messages.Add(Styled(Wrapped("官方标签已变化，请核对更新后的预览再确认。"), "yl-muted"));
                 }
+                // 刷新可重新启用确认按钮，但用户按下回车时尚未看到更新后的内容。需要复核时不能用同一次按键提交。
                 RenderPreview(edit, preview);
                 return !requiresReview && !labelsChanged && _discardedLabelChanges.Count == 0 &&
                     _applyButton.enabledInHierarchy;

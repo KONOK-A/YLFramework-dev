@@ -38,6 +38,13 @@ namespace YLFramework.Resource
         }
 
         /// <summary>冻结并校验编码大小、像素数、闲置预算与异步并发边界，不预分配图片或缓存。</summary>
+        /// <param name="maximumEncodedBytes">单张图片的编码字节上限，最小 24 字节，最大 128 MiB。</param>
+        /// <param name="maximumPixels">宽高乘积上限，范围为 1 到 67108864 像素。</param>
+        /// <param name="idleCapacityBytes">闲置纹理的估算字节预算，须非负，零禁用闲置缓存。</param>
+        /// <param name="idleTimeToLive">最长闲置时间，允许零到一天，null 取 30 秒。</param>
+        /// <param name="idleCapacity">最多保留的闲置图片数，范围为 0 到 16384。</param>
+        /// <param name="maximumConcurrentLoads">允许同时读取的不同图片数，范围为 1 到 32。</param>
+        /// <exception cref="ArgumentOutOfRangeException">任一限制超出允许范围。</exception>
         public ResourceImageOptions(int maximumEncodedBytes = 32 * 1024 * 1024, int maximumPixels = 16 * 1024 * 1024,
             long idleCapacityBytes = 32 * 1024 * 1024, TimeSpan? idleTimeToLive = null, int idleCapacity = 128, int maximumConcurrentLoads = 4)
         {

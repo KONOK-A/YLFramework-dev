@@ -9,14 +9,12 @@ namespace YLFramework.Extensions
     public static class ColorExtensions
     {
 
-        /// <summary>
-        /// 依次从 r、g、b、a 分量求 0..1 的候选比例，返回首个大于 0 且重建颜色的四维距离不超过 0.01 的比例。
-        /// 未匹配时返回 0；不进行颜色空间转换，结果不是感知色差或投影比例。
-        /// </summary>
+        /// <summary>依次用 r、g、b、a 分量反推插值比例，按重建颜色与目标颜色的四维距离验证结果。</summary>
         /// <param name="from">插值起始颜色。</param>
         /// <param name="to">插值结束颜色。</param>
         /// <param name="current">待匹配颜色，须与端点采用相同的颜色空间。</param>
-        /// <returns>首个通过 RGBA 距离校验的正比例，或未匹配时的 0。</returns>
+        /// <returns>将候选比例限制在 0 到 1 后，返回首个使距离不超过 0.01 的正比例。起点和未匹配时都返回 0。</returns>
+        /// <remarks>直接使用 RGBA 分量，不转换颜色空间，也不计算感知色差或投影比例。</remarks>
         public static float InverseLerp(Color from, Color to, Color current)
         {
 

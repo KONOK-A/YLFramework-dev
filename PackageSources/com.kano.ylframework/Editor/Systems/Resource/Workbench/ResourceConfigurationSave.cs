@@ -93,6 +93,7 @@ namespace YLFramework.Editor.Resource
 #endif
         }
 
+        // 预览限定允许写入的文件和对象，不冻结字段值。按文件独立复核和保存，某项失败不会回滚已写入的文件。
         internal static Result Save(Result preview)
         {
             if (preview == null)
@@ -293,6 +294,7 @@ namespace YLFramework.Editor.Resource
                 throw new InvalidOperationException("无法确认此资产的 GUID 与磁盘文件。");
             }
 
+            // 外部替换可能尚未触发 Unity 重新导入，仅查询 AssetDatabase 仍会得到旧 GUID。
             var metaGuids = File.ReadLines(fullPath + ".meta")
                 .Where(line => line.StartsWith("guid:", StringComparison.Ordinal)).Take(2).ToArray();
             if (metaGuids.Length != 1 ||

@@ -15,9 +15,9 @@ namespace YLFramework.Audio
         public float Pitch;
         /// <summary>可选的单请求 Sound 去重覆盖；null 表示继承 AudioKit.PlaySoundMode。Music 和 Voice 会忽略该字段。</summary>
         public AudioKit.PlaySoundModes? PlaySoundMode;
-        /// <summary>3D 衰减起始距离；仅空间播放的请求会校验该值。</summary>
+        /// <summary>3D 衰减起始距离，单位为世界单位，须为有限非负数。仅空间播放校验。</summary>
         public float MinDistance;
-        /// <summary>3D 衰减结束距离；必须为正数且不小于 MinDistance，仅空间播放的请求会校验该值。</summary>
+        /// <summary>3D 衰减结束距离，单位为世界单位，须为有限正数且不小于 MinDistance。仅空间播放校验。</summary>
         public float MaxDistance;
         /// <summary>3D 衰减模式；空间播放仅接受 Linear 和 Logarithmic。</summary>
         public AudioRolloffMode RolloffMode;

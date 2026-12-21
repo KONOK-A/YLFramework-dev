@@ -95,7 +95,7 @@ namespace YLFramework.Actions
             }
         }
 
-        /// <summary>先比较已有累计时间，达到时长则标记完成并调用回调，随后累加本次 dt。</summary>
+        /// <summary>先检查已累计的时间，到期时先标记完成再通知。若回调重置或取消本轮执行，跳过本次累加。</summary>
         /// <param name="dt">本次累计的秒数；本次累加跨过阈值时，下一次执行才检测到完成。</param>
         public void OnExecute(float dt)
         {
@@ -165,6 +165,8 @@ namespace YLFramework.Actions
         /// <param name="seconds">等待秒数；非正数在启动后的首次执行完成。</param>
         /// <param name="onDelayFinish">检测到等待结束时调用的可选回调，取消不触发。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合为 null。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">秒数为 NaN 或无穷大。</exception>
         public static ISequence Delay(this ISequence self, float seconds, Action onDelayFinish = null)
         {
             return ActionLease.AppendOwned(self, global::YLFramework.Actions.Delay.Allocate(seconds, onDelayFinish));
@@ -177,6 +179,8 @@ namespace YLFramework.Actions
         /// <param name="delayTimeFactory">每次启动时调用一次的时长工厂，返回秒数。</param>
         /// <param name="onDelayFinish">检测到等待结束时调用的可选回调，取消不触发。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合或时长工厂为 null。</exception>
+        /// <remarks>启动时若工厂返回 NaN 或无穷大，将在本轮启动抛出 ArgumentOutOfRangeException。</remarks>
         public static ISequence Delay(this ISequence self, Func<float> delayTimeFactory, Action onDelayFinish = null)
         {
             return ActionLease.AppendOwned(self, global::YLFramework.Actions.Delay.Allocate(delayTimeFactory, onDelayFinish));

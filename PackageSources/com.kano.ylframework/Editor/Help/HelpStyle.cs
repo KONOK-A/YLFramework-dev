@@ -149,7 +149,7 @@ namespace YLFramework.Editor.Help
     /// <summary>帮助窗口共享的少量绘制助手，避免各页面重复写边框与分隔线。</summary>
     internal static class HelpDraw
     {
-        /// <summary>绘制 1 像素四边描边。</summary>
+        /// <summary>用一个 GUI 点的线宽绘制四边轮廓。</summary>
         internal static void Outline(Rect rect, Color color)
         {
             EditorGUI.DrawRect(new Rect(rect.x, rect.y, rect.width, 1), color);
@@ -158,7 +158,7 @@ namespace YLFramework.Editor.Help
             EditorGUI.DrawRect(new Rect(rect.xMax - 1, rect.y + 1, 1, Mathf.Max(0, rect.height - 2)), color);
         }
 
-        /// <summary>绘制 1 像素水平分隔线。</summary>
+        /// <summary>沿区域顶边绘制高度为一个 GUI 点的分隔线。</summary>
         internal static void Rule(Rect rect, Color color) =>
             EditorGUI.DrawRect(new Rect(rect.x, rect.y, rect.width, 1), color);
     }
@@ -184,7 +184,7 @@ namespace YLFramework.Editor.Help
             {
                 for (var x = 0; x < size; x++)
                 {
-                    // 圆角矩形的有符号距离：直边处约 1 像素，用 coverage 做外缘抗锯齿。
+                    // 从像素中心到圆角边界的距离为负时位于内部。边界两侧各半个像素内按覆盖率淡化，减轻锯齿。
                     var centerX = Mathf.Clamp(x + 0.5f, radius, size - radius);
                     var centerY = Mathf.Clamp(y + 0.5f, radius, size - radius);
                     var dx = x + 0.5f - centerX;

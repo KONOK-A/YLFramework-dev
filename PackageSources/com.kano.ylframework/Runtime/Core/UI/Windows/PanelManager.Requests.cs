@@ -10,7 +10,7 @@ namespace YLFramework.Core
         {
         }
 
-        /// <summary>检查实例租约、额外来源 pin 和原 Prefab 引用。</summary>
+        /// <summary>检查实例租约、会话额外保留的来源租约和原 Prefab 引用。</summary>
         private static bool AreResourcesValid(PanelState state)
         {
             if (state.Panel.BackendLease != null && !state.Panel.BackendLease.IsValid)
@@ -131,6 +131,7 @@ namespace YLFramework.Core
 
         private void Execute(PanelOperation origin)
         {
+            // 这里只合并已能证明同源的请求。按接受顺序锁定本批，回调重入时不能再次提交同一消费者。
             var candidates = new List<PanelOperation> { origin };
             foreach (var pending in origin.Owner.PendingViews)
             {
@@ -174,6 +175,7 @@ namespace YLFramework.Core
                 return;
             }
 
+            // 已有会话决定实例模式。首次打开以最早通过校验的请求为准，确定模式后再选择本次展示数据。
             var mode = existing != null ? existing.Panel.EffectiveSettings.instanceMode : eligible[0].Settings.instanceMode;
             for (int i = eligible.Count - 1; i >= 0; i--)
             {

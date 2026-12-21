@@ -3,6 +3,7 @@ using System.Collections;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Xml.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
@@ -213,6 +214,38 @@ namespace YLFramework.Tests.ResourceEditor
             {
                 StringAssert.DoesNotContain(retired, source);
             }
+        }
+
+        [Test]
+        public void GeneratedDocumentationDistinguishesAddressAndLabelAndEscapesKeys()
+        {
+            const string Address = "ui/英雄&<红>";
+            const string Label = "blue&\"tag\"";
+            var source = Generate(new[] { Address, "key\u2028part\u2029end" }, labels: new[] { Label });
+            var lines = source.Split('\n').Select(line => line.Trim()).ToArray();
+
+            XElement Summary(string declaration)
+            {
+                var index = Array.FindIndex(lines, line => line.StartsWith(declaration, StringComparison.Ordinal));
+                Assert.That(index, Is.Positive, declaration);
+                var comment = lines[index - 1];
+                Assert.That(comment, Does.StartWith("/// "), declaration);
+                var summary = XElement.Parse(comment.Substring(4));
+                Assert.That(summary.Name.LocalName, Is.EqualTo("summary"));
+                return summary;
+            }
+
+            Assert.That(Summary("public static class ResourceNames").Value, Does.Contain("Addressables"));
+            Assert.That(Summary("public static class Addresses").Value, Does.Contain("地址"));
+            Assert.That(Summary("public static class Labels").Value, Does.Contain("标签"));
+            var address = Summary("public const string Ui英雄红 ");
+            var label = Summary("public const string BlueTag ");
+            Assert.That(address.Value, Does.Contain("地址"));
+            Assert.That(address.Element("c")?.Value, Is.EqualTo(Address));
+            Assert.That(label.Value, Does.Contain("标签"));
+            Assert.That(label.Element("c")?.Value, Is.EqualTo(Label));
+            var key = Summary("public const string KeyPartEnd ");
+            Assert.That(key.Element("c")?.Value, Is.EqualTo(@"key\u2028part\u2029end"));
         }
 
         [Test]

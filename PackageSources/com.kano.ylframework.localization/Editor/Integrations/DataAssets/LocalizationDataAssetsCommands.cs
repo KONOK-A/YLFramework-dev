@@ -7,10 +7,12 @@ using YLFramework.Editor.DataAssets;
 
 namespace YLFramework.Editor.Localization.DataAssets
 {
-    /// <summary>只检查所选业务根的官方引用，不改变 DataAssets 的运行时依赖。</summary>
+    /// <summary>安装 DataAssets 后，在编辑器中按配置根校验业务行和本地化引用。无需安装 Excel。</summary>
     public static class LocalizationDataAssetsCommands
     {
-        /// <summary>返回含根/行/字段上下文的只读诊断；不修改或保存资产。</summary>
+        /// <summary>检查根结构、行归属和直接序列化的官方表项引用，不修改或保存资产。</summary>
+        /// <param name="root">待检查的 DataAssets 配置根。对象缺失时也返回诊断。</param>
+        /// <returns>包含配置根、行或字段上下文的问题列表。未发现问题时为空。</returns>
         public static IReadOnlyList<string> Validate(ScriptableObjectConfigs root)
         {
             var errors = new List<string>();

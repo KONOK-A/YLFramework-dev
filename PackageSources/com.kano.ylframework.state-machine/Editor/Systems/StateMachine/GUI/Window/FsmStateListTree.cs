@@ -41,7 +41,7 @@ namespace YLFramework.Editor.StateMachine
             }
         }
 
-        /// <summary>将树行身份及显示名称与脚本资产绑定。</summary>
+        /// <summary>为脚本资产创建带唯一行标识、层级深度和显示名称的树节点。</summary>
         /// <param name="id">树内唯一行标识。</param>
         /// <param name="depth">行的层级深度。</param>
         /// <param name="displayName">脚本类型的显示名称。</param>
@@ -64,7 +64,6 @@ namespace YLFramework.Editor.StateMachine
         #region 字段
 
         private RuntimeFsmController _controller;
-        //private FSMConditionData condition;
         private GUIStyle _style = new GUIStyle("label");
 
         private FsmStateNodeData _nodeData = null;
@@ -145,7 +144,6 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="args">当前行的绘制参数。</param>
         protected override void RowGUI(RowGUIArgs args)
         {
-            //base.RowGUI(args);
 
             FsmStateTreeViewItem item = args.item as FsmStateTreeViewItem;
             if (item == null)
@@ -182,13 +180,8 @@ namespace YLFramework.Editor.StateMachine
                 GUI.Label(rect, string.Format("{0}<color=#A4A4A4>({1})</color>", type.Name, type.Namespace), _style);
             }
 
-            //EditorGUIUtility.IconContent("d_cs Script Icon");
         }
 
-        //protected override void ContextClicked()
-        //{
-        //    base.ContextClicked();
-        //}
 
         /// <summary>沿用基础树的选择变化处理，绑定操作仅在单击入口执行。</summary>
         /// <param name="selectedIds">当前选中的行标识。</param>

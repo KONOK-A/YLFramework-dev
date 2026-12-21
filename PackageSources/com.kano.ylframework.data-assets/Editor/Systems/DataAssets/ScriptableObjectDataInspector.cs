@@ -74,6 +74,7 @@ namespace YLFramework.Editor.DataAssets
             try
             {
                 ScriptableObjectConfigsController.RenameData(data.parent, data, id, name);
+                // 标识由控制器直接写入资产，继续绘制其他字段前先让序列化视图读取新值。
                 fields.Update();
             }
             catch (System.InvalidOperationException error)

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Xml.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -26,6 +27,28 @@ namespace YLFramework.Core.Editor.Tests
         [TearDown]
         public void RemoveOwnedBusinessDirectory() => DeleteOwnedDirectory(_outputRoot);
 
+        private static void AssertModuleDocumentation(string source, int expectedCount)
+        {
+            var lines = source.Split('\n').Select(line => line.Trim()).ToArray();
+            var declarations = 0;
+            for (var index = 0; index < lines.Length; index++)
+            {
+                if (!lines[index].StartsWith("public ", StringComparison.Ordinal) &&
+                    !lines[index].StartsWith("protected ", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                declarations++;
+                var comment = lines[index - 1];
+                Assert.That(comment, Does.StartWith("/// "), lines[index]);
+                var summary = XElement.Parse(comment.Substring(4));
+                Assert.That(summary.Name.LocalName, Is.EqualTo("summary"));
+                Assert.That(summary.Value, Does.Match(@"[\u4e00-\u9fff]"), lines[index]);
+            }
+            Assert.That(declarations, Is.EqualTo(expectedCount));
+        }
+
         [TestCase(null)]
         [TestCase("")]
         [TestCase("Project")]
@@ -38,6 +61,7 @@ namespace YLFramework.Core.Editor.Tests
             Assert.That(source, Does.Contain("protected override void OnRegister()")
                 .And.Contain("protected override void OnStart()").And.Not.Contain("ResourceStartup"));
             Assert.That(source.Contains("ProjectName =>"), Is.EqualTo(!string.IsNullOrEmpty(project)));
+            AssertModuleDocumentation(source, string.IsNullOrEmpty(project) ? 3 : 4);
             Assert.That(source, Does.Contain("namespace Game.Business").And.Not.Contain("DefaultStartUpScene"));
         }
 
@@ -187,6 +211,7 @@ namespace YLFramework.Core.Editor.Tests
                 Assert.That(source, Does.Contain("ProjectName => \"quote\\\" slash\\\\\\r\\n\\t\\u0000{BaseModule}{ModuleName}{ProjectName}{DefaultStartUpScene}\";"));
                 Assert.That(source, Does.Contain("DefaultStartUpScene => \"scene\\\"; injected(); //\\\\\\n{ModuleName}{BaseModule}{DefaultStartUpScene}{ProjectName}\";"));
                 Assert.That(source.Contains("IsBaseModule => true;"), Is.EqualTo(baseModule));
+                AssertModuleDocumentation(source, baseModule ? 6 : 5);
                 Assert.That(source, Does.Not.Contain("using "));
                 Assert.That(source, Does.Not.Contain("namespace Project.Game"));
                 Assert.That(source, Does.Not.Contain("OnExit"));

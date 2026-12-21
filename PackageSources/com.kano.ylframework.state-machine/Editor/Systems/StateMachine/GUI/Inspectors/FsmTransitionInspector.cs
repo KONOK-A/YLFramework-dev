@@ -113,6 +113,7 @@ namespace YLFramework.Editor.StateMachine
         /// <summary>在 Unity Inspector 中绘制与图窗口共用的过渡详情。</summary>
         public override void OnInspectorGUI() => DrawDetails(EditorGUIUtility.currentViewWidth);
 
+        /// <summary>以过渡图标和「过渡」标题代替代理对象的默认 Inspector 标题。</summary>
         protected override void OnHeaderGUI()
         {
             var icon = EditorGUIUtility.IconContent(
@@ -277,6 +278,8 @@ namespace YLFramework.Editor.StateMachine
         }
 
         /// <summary>取得当前过渡中指定附加组的可重排列表；组已移除时返回 null。</summary>
+        /// <param name="condition">当前过渡持有的附加条件组实例，不包含基础组。</param>
+        /// <returns>绑定到配置资产序列化属性的列表。组为 null、已移除或过渡失效时返回 null。重排或撤销后应重新获取。</returns>
         public ReorderableList GetReorderableList(GroupCondition condition)
         {
             var helper = target as FsmTransitionInspectorHelper;

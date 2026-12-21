@@ -8,7 +8,7 @@ using YLFramework.Update;
 namespace YLFramework.Actions
 {
     // 在所属 GameObject 每帧推进动作任务：所有 Start* 路径的运行时实现，对象、场景与全局宿主共用同一套调度逻辑。
-    // 任务记录在 _tasks 中按创建顺序推进；任务释放集中在最外层执行栈退出时进行，避免回调期间复用控制器。
+    // _tasks 按创建顺序推进。回调中取消不能提前复用外层仍持有的控制器，释放时机由 ExitExecution 决定。
     [ExecuteAlways]
     internal class MonoUpdateActionExecutor : MonoBehaviour, IActionExecutor
     {
@@ -57,7 +57,7 @@ namespace YLFramework.Actions
             /// <summary>取得与对象身份比较一致的哈希值。</summary>
             public int GetHashCode(IAction value) => RuntimeHelpers.GetHashCode(value);
         }
-        // 全局唯一所有权：某个动作实例同一时间只能被一个执行任务持有，防止池对象被重复调度或跨执行器共享。
+        // 只登记交给执行器的根动作。组合内部的子项由父动作保管，不能借此表推断所有子项的归属。
         private static readonly Dictionary<IAction, ActionTask> _owners =
             new Dictionary<IAction, ActionTask>(new ActionIdentity());
         // 模块级执行作用域计数（所有执行器共享）；归零时处理被延迟的 ActionKit.Shutdown。

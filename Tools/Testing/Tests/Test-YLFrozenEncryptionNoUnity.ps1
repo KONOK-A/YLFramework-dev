@@ -64,7 +64,8 @@ function Save-Variant([string] $Name, [scriptblock] $Change) {
     return $file
 }
 
-$sources = @(Get-YLRegistryPackageSet -Root $packageRoot -Catalog $catalog)
+$raw = @(Get-YLRegistryPackageSet -Root $packageRoot -Catalog $catalog)
+$sources = @(New-YLProductPackageSet -Sources $raw -Catalog $catalog -Destination (Join-Path $root 'Packages'))
 $packed = @(foreach ($package in $sources) {
     $path = Join-Path $root "$($package.id)-$($package.version).tgz"
     New-Archive $package $path
@@ -212,7 +213,16 @@ foreach ($field in $fields.Values) {
 
 Check ($null -ne (Get-Command Assert-YLFrozenCommittedFiles -ErrorAction SilentlyContinue)) 'Fixed input admission does not verify actual committed Git objects.'
 # A fixed-commit positive case needs actual committed bytes even during local testing-tool changes.
-$tracked = 'Tools/Testing/Common/FrozenEncryptionInputs.ps1'
+$tracked = 'Tools/Packaging/PackageCatalog.json'
+# 另外核对维护中的校验脚本。未提交的内容必须明确被拒绝，不能被当作已冻结的输入。
+$tool = 'Tools/Testing/Common/FrozenEncryptionInputs.ps1'
+$workingFile = @{ path = $tool; sha256 = Get-YLFrozenFileSha256 (Join-Path $repo $tool) }
+& git.exe --no-optional-locks -C $repo diff --quiet HEAD -- $tool
+if ($LASTEXITCODE -eq 1) {
+    Reject { Assert-YLFrozenCommittedFiles $repo $head @($workingFile) } 'differs from its committed Git blob'
+} elseif ($LASTEXITCODE -eq 0) {
+    Assert-YLFrozenCommittedFiles $repo $head @($workingFile)
+} else { throw 'Cannot inspect the frozen input verifier.' }
 $lfsPath = 'PackageSources/com.kano.ylframework.excel/Editor/Plugins/MiniExcel.dll'
 $gitFiles = @($tracked,$lfsPath) | ForEach-Object { @{ path = $_; sha256 = Get-YLFrozenFileSha256 (Join-Path $repo $_) } }
 Assert-YLFrozenCommittedFiles -Repository $repo -SourceCommit $head -Files $gitFiles -RequireLfs $lfsPath

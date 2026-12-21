@@ -160,6 +160,7 @@ namespace YLFramework.Integrations.Excel.Editor
             int last = Mathf.Clamp(Mathf.CeilToInt((_listScroll.y + area.height) / RowHeightPoints), first, count);
             for (int row = first; row < last; row++)
             {
+                // 筛选只改变显示行号。详情和选中项必须继续使用完整变更表的索引，确认时也提交整份计划。
                 int index = filtered == null ? row : filtered[row];
                 var rect = new Rect(0, row * RowHeightPoints, contentsWidth, RowHeightPoints);
                 bool selected = index == (showingErrors ? _selection.SelectedError : _selection.SelectedChange);

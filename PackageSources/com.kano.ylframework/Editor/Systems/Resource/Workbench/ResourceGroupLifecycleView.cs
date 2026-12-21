@@ -154,6 +154,7 @@ namespace YLFramework.Editor.Resource
                 {
                     Operation.Create => ResourceGroupLifecycleEdits.PreviewCreate(_settings, _name.value, _path.value, _packing.value),
                     Operation.Delete => ResourceGroupLifecycleEdits.PreviewDelete(_settings, _group),
+                    // 失败回滚可能重新导入分组并替换对象引用。重新检查改名时按原资产 GUID 找回对象。
                     Operation.Rename => ResourceGroupLifecycleEdits.PreviewRename(_settings,
                         AssetDatabase.LoadAssetAtPath<AddressableAssetGroup>(AssetDatabase.GUIDToAssetPath(_groupAssetGuid)), _name.value),
                     _ => ResourceGroupLifecycleEdits.PreviewSetDefault(_settings, _group)

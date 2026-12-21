@@ -104,9 +104,9 @@ namespace YLFramework.Tests.Actions
         [TestCase(nameof(EaseUtility.InOutBack), -0.03125f)]
         [TestCase(nameof(EaseUtility.InBack), -0.0546875f)]
         [TestCase(nameof(EaseUtility.OutBack), 0.7890625f)]
-        [TestCase(nameof(EaseUtility.InOutBounce), -0.3828125f)]
+        [TestCase(nameof(EaseUtility.InOutBounce), 0.1171875f)]
         [TestCase(nameof(EaseUtility.OutBounce), 0.47265625f)]
-        [TestCase(nameof(EaseUtility.InBounce), -0.22265625f)]
+        [TestCase(nameof(EaseUtility.InBounce), 0.02734375f)]
         [TestCase(nameof(EaseUtility.InOutCircle), 0.06698730f)]
         [TestCase(nameof(EaseUtility.OutCircle), 0.66143783f)]
         [TestCase(nameof(EaseUtility.InCircle), 0.03175416f)]
@@ -189,12 +189,27 @@ namespace YLFramework.Tests.Actions
             Assert.That(EaseUtility.OutBounce(0f, 1f, position), Is.EqualTo(expected).Within(Tolerance));
         }
 
-        [Test]
-        public void BounceKeepsBothHalvesOfTheOriginalCurveWithoutAnUnusedParameter()
+        [TestCase(0f, 1f)]
+        [TestCase(4f, -2f)]
+        [TestCase(3f, 3f)]
+        public void BouncePreservesEndpointsAndJoinsAtTheMidpoint(float start, float end)
         {
-            Assert.That(EaseUtility.InBounce(0f, 1f, 1f), Is.EqualTo(0f));
-            Assert.That(EaseUtility.InOutBounce(0f, 1f, 0.25f), Is.EqualTo(-0.3828125f));
-            Assert.That(EaseUtility.InOutBounce(0f, 1f, 0.75f), Is.EqualTo(0.8828125f));
+            float middle = (start + end) / 2f;
+            Assert.That(EaseUtility.InBounce(start, end, 0f), Is.EqualTo(start).Within(Tolerance));
+            Assert.That(EaseUtility.InBounce(start, end, 1f), Is.EqualTo(end).Within(Tolerance));
+            Assert.That(EaseUtility.InOutBounce(start, end, 0f), Is.EqualTo(start).Within(Tolerance));
+            Assert.That(EaseUtility.InOutBounce(start, end, 0.4999f), Is.EqualTo(middle).Within(Tolerance));
+            Assert.That(EaseUtility.InOutBounce(start, end, 0.5f), Is.EqualTo(middle).Within(Tolerance));
+            Assert.That(EaseUtility.InOutBounce(start, end, 0.5001f), Is.EqualTo(middle).Within(Tolerance));
+            Assert.That(EaseUtility.InOutBounce(start, end, 1f), Is.EqualTo(end).Within(Tolerance));
+        }
+
+        [Test]
+        public void BounceReflectsTimeAndRespectsTheCustomCoefficient()
+        {
+            Assert.That(EaseUtility.InBounce(2f, 6f, 0.75f, 4f), Is.EqualTo(5f));
+            Assert.That(EaseUtility.InOutBounce(0f, 1f, 0.25f), Is.EqualTo(0.1171875f).Within(Tolerance));
+            Assert.That(EaseUtility.InOutBounce(0f, 1f, 0.75f), Is.EqualTo(0.8828125f).Within(Tolerance));
         }
 
         [Test]

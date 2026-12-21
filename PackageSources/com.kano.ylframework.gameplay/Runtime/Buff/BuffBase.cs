@@ -7,6 +7,7 @@ namespace YLFramework.Buff
     /// <summary>
     /// 承载单个 Buff 的运行状态与生命周期钩子，由 BuffManager 推进时间并回收。
     /// </summary>
+    /// <remarks>通过 BuffManager 添加，移除后可能被其他宿主复用。基类的通知钩子为空，派生类自行初始化并清理每次添加的状态。</remarks>
     public class BuffBase
     {
         #region 字段
@@ -25,25 +26,20 @@ namespace YLFramework.Buff
 
         #region 属性
 
-        /// <summary>
-        /// 拥有当前Buff的游戏角色对象
-        /// </summary>
+        /// <summary>本次添加的宿主。移除回调中仍可读取，归还后清空。</summary>
         public IAddableBuff Owner
         {
             get; internal set;
         }
 
-        /// <summary>
-        /// 本次 Buff 的配置副本，效果也已独立复制；不是配表中的共享定义。
-        /// </summary>
+        /// <summary>本次添加独有的配置和效果副本，移除后不可继续使用。</summary>
+        /// <remarks>管理器按此列表销毁效果。勿向运行列表写入共享资产，也不要把它当作查询结果的输出列表。</remarks>
         public BuffConfigData BuffData
         {
             get; internal set;
         }
 
-        /// <summary>
-        /// Buff 已累计的 Update 时间，单位为秒；宿主停用而暂停分发时不增长。
-        /// </summary>
+        /// <summary>累计收到的 Update 时间，单位为秒。管理器因宿主对象在层级中未激活而跳过分发时不增长。</summary>
         public float ExistedTime
         {
             get; private set;
@@ -84,16 +80,13 @@ namespace YLFramework.Buff
 
         #region 方法
 
-        /// <summary>
-        /// 当Buff被添加时调用
-        /// </summary>
+        /// <summary>实例进入宿主列表、效果索引更新后调用，先于宿主的添加通知。</summary>
+        /// <remarks>在这里移除自身会跳过宿主添加通知。抛错时管理器撤销本次挂接，不保证调用 OnRemove。</remarks>
         public virtual void OnAdd()
         {
         }
 
-        /// <summary>
-        /// 当Buff被移除时调用
-        /// </summary>
+        /// <summary>从列表和效果索引移除后、通知宿主前调用。应在此撤销派生类施加的效果。</summary>
         public virtual void OnRemove()
         {
         }
@@ -105,7 +98,7 @@ namespace YLFramework.Buff
             OnUpdate();
         }
 
-        /// <summary>按固定步长调用钩子；固定计时已比 Update 计时领先两个步长以上时跳过。</summary>
+        // 补固定步可能赶在下一次 Update 前连续执行，限制固定步计时的领先幅度。
         internal void FixedUpdate()
         {
             if (_fixedUpdateTimer - ExistedTime > UnityEngine.Time.fixedDeltaTime * 2)
@@ -163,18 +156,14 @@ namespace YLFramework.Buff
             ExistedTime = _fixedUpdateTimer = _duration = 0;
         }
 
-        /// <summary>
-        /// 移除当前buff
-        /// </summary>
+        /// <summary>请求从当前宿主移除本实例。已离开列表时无操作，移除后不要再使用该引用。</summary>
         public void Remove()
         {
             BuffManager.RemoveBuff(Owner, this);
         }
 
-        /// <summary>
-        /// 判断当前buff是否能够添加
-        /// </summary>
-        /// <returns>返回 true 允许添加；默认允许，调用时宿主、配置副本和业务数据已设置。</returns>
+        /// <summary>宿主许可后，使用已就绪的配置副本、时长和业务数据检查能否添加。此时尚未替换同 ID 实例。</summary>
+        /// <returns>默认允许。返回 false 会归还候选实例，不触发添加或移除通知。</returns>
         public virtual bool CanAdd()
         {
             return true;

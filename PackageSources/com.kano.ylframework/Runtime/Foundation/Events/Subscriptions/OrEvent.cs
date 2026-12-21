@@ -3,19 +3,16 @@ using System.Collections.Generic;
 
 namespace YLFramework.Events
 {
-    /// <summary>
-    /// 组合事件：任一 source 事件触发时调用自身的监听回调。
-    /// 首个监听加入后才连接 source，末个监听离开时断开，下一次监听可以重新连接。
-    /// 首次连接尚未完成时的同步注册属于该轮临时责任：连接失败时回滚全部临时注册并释放本次连接，
-    /// 保留原始失败原因（必要时附清理错误）；明确断连后新建的轮次不受旧轮回滚影响。
-    /// 普通取消保持已经开始的监听快照；Dispose 永久关闭并截断在途快照。
-    /// source 描述保留到 Dispose；同一个 source 重复追加按次数连接，不去重。
-    /// 取消失败的 source 句柄仍保留，可再次 Dispose 显式重试。
-    /// </summary>
-    /// <remarks>源的 Register 可立即同步通知，因此 Register 或 Or 返回前，组合监听就可能执行并重入；重复监听不去重。</remarks>
+    /// <summary>将多个事件合并为无参通知。首个监听加入时连接各事件源，最后一个监听移除时断开。</summary>
+    /// <remarks>
+    /// 同一事件源可重复加入，每次分别连接。源在注册时可能同步通知，因此 Register 或 Or 返回前就可能进入业务回调。
+    /// <para>初次连接失败时会撤销该轮产生的临时订阅并保留原异常，不影响重入中新建的独立轮次。</para>
+    /// <para>普通退订保留正在分发的快照，也保留事件源供下次连接。Dispose 永久关闭组合并中止旧快照。
+    /// 若断开事件源失败，保留对应句柄，可再次调用 Dispose 重试。</para>
+    /// </remarks>
     public class OrEvent : IEventSource, IUnregisterList, IDisposable
     {
-        /// <inheritdoc />
+        /// <summary>组合事件持有的源连接及尚未成功取消的句柄。取消单个监听应使用注册时返回的句柄。</summary>
         public List<IUnregister> UnregisterList { get; } = new();
 
         private readonly List<Source> _sources = new();
@@ -152,6 +149,9 @@ namespace YLFramework.Events
         /// </summary>
         /// <param name="source">参与组合的事件。</param>
         /// <returns>自身，便于链式组合。</returns>
+        /// <exception cref="ArgumentNullException">源事件为 null。</exception>
+        /// <exception cref="ObjectDisposedException">组合事件已关闭。</exception>
+        /// <exception cref="AggregateException">连接源失败且回滚也失败。</exception>
         public OrEvent Or(IEventSource source)
         {
             ThrowIfDisposed();
@@ -200,13 +200,16 @@ namespace YLFramework.Events
         /// 注册事件监听，返回用于注销本次注册的句柄。
         /// </summary>
         /// <param name="eventAction">事件监听回调，为 null 时忽略。</param>
-        /// <returns>用于注销本次注册的句柄。</returns>
+        /// <returns>只注销本次监听的句柄。空回调返回空句柄，不连接源。</returns>
+        /// <exception cref="ObjectDisposedException">组合事件已关闭。</exception>
+        /// <exception cref="AggregateException">建立首轮连接失败且回滚也失败。</exception>
         public IUnregister Register(Action eventAction)
         {
             return Register(eventAction, false);
         }
 
-        /// <summary>注册只执行一次的监听，Once 重入规则由共享 channel 保证。</summary>
+        /// <summary>在进入回调前注销的一次性监听。源同步通知时，返回前可能已经执行完毕。</summary>
+        /// <inheritdoc cref="Register(Action)"/>
         public IUnregister RegisterOnce(Action eventAction) => Register(eventAction, true);
 
         /// <summary>加入监听并在需要时建立首轮源连接，首次连接失败时回滚同轮的全部临时注册。</summary>
@@ -373,8 +376,7 @@ namespace YLFramework.Events
         /// <summary>
         /// 先同步调用一次回调，成功后才注册监听；首次调用抛异常时不留下本次订阅。
         /// </summary>
-        /// <param name="eventAction">事件监听回调。</param>
-        /// <returns>用于注销本次注册的句柄。</returns>
+        /// <inheritdoc cref="Register(Action)"/>
         public IUnregister RegisterWithACall(Action eventAction)
         {
             ThrowIfDisposed();
@@ -392,11 +394,13 @@ namespace YLFramework.Events
         }
 
         /// <summary>清空监听并断开 source；已开始的普通监听快照保持。</summary>
+        /// <exception cref="ObjectDisposedException">组合事件已关闭。</exception>
         public void ClearListeners() => _listeners.ClearListeners();
 
         /// <summary>
-        /// 永久关闭并截断在途通知，尝试全部 source 取消；失败责任保留，重复调用可重试。
+        /// 永久关闭组合事件，停止当前分发并尝试断开全部事件源。可再次调用以重试断开失败的订阅。
         /// </summary>
+        /// <exception cref="AggregateException">多个源取消失败。仅一项失败时抛出原异常。</exception>
         public void Dispose()
         {
             if (!_isDisposed)
@@ -425,7 +429,8 @@ namespace YLFramework.Events
         /// </summary>
         /// <param name="self">第一个事件。</param>
         /// <param name="e">第二个事件。</param>
-        /// <returns>组合后的事件。</returns>
+        /// <returns>由调用方管理的新组合事件。首次添加监听时才连接两个源，用完后调用 Dispose。</returns>
+        /// <exception cref="ArgumentNullException">任一源事件为 null。</exception>
         public static OrEvent Or(this IEventSource self, IEventSource e)
         {
             return new OrEvent().Or(self).Or(e);

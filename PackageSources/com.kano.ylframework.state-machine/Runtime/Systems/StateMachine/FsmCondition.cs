@@ -24,7 +24,8 @@ namespace YLFramework.StateMachine
 
         private FsmParameterData _parameter;
 
-        /// <summary>重新求值为满足时同步调用的通知，不保证只在不满足变为满足时触发。</summary>
+        /// <summary>参数变化或手动检查后，只要比较满足就同步通知，连续满足也可重复触发。</summary>
+        /// <remarks>按订阅顺序执行，处理器可再次改变参数。异常会中断本次通知，停止观察时应自行退订。</remarks>
         public event Action ConditionMet;
 
         private static Dictionary<CompareType, IParameterComparer> _compares = null;
@@ -129,7 +130,8 @@ namespace YLFramework.StateMachine
 
         private List<FsmCondition> _conditions = new List<FsmCondition>();
 
-        /// <summary>成员条件通知后，整组重新求值为满足时同步调用。</summary>
+        /// <summary>成员条件发出通知时重新检查整组，全部满足才同步通知订阅者。</summary>
+        /// <remarks>过渡可能在通知中切换状态。处理器异常会中断后续通知，停止观察时应自行退订。</remarks>
         public event Action ConditionMet;
 
         /// <summary>所有成员均满足时为 true；空组仅在整条过渡无条件且启用自动切换时满足。</summary>
@@ -195,11 +197,6 @@ namespace YLFramework.StateMachine
         }
 
 
-        //private void OnConditionMeet()
-        //{
-        //    //Debug.Log("条件满足!");
-        //    DelayTools.DelayCall(CheckIsMeet);
-        //}
 
         /// <summary>响应单条件满足通知，整组满足时再向过渡发出通知。</summary>
         private void CheckIsMeet()

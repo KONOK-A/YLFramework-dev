@@ -19,6 +19,9 @@ namespace YLFramework.UI
             get;
         }
 
+        /// <summary>保存一次开窗的初始颜色和回调，颜色在开始会话时校验。</summary>
+        /// <param name="initial">有限的初值，RGB 分量范围为 0 到 1，alpha 在取色时保持不变。</param>
+        /// <param name="changed">颜色改变时同步接收新值的回调，默认不监听。初始化不会触发回调。</param>
         public ColorSelectorArgs(Color initial, Action<Color> changed = null)
         {
             Initial = initial;
@@ -26,7 +29,7 @@ namespace YLFramework.UI
         }
     }
 
-    /// <summary>按需打开的取色工具窗口；复用 Core 的 Module/Panel 生命周期，不创建全局 UI Manager。</summary>
+    /// <summary>由 Module 打开的取色面板，重开时替换初值与回调，移除时结束会话。</summary>
     public sealed class ColorSelectorWindow : Panel<ColorSelectorArgs>
     {
         [SerializeField] private ColorSelector selector;
@@ -34,7 +37,10 @@ namespace YLFramework.UI
         /// <summary>读取已绑定选择器的当前颜色，不启动会话或触发颜色通知。</summary>
         public Color CurrentColor => selector.CurrentColor;
 
-        /// <summary>每次打开都按本次参数开始取色会话。</summary>
+        /// <summary>每次打开都按本次参数重新开始取色，替换旧回调。</summary>
+        /// <param name="args">本次会话使用的初始颜色和可选回调。</param>
+        /// <exception cref="InvalidOperationException">缺少选择器或关闭按钮绑定。</exception>
+        /// <exception cref="ArgumentException">初始颜色非有限或 RGB 分量超出 0 到 1。</exception>
         protected override void OnOpen(ColorSelectorArgs args)
         {
             if (!selector || !closeButton)

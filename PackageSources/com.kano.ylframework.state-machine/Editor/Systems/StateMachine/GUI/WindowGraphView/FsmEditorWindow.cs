@@ -79,7 +79,7 @@ namespace YLFramework.Editor.StateMachine
         private UnityEditor.Editor _detailEditor;
         private ScriptableObject _inspectorSelection;
 
-        /// <summary>宽窗中参数和详情侧栏占当前窗口的比例。</summary>
+        /// <summary>参数和详情侧栏占窗口宽度的比例。窄窗或窗口宽度无效时为零。</summary>
         public float PercentOfParam => _isWide && WindowWidth > 0 ? _appliedSidebarWidth / WindowWidth : 0;
 
         internal bool IsCanvasVisible => _isWide || _page == Page.Canvas;
@@ -1131,6 +1131,7 @@ namespace YLFramework.Editor.StateMachine
             bool contextChanged = controllerChanged || !ReferenceEquals(host, _host) || parentLayer != _parentLayer;
             if (contextChanged)
             {
+                // 普通切换先把草稿提交给旧目标。撤销时必须保留 Unity 恢复的数据，不能用输入框内容覆盖它。
                 if (isUndo)
                 {
                     _paramLayer.CancelNameEdit();
@@ -1373,7 +1374,8 @@ namespace YLFramework.Editor.StateMachine
             }
         }
 
-        /// <summary>在图窗口显示短通知。</summary>
+        /// <summary>仅在图窗口已经打开时显示短通知，不创建新窗口。</summary>
+        /// <param name="message">要在窗口中显示的提示文本。</param>
         public static void ShowNotification(string message)
         {
             if (_instance)

@@ -9,11 +9,17 @@ namespace YLFramework.Editor.DataAssets
     [CustomPropertyDrawer(typeof(IconInfo))]
     public sealed class IconInfoDrawer : PropertyDrawer
     {
-        /// <summary>折叠时只保留标题，展开后为地址字段和预览留出两行。</summary>
+        /// <summary>按是否展开图标字段计算所需高度。</summary>
+        /// <param name="property">决定折叠状态的图标属性。</param>
+        /// <param name="label">属性标题，不参与高度计算。</param>
+        /// <returns>折叠时为一行，展开时为三行加 6 个界面单位。</returns>
         public override float GetPropertyHeight(SerializedProperty property, GUIContent label) =>
             property.isExpanded ? EditorGUIUtility.singleLineHeight * 3 + 6 : EditorGUIUtility.singleLineHeight;
 
-        /// <summary>在序列化属性作用域中编辑定位字段，点击有图像的预览时定位该编辑器资产。</summary>
+        /// <summary>在序列化属性作用域内编辑资源定位字段，点击有效预览可定位资产。</summary>
+        /// <param name="position">属性在 Inspector 内的绘制区域。</param>
+        /// <param name="property">保存项目标识与项目内路径的 IconInfo 属性。</param>
+        /// <param name="label">折叠栏标题。</param>
         public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
         {
             using (new EditorGUI.PropertyScope(position, label, property))

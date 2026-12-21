@@ -3,11 +3,8 @@ using System.Reflection;
 
 namespace YLFramework.Excel
 {
-    /// <summary>字段作者工具的转换与赋值边界；保留来源扩展方式，不引入解析器。</summary>
-    /// <remarks>
-    /// 导入由作者工具先调用 Import，再把其结果传给 SetValue；导出只调用 Export。
-    /// 所属行可以是普通对象或 ScriptableObject；转换器不负责工作簿读写、资产保存或导入事务。
-    /// </remarks>
+    /// <summary>让字段通过自定义特性接管 Excel 单元格的导入、赋值和导出。</summary>
+    /// <remarks>作者工具导入时先调用 Import，再把结果交给 SetValue。导出时只调用 Export。转换器应只处理当前行，工作簿读写和资产提交由工具负责。</remarks>
     public abstract class CustomExcelFieldImportAndExport : Attribute
     {
         /// <summary>将输入单元值转换为领域字段所需的数据。</summary>
@@ -24,10 +21,10 @@ namespace YLFramework.Excel
         /// <returns>用于写入单元格的值；例如把领域引用列表转换为 ID JSON 文本。</returns>
         public abstract object Export(object scriptableObject, object value, ExcelFieldsType type);
 
-        /// <summary>将Import的结果赋给目标字段；由具体转换器处理领域引用。</summary>
-        /// <param name="scriptableObject">接收赋值的所属行数据。</param>
-        /// <param name="fieldInfo">需要写入的字段，不由本契约自动执行反射赋值。</param>
-        /// <param name="value">Import 返回的已转换结果。</param>
+        /// <summary>将 Import 的结果写入目标行，必要时由实现解析领域引用。</summary>
+        /// <param name="scriptableObject">接收赋值的行对象，预览时可能是暂存副本。</param>
+        /// <param name="fieldInfo">待写入的字段，工具不会在回调后再次自动赋值。</param>
+        /// <param name="value">本字段的 Import 返回值。</param>
         public abstract void SetValue(object scriptableObject, FieldInfo fieldInfo, object value);
     }
 }

@@ -112,6 +112,7 @@ namespace YLFramework.Actions
         /// <param name="self">要追加帧等待动作的父组合。</param>
         /// <param name="frameCount">相对启动帧等待的帧数；非正数在启动后的首次执行完成。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合为 null。</exception>
         public static ISequence DelayFrame(this ISequence self, int frameCount)
         {
             return ActionLease.AppendOwned(self, global::YLFramework.Actions.DelayFrame.Allocate(frameCount));
@@ -122,6 +123,7 @@ namespace YLFramework.Actions
         /// </summary>
         /// <param name="self">要追加帧等待动作的父组合。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合为 null。</exception>
         public static ISequence NextFrame(this ISequence self)
         {
             return ActionLease.AppendOwned(self, global::YLFramework.Actions.DelayFrame.Allocate(1));

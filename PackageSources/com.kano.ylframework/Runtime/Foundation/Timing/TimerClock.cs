@@ -7,7 +7,7 @@ namespace YLFramework.Timing
         Scaled,
         /// <summary>不受时间缩放影响的秒域；默认驱动采样 Time.unscaledTimeAsDouble。</summary>
         Unscaled,
-        /// <summary>渲染帧计数域，按帧身份而非固定时间步推进。</summary>
+        /// <summary>按渲染帧号计时，同一帧内的多个固定时间步不会重复计数。</summary>
         RenderedFrame
     }
 }

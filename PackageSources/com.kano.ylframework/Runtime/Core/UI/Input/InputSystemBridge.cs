@@ -693,7 +693,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>
-        /// 反射读取 InputSystem 的鼠标位置；无设备或读取失败时明确返回 false，不把零坐标当有效输入。
+        /// 反射读取 Input System 鼠标位置。用返回值区分读取失败和鼠标恰好位于原点。
         /// </summary>
         public static bool TryGetMousePosition(out Vector2 position)
         {

@@ -18,10 +18,19 @@ using UnityEngine.UI;
 
 namespace YLFramework.Localization.Samples.Editor
 {
-    /// <summary>显式生成可运行的正式样例；仅创建新目录及新场景，不覆盖或保存已有场景。</summary>
+    /// <summary>在编辑模式下生成本地化 UI 场景、窗口模板和本地化表，并将样例资源登记到项目配置。</summary>
     public static class LocalizationSampleBuilder
     {
-        /// <summary>创建官方设置/表、两色 Sprite、UI 场景和 Core Panel 模板。可选字体只借用项目资产，不复制系统字体。</summary>
+        /// <summary>创建英法双语计数器样例，复用已有 Localization 设置和 Locale，缺失时创建并登记。</summary>
+        /// <param name="folder">Assets 下的新目录。父目录须已存在，目标及其 .meta 路径均须空闲。</param>
+        /// <param name="englishFont">可选的英语 Font 资产。与法语字体一起指定，或同时留空以使用默认字体。</param>
+        /// <param name="frenchFont">法语 Font 资产。仅引用项目或包内已导入的字体，不复制字体文件。</param>
+        /// <returns>新建的 LocalizationDemo.unity 资产路径。创建后打开此场景并进入 Play 可观察语言切换。</returns>
+        /// <remarks>先保存或关闭未命名场景，处理尚未保存的资产改动。此方法会持久化本地化表和相关 Addressables 配置。
+        /// 生成后关闭本次创建的附加场景，恢复先前的活动场景。失败时可能已有部分文件或配置落盘。</remarks>
+        /// <exception cref="InvalidOperationException">编辑状态、场景、目录或待保存资产不满足前提，或场景保存失败。</exception>
+        /// <exception cref="ArgumentException">只选了一种字体，或字体不是可登记的项目或包资产。</exception>
+        /// <exception cref="IOException">未能按预定路径创建目录或写入文件。</exception>
         public static string Create(string folder, Font englishFont = null, Font frenchFont = null)
         {
             string issue = GetSceneIssue();
@@ -166,6 +175,7 @@ namespace YLFramework.Localization.Samples.Editor
                 group.Content = gate;
                 group.LoadingRoot = loading;
                 group.FailureRoot = failure;
+                // 等官方初始化完成后再由 LocalizationUIExample 统一装配 count，避免组件先用缺少变量的表项开始加载。
                 group.AutoStart = false;
                 var status = Label("Content status", canvas.transform, 16, englishFont);
                 status.rectTransform.anchoredPosition = new Vector2(0, -110);
@@ -186,6 +196,7 @@ namespace YLFramework.Localization.Samples.Editor
                 else
                     events.AddComponent<StandaloneInputModule>();
 
+                // 复用同一套卡片布局。预制体的绑定要指向副本自己的组和文本，不能保留对样例场景对象的引用。
                 var panelObject = UnityEngine.Object.Instantiate(card.gameObject);
                 panelObject.name = "LocalizedCounterPanel";
                 var panel = panelObject.AddComponent<LocalizedCounterPanel>();
@@ -401,7 +412,7 @@ namespace YLFramework.Localization.Samples.Editor
         }
     }
 
-    /// <summary>用户显式选择输出与项目字体；绘制窗口时不写入任何资产。</summary>
+    /// <summary>预览样例目录和可选字体。仅在用户确认后调用生成器，成功后可在 Project 中定位场景。</summary>
     public sealed class LocalizationSampleWindow : EditorWindow
     {
         private const string WindowTitle = "YL 本地化 UI 示例";

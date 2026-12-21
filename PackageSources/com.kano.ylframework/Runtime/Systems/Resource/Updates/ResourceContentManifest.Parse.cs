@@ -177,6 +177,7 @@ namespace YLFramework.Resource
 
         private static void ValidateDependencies(Dictionary<string, ResourceContentArtifact> artifacts)
         {
+            // 逐层移除已满足的依赖，避免按清单深度递归。若最后还有未处理的制品，就存在依赖环。
             var unresolved = new Dictionary<string, int>(artifacts.Count, StringComparer.Ordinal);
             var dependents = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             var ready = new Queue<string>();

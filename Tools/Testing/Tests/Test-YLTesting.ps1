@@ -2082,7 +2082,27 @@ if ($mode -eq 'failed') { exit 17 }
     }
     if ($Group -in @('All', 'Results')) {
         . (Join-Path $PSScriptRoot 'Test-YLDistributionContracts.ps1')
-        function Invoke-NativePackageFixture([string] $EditorVersion = '2022.3.62f3', [string] $Fault = '', [string] $NativeSdk = '') {
+        function New-RunPlayerFixture($Project, $Output, $Id, $Locator, $Prefix) {
+            $player = Join-Path $Project "P/$Id"
+            $exe = if ($Prefix -ceq 'UIPlayer') { 'UIAcceptance' } else { 'P' }
+            $null = [IO.Directory]::CreateDirectory($Output)
+            $null = [IO.Directory]::CreateDirectory((Join-Path $player "${exe}_Data"))
+            [IO.File]::WriteAllText((Join-Path $player "$exe.exe"), 'build')
+            [IO.File]::WriteAllText((Join-Path $player 'UnityPlayer.dll'), 'engine')
+            [IO.File]::WriteAllText((Join-Path $player ($exe + '_Data/globalgamemanagers')), 'data')
+            [IO.File]::WriteAllText((Join-Path $Output $Locator), $player)
+            $log = if ($Prefix -ceq 'UnityJsonPlayer') { 'player' } else { $Prefix }
+            foreach ($round in 1,2) {
+                if ($round -eq 2 -and $Prefix -ceq 'UIPlayer') { break }
+                [IO.File]::WriteAllText((Join-Path $player "result-$round.json"), '{"status":"Passed"}')
+                [IO.File]::WriteAllText((Join-Path $player "player-$round.log"), "$Id-$round")
+                [IO.File]::Copy((Join-Path $player "result-$round.json"), (Join-Path $Output "$Prefix-$round.json"))
+                [IO.File]::Copy((Join-Path $player "player-$round.log"), (Join-Path $Output "$log-$round.log"))
+            }
+            return $player
+        }
+
+        function Invoke-NativePackageFixture([string] $EditorVersion = '2022.3.62f3', [string] $Fault = '', [string] $NativeSdk = '', [string] $PlayerCase = '') {
             $root = Join-Path $sandbox ('NativePackages-' + [Guid]::NewGuid().ToString('N'))
             $repository = Join-Path $root 'Repository'
             $fixtureWorkspace = Join-Path $root 'Workspace'
@@ -2184,6 +2204,11 @@ if ($mode -eq 'failed') { exit 17 }
                 'missing-packages' { [IO.File]::Delete((Join-Path $repository 'Tools/Testing/Profiles/Unity2022/packages-lock.json')) }
             }
             $state = @{ calls = 0 }
+            if ($PlayerCase -and $PlayerCase -cne 'report') {
+                function Assert-YLUnityHostIdle($HostRecord) {
+                    $null = [IO.Directory]::CreateDirectory((Join-Path $HostRecord.path 'P/aaaaaaaa'))
+                }
+            }
             if ($Fault -ceq 'after-source-recheck') {
                 $readIdentity = ${function:Get-YLTestInputIdentity}
                 function Get-YLTestInputIdentity($Repository, $Paths, $Toolchain, $Profile, $ConfigurationHash) {
@@ -2263,6 +2288,36 @@ if ($mode -eq 'failed') { exit 17 }
                 }
                 if ($request.action -ceq 'Run') {
                     $mode = $request.tests[0].mode
+                    if ($PlayerCase -and $mode -ceq 'EditMode') {
+                        $player = New-RunPlayerFixture $project $run.path '11111111' 'standalone-player-location.txt' 'StandalonePlayer'
+                        $null = [IO.Directory]::CreateDirectory((Join-Path $project 'P/bbbbbbbb'))
+                        switch ($PlayerCase) {
+                            'pass' {
+                                $null = New-RunPlayerFixture $project $request.output '22222222' 'ui-player-path.txt' 'UIPlayer'
+                                $null = New-RunPlayerFixture $project (Join-Path $request.output 'SavePlayer-IL2CPP') '33333333' 'save-player-location.txt' 'SavePlayer'
+                                $null = New-RunPlayerFixture $project (Join-Path $request.output 'A/B') '44444444' 'unity-json-player-location.txt' 'UnityJsonPlayer'
+                                $null = New-RunPlayerFixture $project (Join-Path $request.output 'FSM') '55555555' 'fsm-player-location.txt' 'FsmPlayer'
+                                $null = New-RunPlayerFixture $project (Join-Path $request.output 'Movement') '66666666' 'movement2d-player-location.txt' 'Movement2DPlayer'
+                            }
+                            'old' { $null = New-RunPlayerFixture $project $request.output 'aaaaaaaa' 'save-player-location.txt' 'SavePlayer' }
+                            'pinned' { [IO.File]::WriteAllText((Join-Path $project '.pinned'), 'retain') }
+                            'runpinned' { [IO.File]::WriteAllText((Join-Path $run.path '.pinned'), 'unknown') }
+                            'nested' { [IO.File]::WriteAllText((Join-Path $player 'P_Data/.yl-owner.json'), 'retain') }
+                            'altered' { [IO.File]::WriteAllText((Join-Path $run.path 'StandalonePlayer-2.log'), 'altered') }
+                            'workspace' { [IO.File]::WriteAllText((Join-Path $player 'P_Data/.yl-workspace.json'), 'protected workspace') }
+                            'unknown' { [IO.File]::WriteAllText((Join-Path $player 'notes.txt'), 'preserve') }
+                            'unverified' { [IO.File]::Delete((Join-Path $run.path 'standalone-player-location.txt')) }
+                            'locked' { $state.handle = [IO.File]::Open((Join-Path $player 'P.exe'), 'Open', 'Read', 'None') }
+                            'link' {
+                                $junction = Join-Path $player 'P_Data/linked'
+                                $null = New-Item -ItemType Junction -Path $junction -Target (Join-Path $project 'P/bbbbbbbb')
+                                $links.Add($junction)
+                            }
+                        }
+                    } elseif ($PlayerCase -and $mode -ceq 'PlayMode') {
+                        Assert-That ([IO.File]::Exists((Join-Path $project 'P/11111111/P.exe'))) 'Player disappeared before all modes finished.'
+                        if ($PlayerCase -ceq 'failed') { throw 'Second mode failed.' }
+                    }
                     $leaf = if ($mode -ceq 'EditMode') { 'Fixture.Edit' } else { 'Fixture.Play' }
                     [IO.File]::WriteAllText((Join-Path $request.output "results-$mode.xml"),
                         ('<test-run result="Passed" total="1" passed="1" failed="0" skipped="0" inconclusive="0"><test-suite type="Assembly" name="Fixture.Tests.dll" result="Passed"><test-case fullname="' + $leaf + '" result="Passed"/></test-suite></test-run>'))
@@ -2275,8 +2330,11 @@ if ($mode -eq 'failed') { exit 17 }
             if ($Fault -ceq 'missing-special-leaf') { $fixtureSuite = 'Special' }
             try {
                 Invoke-YLUnitySuite -Repository $repository -Definition $definition -EditorProfile $editor -Unity (Join-Path $repository 'Unity.exe') `
-                    -WorkspaceRoot $fixtureWorkspace -Action Run -Suite $fixtureSuite -Module $fixtureModule -TimeoutSeconds 15 -Selection '' -KeepArtifacts $false -Summary $summary
+                    -WorkspaceRoot $fixtureWorkspace -Action Run -Suite $fixtureSuite -Module $fixtureModule -TimeoutSeconds 15 -Selection '' -KeepArtifacts ($PlayerCase -ceq 'keep') -KeepReport ($PlayerCase -ceq 'report') -Summary $summary
             } catch {
+                if ($PlayerCase -ceq 'failed') {
+                    Assert-That ([IO.File]::Exists((Join-Path $summary.host.path 'P/11111111/P.exe'))) 'A failed run lost its Player.'
+                }
                 if ($Fault -ceq 'after-source-recheck') {
                     $saved = Get-Content -LiteralPath $summary.summary -Raw | ConvertFrom-Json -DateKind String
                     Assert-That ($saved.status -ceq 'Failed' -and $saved.inputDrift.mode -ceq 'EditMode' -and
@@ -2287,7 +2345,7 @@ if ($mode -eq 'failed') { exit 17 }
                     Assert-That ($state.calls -eq 0 -and -not [IO.Path]::Exists($fixtureWorkspace)) 'An invalid package source was rejected only after workspace creation or engine invocation.'
                 }
                 throw
-            }
+            } finally { if ($state.ContainsKey('handle')) { $state.handle.Dispose() } }
             $hostManifest = [IO.File]::ReadAllText((Join-Path $summary.host.path 'Packages/manifest.json')) | ConvertFrom-Json -DateKind String
             return [pscustomobject]@{ summary = $summary; manifest = $hostManifest; calls = $state.calls; root = $root }
         }
@@ -2354,7 +2412,7 @@ if ($mode -eq 'failed') { exit 17 }
         }
 
         # 复用 CLI 的冷编译、缓存校验、发现、XML 和最终输入检查，只替换编译器与进程边界。
-        function Invoke-OfflineIdentityFixture($Fixture, [switch] $Drift) {
+        function Invoke-OfflineIdentityFixture($Fixture, [switch] $Drift, [switch] $KeepReport) {
             $syntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../Invoke-YLTests.ps1'), [ref]$null, [ref]$null)
             $start = $syntax.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq '$baseIdentity' }, $true)
             $body = $start.Parent.Statements | Where-Object { $_.Extent.StartOffset -ge $start.Extent.StartOffset }
@@ -2413,6 +2471,15 @@ if ($mode -eq 'failed') { exit 17 }
             Assert-Rejected { Invoke-OfflineIdentityFixture $fixture -Drift } 'Stale test selection'
         }
 
+        Test-Case 'KeepReport pins an offline report while allowing ordinary cache reuse' {
+            $fixture = New-ResultFixture
+            $cold = Invoke-OfflineIdentityFixture $fixture -KeepReport
+            $hot = Invoke-OfflineIdentityFixture $fixture
+            $pin = Join-Path (Split-Path $cold.summary) '.pinned'
+            Assert-That ([IO.File]::ReadAllText($pin) -ceq 'Explicit KeepReport retention.' -and $hot.cacheHit -and
+                -not [IO.File]::Exists((Join-Path (Split-Path $hot.summary) '.pinned'))) 'Offline report retention leaked across runs.'
+        }
+
         Test-Case 'Player timings preserve complete observations without treating a truncated line as a successful run' {
             $clock = New-YLTestClock
             $path = Join-Path $sandbox 'player-timings.jsonl'
@@ -2422,6 +2489,45 @@ if ($mode -eq 'failed') { exit 17 }
             $timings = Complete-YLTestClock $clock
             Assert-That ($timings.playerTimingsIncomplete -and $timings.players.Count -eq 2 -and
                 $timings.players[0].elapsedMs -eq 1370 -and $timings.players[1].round -eq 1) 'Partial Player diagnostics lost completed records or hid a truncated row.'
+        }
+
+        Test-Case 'Reusable hosts retire only verified new Players after all modes finish' {
+            $fixture = Invoke-NativePackageFixture -PlayerCase pass
+            $output = Split-Path $fixture.summary.summary
+            $receipt = Get-Content -LiteralPath (Join-Path $output 'player-retention.json') -Raw | ConvertFrom-Json
+            Assert-That ($receipt.removed.Count -eq 6 -and $receipt.status -ceq 'Removed') 'Expected all six Player locator layouts.'
+            foreach ($id in '11111111','22222222','33333333','44444444','55555555','66666666') {
+                Assert-That (-not [IO.Path]::Exists((Join-Path $fixture.summary.host.path "P/$id"))) "Player $id survived."
+            }
+            foreach ($path in 'StandalonePlayer-1.json','Run-EditMode/UIPlayer-1.log','Run-EditMode/A/B/player-2.log','Run-EditMode/FSM/fsm-player-location.txt') {
+                Assert-That ([IO.File]::Exists((Join-Path $output $path))) "Lost Player evidence $path."
+            }
+            foreach ($path in 'P/aaaaaaaa','P/bbbbbbbb','Assets','.yl-inputs.json') {
+                Assert-That ([IO.Path]::Exists((Join-Path $fixture.summary.host.path $path))) "Unrelated reusable host content removed: $path."
+            }
+        }
+
+        Test-Case 'KeepReport pins only the result while KeepArtifacts preserves the Player too' {
+            foreach ($case in 'keep','report') {
+                $fixture = Invoke-NativePackageFixture -PlayerCase $case
+                $pin = Join-Path (Split-Path $fixture.summary.summary) '.pinned'
+                $reason = if ($case -ceq 'keep') { 'Explicit KeepArtifacts retention.' } else { 'Explicit KeepReport retention.' }
+                Assert-That ([IO.File]::ReadAllText($pin) -ceq $reason) 'Incorrect result retention reason.'
+                Assert-That ([IO.Directory]::Exists((Join-Path $fixture.summary.host.path 'P/11111111')) -eq ($case -ceq 'keep')) 'Incorrect Player lifetime.'
+            }
+        }
+
+        Test-Case 'Retain failed, kept, pinned, protected, busy, unverified and pre-existing Players' {
+            Assert-Rejected { Invoke-NativePackageFixture -PlayerCase failed } 'Second mode failed'
+            foreach ($case in 'pinned','runpinned','nested','altered','locked','link','workspace','unknown','unverified','old') {
+                $fixture = Invoke-NativePackageFixture -PlayerCase $case
+                $id = if ($case -ceq 'old') { 'aaaaaaaa' } else { '11111111' }
+                Assert-That ($fixture.summary.status -ceq 'Passed' -and [IO.File]::Exists((Join-Path $fixture.summary.host.path "P/$id/P.exe"))) "A protected Player or test outcome was lost: $case."
+                if ($case -cin 'nested','altered','locked','link','workspace','unknown','unverified') {
+                    $receipt = Get-Content -LiteralPath (Join-Path (Split-Path $fixture.summary.summary) 'player-retention.json') -Raw | ConvertFrom-Json
+                    Assert-That ($receipt.status -ceq 'CleanupFailed' -and $receipt.removed.Count -eq 0) "A cleanup failure went unreported: $case."
+                }
+            }
         }
 
         Test-Case 'Player timing write failure is diagnostic and survives subsequent mode results' {

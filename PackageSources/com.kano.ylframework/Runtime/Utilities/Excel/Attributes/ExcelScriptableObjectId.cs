@@ -2,8 +2,8 @@ using System;
 
 namespace YLFramework.Excel
 {
-    /// <summary>标识ScriptableObject数据的ID字段，由作者工具解释。</summary>
-    /// <remarks>也可用于普通行数据的 ID；本标记不生成 ID、不改变 Unity 序列化，行匹配与重复校验由作者工具负责。</remarks>
+    /// <summary>指定 Excel 作者工具匹配数据行时优先使用的标识字段。</summary>
+    /// <remarks>可用于普通行和 ScriptableObject。一个行类型只能显式指定一个标识字段，值由业务提供，标记本身不生成标识。</remarks>
     public class ExcelScriptableObjectId : Attribute
     {
     }

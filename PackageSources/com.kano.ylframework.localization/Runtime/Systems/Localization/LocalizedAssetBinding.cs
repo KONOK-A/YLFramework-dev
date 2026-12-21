@@ -56,6 +56,7 @@ namespace YLFramework.Localization
         {
             if (IsDisposed)
                 return;
+            // 切换语言只取消对旧加载结果的关注。保留当前显示资产的独立引用，直到新值交付或绑定释放。
             ClearLoading();
             IsReady = false;
             Error = null;
@@ -95,6 +96,7 @@ namespace YLFramework.Localization
             if (IsDisposed || !IsReady || !_isPending)
                 return;
             _isPending = false;
+            // 写入目标可能同步触发重绑或关闭。先取得新显示引用，旧引用在回调返回后单独归还。
             var previous = _displayed;
             _displayed = Addressables.ResourceManager.Acquire(_loading);
             try

@@ -213,7 +213,7 @@ namespace YLFramework.Integrations.Excel.Editor
             }
             else if (type == ExcelFieldsType.Int || type == ExcelFieldsType.Long)
             {
-                // 直接转目标整型，保留uint/ulong边界，不先损失为Int32/Double。
+                // 直接解析为目标整数类型，避免 uint、ulong 的边界值在中转时溢出或丢失精度。
                 value = Convert.ChangeType(text.Length == 0 ? "0" : text, field.FieldType, CultureInfo.InvariantCulture);
             }
             else
@@ -295,7 +295,7 @@ namespace YLFramework.Integrations.Excel.Editor
             return key;
         }
 
-        // 差异及并发保护都比较原字段，不能让有损导出或Ignore掩盖实际写入变化。
+        // 对比字段本身，避免有损导出或忽略列掩盖预览之后的编辑。
         internal static string State(object value)
         {
             // Unity 引用类包含不应读取的运行期属性（例如异步句柄）；SO 的持久字段以 Unity 序列化为准。
@@ -360,6 +360,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 throw new FormatException("对象引用未指向已保存的资产：" + value.name);
             }
 
+            // 同一路径可以包含多个同类型子资产。附加本地文件标识后再回读，确认文本仍指向原对象。
             string reference = AssetDatabase.IsSubAsset(value) ? guid + ":" + local.ToString(CultureInfo.InvariantCulture) : guid;
             if (ResolveReference(reference, value.GetType()) != value)
             {

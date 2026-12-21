@@ -2,14 +2,9 @@ using UnityEngine;
 
 namespace YLFramework.Timing
 {
-    /// <summary>
-    /// 仅观察一次精确 run 的 Coroutine 等待器，不拥有取消权限。仅主线程使用。
-    /// 首次观察到终态后保存结果，不再保留 run；仅 Completed 表示 Timer 正常完成。
-    /// </summary>
-    /// <remarks>
-    /// 复用槽在观察前启动新代次时，旧 run 呈现 Invalidated，而不是跟随新 run。
-    /// 未观察到的历史完成结果无法从复用槽恢复；需要保留结果时应在重启前观察。
-    /// </remarks>
+    /// <summary>在 Unity 主线程用协程等待本次计时结束。停止等待不会取消计时任务。</summary>
+    /// <remarks>通过 <see cref="TimerHandle.WaitForTermination"/> 创建。首次观察到终态后保存结果并解除任务引用，只有 Completed 表示正常完成。
+    /// 若复用计时器在观察前已重启，等待器会读到 Invalidated，既无法还原旧结果，也不会转而等待新任务。</remarks>
     public sealed class TimerWait : CustomYieldInstruction
     {
         private TimerHandle _handle;
@@ -23,7 +18,7 @@ namespace YLFramework.Timing
             Observe();
         }
 
-        /// <summary>未结束时为当前捕获 run 的状态，结束后为首次观察到的终态快照。</summary>
+        /// <summary>首次观察到终态前返回任务当前状态，此后固定返回观察到的终态。</summary>
         public TimerState Status
         {
             get
@@ -43,7 +38,7 @@ namespace YLFramework.Timing
         }
         /// <summary>仅正常 Completed 为 true；取消、故障、失效均为 false。</summary>
         public bool IsCompleted => Status == TimerState.Completed;
-        /// <summary>供 Unity 协程等待首次终态观察，不推进或取消计时任务，也不重新抛出任务异常。</summary>
+        /// <summary>供 Unity 协程判断是否仍需等待。查询不会推进或取消任务，也不重新抛出任务异常。</summary>
         public override bool keepWaiting => !IsFinished;
 
         /// <summary>更新捕获代次的观察状态，首次进入终态后固定结果并释放对任务存储的引用。</summary>

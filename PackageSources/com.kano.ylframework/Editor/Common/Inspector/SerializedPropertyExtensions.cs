@@ -6,8 +6,6 @@ using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
-// Fixed 编码
-
 namespace YLFramework.Editor.Common
 {
     /// <summary>为 Inspector 提供属性值同步、原生剪贴板预检和按字段路径查询特性的工具。</summary>
@@ -81,7 +79,6 @@ namespace YLFramework.Editor.Common
                     serializedProperty.exposedReferenceValue = target.exposedReferenceValue;
                     break;
                 case SerializedPropertyType.FixedBufferSize:
-                    //serializedProperty.fixedBufferSize = target.fixedBufferSize;
                     break;
                 case SerializedPropertyType.Vector2Int:
                     serializedProperty.vector2IntValue = target.vector2IntValue;
@@ -163,7 +160,6 @@ namespace YLFramework.Editor.Common
                     return serializedProperty.exposedReferenceValue ? serializedProperty.exposedReferenceValue.ToString() : "None";
 
                 case SerializedPropertyType.FixedBufferSize:
-                    //serializedProperty.fixedBufferSize = target.fixedBufferSize;
                     break;
                 case SerializedPropertyType.Vector2Int:
                     return serializedProperty.vector2IntValue.ToString();
@@ -183,10 +179,10 @@ namespace YLFramework.Editor.Common
 
         }
 
-        /// <summary>
-        /// 使用 Unity 原生格式复制属性；混值或原生解析器不支持的属性明确拒绝。
-        /// </summary>
-        /// <param name="serializedProperty">待复制的有效属性；结构内部也不能含混值或不支持的类型。</param>
+        /// <summary>用 Unity 原生格式将整个属性复制到系统剪贴板。</summary>
+        /// <param name="serializedProperty">要复制的属性。多选时要求目标类型相同，且整棵属性树的值一致。</param>
+        /// <exception cref="InvalidOperationException">属性为空、目标类型不一致、存在混值，或属性树包含不支持的类型。</exception>
+        /// <exception cref="NotSupportedException">当前 Unity 编辑器没有匹配的原生复制方法。</exception>
         public static void CopyToClipboard(this SerializedProperty serializedProperty)
         {
             string error = ClipboardPropertyError(serializedProperty, false);
@@ -199,12 +195,11 @@ namespace YLFramework.Editor.Common
                 .Invoke(null, new object[] { serializedProperty });
         }
 
-        /// <summary>
-        /// 完整预检后粘贴并应用修改，沿用 SerializedObject 的 Undo 与 Prefab override 契约。
-        /// 不支持混值、多种目标类型或不兼容的原生数据；拒绝时不应用任何修改。
-        /// </summary>
+        /// <summary>预检整棵属性树，成功后粘贴并应用修改，支持 Undo 和 Prefab 覆盖记录。</summary>
         /// <param name="serializedProperty">可编辑且与剪贴板数据兼容的目标属性。</param>
-        /// <remarks>应用的是该 SerializedObject 的全部待提交修改，不仅是本属性；不负责保存资产或场景文件。</remarks>
+        /// <remarks>预检失败不会提交修改。成功时会一并应用同一 SerializedObject 的其他待提交修改，不保存资产或场景文件。</remarks>
+        /// <exception cref="InvalidOperationException">目标不可编辑、属性含混值或无法完整还原剪贴板数据。</exception>
+        /// <exception cref="NotSupportedException">当前 Unity 编辑器缺少所需的原生剪贴板接口。</exception>
         public static void PasteFromClipboard(this SerializedProperty serializedProperty)
         {
             if (!PrepareClipboardPaste(serializedProperty, out var staged, out string error))
@@ -219,12 +214,10 @@ namespace YLFramework.Editor.Common
             }
         }
 
-        /// <summary>
-        /// 判断原生 Clipboard 数据能否完整粘贴；不修改对象、待应用修改或系统粘贴板。
-        /// Unity 私有 API 不可用时抛出带版本与成员信息的 NotSupportedException。
-        /// </summary>
+        /// <summary>在独立缓冲中试读剪贴板，不改变对象、待提交的编辑或系统剪贴板。</summary>
         /// <param name="serializedProperty">要预检的粘贴目标。</param>
-        /// <returns>完整解析并回读比对一致时为 true；目标或数据不兼容时为 false。</returns>
+        /// <returns>目标允许粘贴且完整解析、回读一致时为 true。目标不可用或数据不兼容时为 false。</returns>
+        /// <exception cref="NotSupportedException">当前 Unity 编辑器缺少所需的原生剪贴板接口。</exception>
         public static bool IsCanPaste(this SerializedProperty serializedProperty)
         {
             bool compatible = PrepareClipboardPaste(serializedProperty, out var staged, out _);
@@ -432,7 +425,7 @@ namespace YLFramework.Editor.Common
                 }
 
                 currentType = field.FieldType;
-                // 如果是集合，切换到元素类型
+                // 路径中的下一段属于元素的声明类型。即使列表为空，也无需访问实际元素。
                 if (currentType.IsArray)
                 {
                     currentType = currentType.GetElementType();
@@ -479,7 +472,6 @@ namespace YLFramework.Editor.Common
 
             if (!property.hasChildren)
             {
-                // 没有子属性，直接返回空列表
                 return list;
             }
 

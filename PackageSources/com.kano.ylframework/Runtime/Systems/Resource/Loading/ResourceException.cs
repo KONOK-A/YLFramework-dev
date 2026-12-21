@@ -7,11 +7,11 @@ namespace YLFramework.Resource
     {
         /// <summary>显式配置或请求选项不满足约束。</summary>
         InvalidConfiguration,
-        /// <summary>已有另一配置对象正在初始化或提供资源服务。</summary>
+        /// <summary>启动所有者、已安装的提供者或当前进程选定的配置与本次请求冲突。</summary>
         ConfigurationConflict,
-        /// <summary>传入地址或定位字符串格式无效。</summary>
+        /// <summary>地址格式无效，或本应唯一的位置有多个候选。</summary>
         InvalidAddress,
-        /// <summary>冻结目录中不存在请求的项目、地址或其他资源标识。</summary>
+        /// <summary>指定地址或键未找到与请求匹配的资源位置。</summary>
         AddressNotFound,
         /// <summary>请求类型、目录声明类型或实际来源结果不兼容。</summary>
         TypeMismatch,
@@ -19,19 +19,19 @@ namespace YLFramework.Resource
         SourceUnavailable,
         /// <summary>来源、平台或资源种类不支持所请求的操作。</summary>
         Unsupported,
-        /// <summary>相关生产或回收仍在途，当前入口不能同步取得或交付。</summary>
+        /// <summary>相关加载或清理尚未完成，当前调用无法同步交付结果。</summary>
         InProgress,
         /// <summary>加载、结果交割或资源清理失败，详细原因保留在异常链中。</summary>
         LoadFailed,
-        /// <summary>消费者或其内部工作已取消。</summary>
+        /// <summary>资源请求或其内部操作已取消。</summary>
         Canceled,
         /// <summary>资源系统未就绪或所属资源会话已经失效。</summary>
         SessionUnavailable,
         /// <summary>所有权、版本操作或生命周期屏障暂时阻止本次操作。</summary>
         Busy,
-        /// <summary>同路径并发场景无法唯一归属到本次原生加载。</summary>
+        /// <summary>同一路径存在并发加载，无法唯一确定本次操作加载的是哪个场景实例。</summary>
         SceneIdentityAmbiguous,
-        /// <summary>场景身份已过期、已卸载或加载后未存活。</summary>
+        /// <summary>目标场景已失效或卸载，无法继续使用原场景实例。</summary>
         SceneUnloaded,
         /// <summary>场景激活门控超过期限，失败后仍须放行原生队列。</summary>
         ActivationTimedOut,
@@ -39,19 +39,18 @@ namespace YLFramework.Resource
         StaleBase,
         /// <summary>资源版本准备、提交或恢复失败。</summary>
         UpdateFailed,
-        /// <summary>应用未提供当前明确选择的内容key，不应因此隐式重下载或切换版本。</summary>
+        /// <summary>应用未提供选定的内容密钥，不能据此隐式重下载或切换版本。</summary>
         ContentKeyUnavailable,
         /// <summary>当前密文认证失败，拒绝交付未经认证的字节。</summary>
         ContentAuthenticationFailed,
         /// <summary>内容编码或封装不受支持，不回退为明文输入。</summary>
         ContentFormatUnsupported,
-        /// <summary>显式数据预算不足，须归还自有责任后显式重试。</summary>
-        ContentBufferUnavailable,
+        // 20 已停用，后续错误码保持原值。
         /// <summary>签名补丁仓库所在卷缺少完成准备所需的可用空间。</summary>
-        InsufficientStorage
+        InsufficientStorage = 21
     }
 
-    /// <summary>资源域失败，保留原始 cause 与调用地址/来源，不使用 null 伪装取得成功。</summary>
+    /// <summary>通过 <see cref="Kind"/> 区分资源失败原因，可附带原始异常、地址和来源。</summary>
     public sealed class ResourceException : Exception
     {
         /// <summary>供调用方区分失败原因的资源错误类别。</summary>

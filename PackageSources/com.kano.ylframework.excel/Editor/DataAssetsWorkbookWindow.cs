@@ -7,7 +7,8 @@ using YLFramework.Editor.DataAssets;
 
 namespace YLFramework.Integrations.Excel.Editor
 {
-    /// <summary>Excel拥有的DataAssets工作簿面板；不要求Gameplay，也不向普通Inspector添加后端依赖。</summary>
+    /// <summary>为 DataAssets 配表选择工作簿，导出或打开独立的导入预览。</summary>
+    /// <remarks>按配表 GUID 将成功导出或已应用导入的路径记入本机偏好，不把路径写进运行时资产。</remarks>
     public sealed class DataAssetsWorkbookWindow : EditorWindow
     {
         private const string SelectedRootMenu = "Assets/YLFramework/编辑数据工作簿";
@@ -33,7 +34,9 @@ namespace YLFramework.Integrations.Excel.Editor
         private bool _isDarkSkin;
         private double _nextPathRefresh;
 
-        /// <summary>打开面板并读取根的既有GUID偏好，不改配置资产。</summary>
+        /// <summary>打开或复用工作簿面板，并恢复指定配表的本机路径记录。</summary>
+        /// <param name="root">要绑定的配表根，传 null 时等待用户选择。</param>
+        /// <returns>已切换到本次目标的面板，打开本身不会读写配表内容。</returns>
         public static DataAssetsWorkbookWindow Open(ScriptableObjectConfigs root)
         {
             var window = GetWindow<DataAssetsWorkbookWindow>();
@@ -41,7 +44,8 @@ namespace YLFramework.Integrations.Excel.Editor
             return window;
         }
 
-        /// <summary>切换根并恢复该根的本机工作簿路径。</summary>
+        /// <summary>切换配表并以其最近记录替换窗口中的工作簿路径。</summary>
+        /// <param name="root">要操作的配表根，为 null 或没有记录时清空路径栏。</param>
         public void SetRoot(ScriptableObjectConfigs root)
         {
             _root = root;
@@ -262,6 +266,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 return;
             }
 
+            // 预览窗口可能比当前面板存活得更久。路径始终记在发起预览的根上，仅在面板仍显示原目标时更新提示。
             var root = _root;
             string path = _path;
             var preview = ExcelAuthoringCommands.ShowPreviewWithContext(DataAssetsExcelCommands.PreviewImport(root, path),

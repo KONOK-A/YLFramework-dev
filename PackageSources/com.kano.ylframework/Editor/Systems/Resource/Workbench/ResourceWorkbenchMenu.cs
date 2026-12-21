@@ -122,7 +122,7 @@ namespace YLFramework.Editor.Resource
             {
                 _menu.AddItem(itemId, isChecked, () =>
                 {
-                    // GenericDropdownMenu 在回调返回后才关闭并恢复焦点。
+                    // 原生菜单在回调返回后才恢复焦点。把命令排到下一次调度，避免抢走新弹窗的焦点，来源已离开面板则取消。
                     var owner = _actionOwner;
                     var panel = owner?.panel;
                     if (panel == null)

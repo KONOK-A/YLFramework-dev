@@ -157,7 +157,7 @@ namespace YLFramework.Editor.Resource
                 for (int i = 0; i < rows.Length; i++)
                 {
                     var row = rows[rows.Length - i - 1];
-                    // 清空后序号从 1 开始。请求与会话标识共同区分不同录制批次。
+                    // 界面按新到旧排列，用序号差定位能复用的旧行。清空后序号会重用，须再核对请求和会话才能保留选中项。
                     long previousIndex = Events.Length == 0 ? -1 : Events[0].Row.Sequence - row.Sequence;
                     var previous = previousIndex >= 0 && previousIndex < Events.Length ? Events[(int)previousIndex] : null;
                     var item = previous != null && previous.Matches(row) ? previous : new EventItem(row);
@@ -438,6 +438,7 @@ namespace YLFramework.Editor.Resource
                     {
                         continue;
                     }
+                    // 允许用界面上的中文状态和迟到标记搜索，详情和复制仍使用同一份原始事件文本。
                     if (query.Length == 0 || Contains(item.Text, query) || Contains(StatusName(item.Row.Status), query) ||
                         Contains(LateMarker(item.Row), query))
                     {

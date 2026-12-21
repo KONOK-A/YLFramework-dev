@@ -165,7 +165,7 @@ namespace YLFramework.Editor.Buff
 
         private readonly Dictionary<SerializedProperty, CustomPropertyGui> _attributes = new();
         private Dictionary<string, CustomPropertyGui> _drawers = new();
-        /// <summary>为当前Buff选择创建新的领域绘制器，避免保留上次选择的字段上下文。</summary>
+        /// <summary>为当前 Buff 创建绘制器，避免沿用前一条目的字段和选择状态。</summary>
         private static Dictionary<string, CustomPropertyGui> CreateDrawers() => new()
         {
             [nameof(BuffConfigData.id)] = new CustomBuffConfigDataIdGui(),

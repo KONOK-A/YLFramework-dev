@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 namespace YLFramework.DataAssets
 {
-    // 保留原配表的ID查询/范围算法；先完整校验，再发布不可变索引。
     /// <summary>将有效 ID 映射到原列表槽位，同时记录范围并拒绝重复 ID。</summary>
     internal sealed class DataAssetIdIndex
     {
@@ -19,6 +18,7 @@ namespace YLFramework.DataAssets
                 throw new ArgumentNullException(nameof(ids));
             }
 
+            // 0 和负数都是有效 ID，必须用首个有效条目初始化范围，不能把默认值 0 当成下界。
             var first = true;
             for (var i = 0; i < ids.Count; i++)
             {

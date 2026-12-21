@@ -78,6 +78,7 @@ namespace YLFramework.Editor.Resource
         {
             var selected = SelectedRows();
             var canEdit = selected.Length > 0 && selected.All(row => row.CanEdit) && CanAuthor;
+            // 原资产已丢失时仍能移除登记，但不允许对它改地址、改标签或移动分组。
             var canEditAssets = canEdit && selected.All(row => !row.IsMissingAsset);
             var group = _query.Groups.FirstOrDefault(item => item.Asset == _activeGroup);
             var canAddEntries = _query.Groups.Any(item => item.CanEdit) && CanAuthor;

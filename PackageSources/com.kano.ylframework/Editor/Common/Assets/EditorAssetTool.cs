@@ -5,20 +5,23 @@ using Object = UnityEngine.Object;
 
 namespace YLFramework.Editor.Common
 {
-    /// <summary>将作者工具的正式资源地址接到 Resource Editor 预览解析器，不初始化 Runtime 资源系统。</summary>
+    /// <summary>通过可配置的地址解析器取得编辑器图标和缩略图，无需启动运行时资源系统。</summary>
     public class EditorAssetTool
     {
-        /// <summary>接收项目标识和逻辑路径的预览解析器，结果只供借用。</summary>
+        /// <summary>按项目标识和项目内路径返回可借用主资产的共享解析器。</summary>
+        /// <remarks>Resource 编辑器初始化时仅在此处为空时安装默认解析器，按完整地址匹配工程默认 Addressables 设置。
+        /// 如需临时覆盖，请保存并恢复原委托。清空后将停用解析，GUI 入口会显示替代图标。</remarks>
         public static Func<string, string, Object> PreviewResolver
         {
             get; set;
         }
 
-        /// <summary>取得正式地址主资产的纹理或编辑器缩略图；返回内容只供借用，不应自行销毁。</summary>
-        /// <param name="projectName">正式资源项目的 ProjectId。</param>
+        /// <summary>优先借用原纹理，否则尝试获取资产预览或小图标。调用方不应销毁返回的图片。</summary>
+        /// <param name="projectName">资源所属项目的标识。</param>
         /// <param name="assetName">项目内的逻辑路径。</param>
-        /// <returns>资源纹理或 Unity 提供的预览图；输入为空或无可用图片时为 null。</returns>
-        /// <exception cref="InvalidOperationException">未装配解析器、解析器拒绝解析，或解析结果已不存在。</exception>
+        /// <returns>可用图片。任一参数为 null 或空串，或 Unity 未提供可用图片时返回 null。</returns>
+        /// <exception cref="ArgumentException">默认解析器收到的非空项目标识或路径格式无效。</exception>
+        /// <exception cref="InvalidOperationException">解析器或默认设置缺失、地址未唯一匹配或资产不可用。</exception>
         public static Texture2D GetTexture2D(string projectName, string assetName)
         {
             if (string.IsNullOrEmpty(projectName) || string.IsNullOrEmpty(assetName))
@@ -36,10 +39,11 @@ namespace YLFramework.Editor.Common
             return asset is Texture2D texture ? texture : AssetPreview.GetAssetPreview(asset) ?? AssetPreview.GetMiniThumbnail(asset);
         }
 
-        /// <summary>为资源主资产创建图标内容；参数或解析状态错误时显示替代图标，并把原因放入提示。</summary>
-        /// <param name="projectName">正式资源项目的 ProjectId。</param>
-        /// <param name="assetName">正式资源地址。</param>
-        /// <returns>本次创建的 GUIContent；其中图片仍由资产或 Unity 编辑器持有。</returns>
+        /// <summary>为编辑器控件创建图标内容，无可用图片时使用替代图标。</summary>
+        /// <param name="projectName">资源所属项目的标识。</param>
+        /// <param name="assetName">项目内的逻辑路径。</param>
+        /// <returns>新建的 GUIContent，图片由资产或编辑器持有。地址为空时直接使用替代图标。</returns>
+        /// <remarks>参数或解析状态异常会显示在提示中，其他异常继续传播。</remarks>
         public static GUIContent GetTextureGuiContent(string projectName, string assetName)
         {
             try

@@ -8,7 +8,7 @@
 - 当前使用源码/本地 UPM 接入主包和本适配，官方 SDK 另行显式声明。原生构建门禁要求官方 Git 来源 `https://gitee.com/focus-creative-games/hybridclr_unity.git#v9.0.3` 及精确解析 hash，不能用版本号相同的其他来源代替。
 - Runtime asmdef 引用 `YLFramework.HybridCLR`，namespace 为 `YLFramework.Integrations.HybridCLR`；作者 API 在 `YLFramework.HybridCLR.Editor`，namespace 为 `YLFramework.Integrations.HybridCLR.Editor`。
 - 当前原生目标限定 Windows64、IL2CPP、.NET Framework；Editor 模拟不代表原生验证。
-- 公共接入见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)和[快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)。这些跨包链接指向源码仓库当前文档。
+- 公共接入见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)和[快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)。这些跨包资料按包 ID 和包内路径定位。
 
 ## 开始使用
 

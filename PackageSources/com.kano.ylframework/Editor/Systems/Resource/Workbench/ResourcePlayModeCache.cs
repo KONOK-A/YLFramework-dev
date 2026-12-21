@@ -7,7 +7,7 @@ using System.Xml;
 
 namespace YLFramework.Editor.Resource
 {
-    /// <summary>读取 Addressables 官方本机配置中的运行模式索引。</summary>
+    /// <summary>只读解析 Addressables 本机缓存中的 Play Mode Script 索引，浏览工作台时不触发 SDK 迁移或重置文件。</summary>
     internal static class ResourcePlayModeCache
     {
         private const int MaximumFileBytes = 1024 * 1024;
@@ -44,7 +44,7 @@ namespace YLFramework.Editor.Resource
                 {
                     index = new BinaryXmlConfig(reader).Read();
                 }
-                else if ((header & 0xff) == 0) // NRBF SerializedStreamHeader.
+                else if ((header & 0xff) == 0) // NRBF 的首字节标识流头，后续从头验证完整记录。
                 {
                     stream.Position = 0;
                     index = new LegacyConfig(reader).Read();
@@ -59,7 +59,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        /// <summary>读取 5 写入的无字典 NBFX 记录，验证命名空间与完整文档后仅返回索引。</summary>
+        /// <summary>读取 Addressables 5 写入的无字典 NBFX 记录，校验命名空间和完整文档后只返回索引。</summary>
         private sealed class BinaryXmlConfig
         {
             private const int MaximumDepth = 16;
@@ -100,6 +100,7 @@ namespace YLFramework.Editor.Resource
                 Require(depth < MaximumDepth && IsElement(start));
                 string prefix = ReadPrefix(start, ShortElement, Element, PrefixElementA);
                 string name = ReadName();
+                // 记录当前元素进入前的声明数。子元素允许遮蔽父级前缀，读完后须恢复父级的命名空间。
                 int namespaceFloor = _namespaces.Count;
                 byte token = _reader.ReadByte();
                 string nilPrefix = null;
@@ -135,6 +136,7 @@ namespace YLFramework.Editor.Resource
                     Require(name == RootName && elementNamespace == ConfigNamespace && !isNil);
                 }
 
+                // 只接受配置根的直接子项，跳过嵌套节点或其他命名空间中的同名字段。
                 if (depth == 1 && name == IndexMember && elementNamespace == ConfigNamespace)
                 {
                     Require(!_index.HasValue && nilPrefix == null);
@@ -226,7 +228,7 @@ namespace YLFramework.Editor.Resource
 
             private string ReadNameOrNamespace()
             {
-                // Length is encoded in MultiByteInt31. The file limit bounds it to three bytes.
+                // 长度使用 MultiByteInt31 编码，每字节贡献 7 位。按文件大小上限，三字节就能容纳合法长度。
                 int length = 0;
                 for (int shift = 0; shift <= 14; shift += 7)
                 {
@@ -243,7 +245,7 @@ namespace YLFramework.Editor.Resource
 
             private string ReadText(byte record, bool decode)
             {
-                // [MC-NBFX] 2.2.3. The low bit folds an EndElement into the text record.
+                // [MC-NBFX] 2.2.3 规定最低位表示文本记录是否同时结束元素，去掉该位后再判断数据类型。
                 switch (record & 0xfe)
                 {
                     case 0x80:
@@ -344,7 +346,7 @@ namespace YLFramework.Editor.Resource
 
             internal int Read()
             {
-                ExpectByte(0); // SerializedStreamHeader.
+                ExpectByte(0); // 流头记录的类型码。
                 int rootId = _reader.ReadInt32();
                 Expect(_reader.ReadInt32() == -1 && _reader.ReadInt32() == 1 && _reader.ReadInt32() == 0);
                 ExpectByte(BinaryLibrary);
@@ -369,6 +371,7 @@ namespace YLFramework.Editor.Resource
                     nameSet.Contains("generateBuildLayout") && nameSet.Contains("buildLayoutReportFileFormat") &&
                     nameSet.Contains("buildReports"));
 
+                // 先核对成员名称与类型，再按文件声明顺序读取值。即使已读到索引，也必须验证后续记录和结束标记。
                 var types = ReadBytes(count);
                 for (int i = 0; i < count; i++)
                 {
@@ -475,12 +478,13 @@ namespace YLFramework.Editor.Resource
                 ExpectByte(MemberReference);
                 int arrayId = _reader.ReadInt32();
                 int size = _reader.ReadInt32();
-                _reader.ReadInt32(); // List version.
+                _reader.ReadInt32(); // 跳过列表的修改版本，下一条记录才是底层数组。
                 ExpectByte(ArraySingleString);
                 Expect(ReadObjectId() == arrayId);
                 int sizeAllocated = _reader.ReadInt32();
                 Expect(size >= 0 && size <= sizeAllocated && sizeAllocated <= MaximumFileBytes);
 
+                // 文件包含整个底层数组，空槽可能连续编码。按容量推进游标，避免把剩余槽位误读成下一条记录。
                 var strings = new HashSet<int>();
                 for (int offset = 0; offset < sizeAllocated;)
                 {
@@ -523,7 +527,7 @@ namespace YLFramework.Editor.Resource
 
             private string ReadText()
             {
-                // NRBF strings use a 7-bit byte count followed by UTF-8.
+                // NRBF 字符串先以每字节 7 位编码 UTF-8 字节数，再存放文本。
                 int length = 0;
                 for (int shift = 0; shift <= 14; shift += 7)
                 {

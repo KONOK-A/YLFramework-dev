@@ -410,6 +410,7 @@ namespace YLFramework.Editor.Help
             _apiStateId = type.Id;
             memberSearch = "";
             apiCategory = "";
+            // 导航先按名称打开重载组，再按完整签名定位其中一项。实际滚动要等到成员行取得布局坐标。
             _overloadKey = type.Id + "\n#" + member.Name;
             var key = type.Id + "\n" + member.Signature;
             _detailExpanded.Add(key);

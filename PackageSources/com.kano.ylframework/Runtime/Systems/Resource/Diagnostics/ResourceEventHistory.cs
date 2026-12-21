@@ -253,6 +253,7 @@ namespace YLFramework.Resource
             };
         }
 
+        // 旧会话可能跨 Play 排空，同一会话也可暂停录制或清空记录。两层身份都匹配才允许迟到的回调写入。
         internal static bool Accepts(ResourceEventTrace trace) =>
             IsRecording && trace.Id != 0 && trace.Generation == _generation && trace.SessionId == _session;
 

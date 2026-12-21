@@ -3,26 +3,20 @@ using YLFramework.Foundation;
 
 namespace YLFramework.Skill
 {
-    /// <summary>
-    /// 可装备技能的接口,如果一个游戏角色能够装备技能和释放技能,请实现该接口
-    /// </summary>
-    /// <remarks>普通 CLR 宿主结束使用时须显式调用 SkillManager.CloseHost；实现接口本身不会自动绑定生命周期。</remarks>
+    /// <summary>由角色实现，向技能管理器提供装备记录和发起施放的许可。</summary>
+    /// <remarks>宿主退出时调用 <see cref="SkillManager.CloseHost"/>。普通 C# 对象没有自动销毁通知。</remarks>
     public interface IEquippableSkill
     {
 
-        /// <summary>
-        /// 宿主持有的可变技能字典，须预先初始化；正常装备和移除通过 SkillManager 维护。
-        /// </summary>
+        /// <summary>宿主按技能 ID 保存的实例。预先初始化并始终返回同一字典，通过 SkillManager 增删。</summary>
         Dictionary<int, SkillBase> Skills
         {
             get;
         }
 
 
-        /// <summary>
-        /// 是否能够释放技能
-        /// </summary>
-        /// <returns>宿主当前是否允许发起释放；不代替单个技能的冷却和并行检查。</returns>
+        /// <summary>读取技能的释放状态或尝试施放时，先向宿主查询许可。</summary>
+        /// <returns>允许继续检查时为 true。返回 false 会跳过技能自身的条件和并行检查。</returns>
         bool CanRelease();
 
     }

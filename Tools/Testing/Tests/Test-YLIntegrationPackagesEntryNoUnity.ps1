@@ -132,7 +132,7 @@ namespace YLFramework.Testing
         Add-YLFixtureAssemblyPayload -Catalog $fixtureCatalog -PackageId $id -Root $p -Sources
         $content = Get-YLIntegrationPackageContent -Root $p -PackageId $id -NormalizeManifest
         $packages += @{ name = $id; version = '0.1.0-preview.1'; files = $content.files; contentSha256 = $content.sha256 }
-        $locator = $repo + '?path=/PackageSources/' + $id + '#' + $sha
+        $locator = $repo + '?path=/Packages/' + $id + '#' + $sha
         $dependencies[$id] = $locator; $locked[$id] = @{ source = 'git'; version = $locator; hash = $sha; depth = 0; dependencies = $deps }
         $api = [UnityEditor.PackageManager.PackageInfo]::new(); $api.name = $id; $api.version = '0.1.0-preview.1'; $api.source = [UnityEditor.PackageManager.PackageSource]::Git
         $api.isDirectDependency = $true
@@ -252,7 +252,7 @@ namespace YLFramework.Testing
         $valid.gitRepository = 'https://example.invalid/@git+product.git'
         $markerDependencies = @{}; $markerLock = $originalLock | ConvertFrom-Json -AsHashtable -DateKind String
         foreach ($package in $registered) {
-            $locator = $valid.gitRepository + '?path=/PackageSources/' + $package.name + '#' + $sha
+            $locator = $valid.gitRepository + '?path=/Packages/' + $package.name + '#' + $sha
             $markerDependencies[$package.name] = $locator; $markerLock.dependencies[$package.name].version = $locator; $package.packageId = $package.name + '@' + $locator
         }
         Save $manifest @{ dependencies = $markerDependencies }; Save $lockPath $markerLock

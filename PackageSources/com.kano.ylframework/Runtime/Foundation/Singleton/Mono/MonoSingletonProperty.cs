@@ -4,13 +4,10 @@ using UnityEngine;
 
 namespace YLFramework.Singletons
 {
-    /// <summary>
-    /// MonoBehaviour 单例缓存入口：为每个封闭类型 T 维护当前实例引用。
-    /// 查找/创建策略见 <see cref="SingletonCreator.CreateMonoSingleton{T}"/>；
-    /// 同帧内刚被 Dispose 的实例会被跳过（Unity 尚未完成实际销毁），避免把待销毁对象重新认领回来。
-    /// 进入新的 Play 会话时会清空实例引用。
-    /// </summary>
+    /// <summary>为每种 MonoBehaviour 单例缓存一个实例，进入新的 Play 会话时清空引用。</summary>
     /// <typeparam name="T">单例类型。</typeparam>
+    /// <remarks>查找和创建策略见 <see cref="SingletonCreator.CreateMonoSingleton{T}"/>。
+    /// Unity 实际销毁对象之前，跳过已通过本入口释放的实例，避免同帧内再次采用它们。</remarks>
     public class MonoSingletonProperty<T> where T : MonoBehaviour, ISingleton
     {
         private static T _instance;
@@ -86,11 +83,13 @@ namespace YLFramework.Singletons
         /// <summary>
         /// 外部销毁实例后通知缓存清空引用；不会创建或销毁任何对象。
         /// </summary>
+        /// <param name="instance">已被销毁的组件。仅当它与当前缓存是同一托管引用时清除缓存。</param>
         public static void NotifyDestroyed(T instance) => ResetIfCurrent(instance);
 
         /// <summary>
         /// 让实例跨场景常驻：播放模式下对象为顶级节点时执行 DontDestroyOnLoad。
         /// </summary>
+        /// <param name="instance">当前场景中的组件。对象失效、存在父节点或不在播放时不会修改。</param>
         public static void MakePersistent(T instance)
         {
             if (Application.isPlaying && instance != null && instance.transform.parent == null)
@@ -107,6 +106,8 @@ namespace YLFramework.Singletons
         /// <summary>
         /// 尝试获取已经持有的单例实例（不会触发查找或创建）
         /// </summary>
+        /// <param name="instance">当前缓存引用。返回 false 时可能为空或指向 Unity 已销毁的对象。</param>
+        /// <returns>缓存引用按 Unity 对象规则仍有效时返回 true。</returns>
         public static bool TryGetInstance(out T instance)
         {
             instance = _instance;
@@ -114,9 +115,9 @@ namespace YLFramework.Singletons
         }
 
         /// <summary>
-        /// 释放当前T类型的单例实例
+        /// 立即解除当前缓存，可选择一并销毁其宿主。
         /// </summary>
-        /// <param name="isDestroy">是否同时销毁实例所在的GameObject</param>
+        /// <param name="isDestroy">默认销毁整个 GameObject。传入 false 时保留组件，下次采用它会再次调用 OnSingletonInit。</param>
         public static void Dispose(bool isDestroy = true)
         {
             var instance = _instance;

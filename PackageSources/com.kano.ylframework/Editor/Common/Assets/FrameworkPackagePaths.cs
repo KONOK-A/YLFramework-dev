@@ -10,14 +10,26 @@ namespace YLFramework.Editor.Common
         /// <summary>使用工程拥有的配置与生成输出根，不属于安装包。</summary>
         public const string UserDataRoot = "Assets/YLFrameworkData";
 
-        /// <summary>返回相对于所属包的 Unity 虚拟资产路径。</summary>
+        /// <summary>取得供 AssetDatabase 使用的包内虚拟资产路径，统一使用正斜杠。</summary>
+        /// <param name="ownerAssembly">由目标 UPM 包提供的程序集，用它定位实际安装的包。</param>
+        /// <param name="relativePath">包内相对路径。空串表示包根目录。</param>
+        /// <returns>以包的 Unity 资产目录为根的路径，不检查资产是否存在或已导入。</returns>
+        /// <exception cref="ArgumentNullException">程序集或相对路径为 null。</exception>
+        /// <exception cref="InvalidOperationException">无法定位程序集所属的 UPM 包。</exception>
+        /// <exception cref="ArgumentException">路径带根目录、冒号，或包含单独的 <c>.</c> 或 <c>..</c> 路径段。</exception>
         public static string AssetPath(Assembly ownerAssembly, string relativePath)
         {
             var package = Package(ownerAssembly);
             return Combine(package.assetPath, relativePath, false);
         }
 
-        /// <summary>返回相对于所属包的物理路径，也可读取隐藏的文档及未导入示例。</summary>
+        /// <summary>取得包内文件的磁盘路径，可用于读取未导入的手册和样例。</summary>
+        /// <param name="ownerAssembly">由目标 UPM 包提供的程序集，用它定位实际安装的包。</param>
+        /// <param name="relativePath">包内相对路径。空串表示包根目录。</param>
+        /// <returns>以包的实际安装目录为根的绝对路径，不检查文件是否存在。</returns>
+        /// <exception cref="ArgumentNullException">程序集或相对路径为 null。</exception>
+        /// <exception cref="InvalidOperationException">无法定位程序集所属的 UPM 包。</exception>
+        /// <exception cref="ArgumentException">路径带根目录、冒号，或包含单独的 <c>.</c> 或 <c>..</c> 路径段。</exception>
         public static string FullPath(Assembly ownerAssembly, string relativePath)
         {
             var package = Package(ownerAssembly);

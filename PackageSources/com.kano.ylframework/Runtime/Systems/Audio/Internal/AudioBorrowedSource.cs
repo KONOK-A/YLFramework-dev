@@ -3,8 +3,7 @@ using UnityEngine.Audio;
 
 namespace YLFramework.Audio
 {
-    // 不触碰 caller 的层级、启用状态、空间设置或滤镜；每个字段只恢复仍等于本租约最后写入的值。
-    /// <summary>记录受控借入音源的字段原值和本次写入值，供播放结束时有条件恢复。</summary>
+    /// <summary>记录借入音源的原值和最后写入值。只恢复调用方未改动的字段，不接管层级、启用状态、空间设置或滤镜。</summary>
     internal sealed class AudioBorrowedSource
     {
         internal readonly AudioSource Source;

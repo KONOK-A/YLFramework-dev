@@ -8,9 +8,13 @@ using YLFramework.Timing.Internal;
 namespace YLFramework.Timing
 {
     /// <summary>
-    /// 独立的计时任务责任与 Ordinal 名称域，仅主线程使用，不参与推进、不拥有调度器。
-    /// 默认范围捕获创建时的执行会话；同会话宿主重建后可重新投递，但不会恢复旧任务。
+    /// 在主线程按作用域管理计时任务及其名称。创建者负责释放作用域，调度器仍由原持有者推进和关闭。
+    /// 默认作用域仅在创建时的执行会话内有效，宿主重建后可重新登记，不恢复旧任务。
     /// </summary>
+    /// <remarks>
+    /// 名称按 Ordinal 比较。暂停和周期任务非末轮执行时仍占用名称，进入末轮回调前释放。
+    /// 替换先验证截止时间，再取消旧任务。取消回调抛错时手动调度器向外传播，已提交的取消不会回滚。
+    /// </remarks>
     public sealed class TimerScope : IDisposable
     {
         private readonly TimerScheduler _scheduler;
@@ -24,35 +28,60 @@ namespace YLFramework.Timing
         public TimerScope() => _session = SingletonSessionState.ExecutionSession;
 
         /// <summary>绑定明确的手动实例；实例关闭后不切换到默认或其他实例。</summary>
+        /// <param name="scheduler">由调用方负责推进和释放的手动调度器。</param>
+        /// <exception cref="ArgumentNullException">调度器为 null。</exception>
         public TimerScope(TimerScheduler scheduler) => _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
 
-        /// <summary>范围是否已永久关闭；关闭后投递抛出 ObjectDisposedException。</summary>
+        /// <summary>作用域是否已永久关闭。关闭后登记任务会抛出 ObjectDisposedException。</summary>
         public bool IsDisposed
         {
             get; private set;
         }
 
-        /// <summary>匿名秒等待，参数与 TimerScheduler.Delay 一致。</summary>
+        /// <summary>在当前作用域登记一次匿名秒等待。</summary>
+        /// <inheritdoc cref="TimerScheduler.Delay"/>
+        /// <exception cref="ObjectDisposedException">作用域或绑定的调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">默认执行会话已更换、宿主不可用或帧时钟已耗尽。</exception>
         public TimerHandle Delay(double delay, Action callback = null, TimerClock clock = TimerClock.Unscaled,
             Action<TimerCancellationReason> onCancelled = null) =>
             Schedule(TimerRequest.Delay(delay, callback, clock, onCancelled));
 
         /// <summary>匿名秒周期任务，count 含首轮，null 为无限。</summary>
+        /// <inheritdoc cref="TimerScheduler.Repeat"/>
+        /// <exception cref="ObjectDisposedException">作用域或绑定的调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">默认执行会话已更换、宿主不可用或帧时钟已耗尽。</exception>
         public TimerHandle Repeat(double firstDelay, double interval, Action<long> callback = null, int? count = null,
             TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null) =>
             Schedule(TimerRequest.Repeat(firstDelay, interval, callback, count, clock, onCancelled));
 
-        /// <summary>匿名 rendered frame 等待，零表示下一个合法帧。</summary>
+        /// <summary>在当前作用域登记一次匿名渲染帧等待。</summary>
+        /// <inheritdoc cref="TimerScheduler.DelayFrames"/>
+        /// <exception cref="ObjectDisposedException">作用域或绑定的调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">默认执行会话已更换、宿主不可用或帧时钟已耗尽。</exception>
         public TimerHandle DelayFrames(long frameDelay, Action callback = null,
             Action<TimerCancellationReason> onCancelled = null) =>
             Schedule(TimerRequest.DelayFrames(frameDelay, callback, onCancelled));
 
         /// <summary>匿名帧周期任务，interval 须为正数，count 含首轮。</summary>
+        /// <inheritdoc cref="TimerScheduler.RepeatFrames"/>
+        /// <exception cref="ObjectDisposedException">作用域或绑定的调度器已关闭。</exception>
+        /// <exception cref="InvalidOperationException">默认执行会话已更换、宿主不可用或帧时钟已耗尽。</exception>
         public TimerHandle RepeatFrames(long firstDelay, long interval, Action<long> callback = null, int? count = null,
             Action<TimerCancellationReason> onCancelled = null) =>
             Schedule(TimerRequest.RepeatFrames(firstDelay, interval, callback, count, onCancelled));
 
-        /// <summary>登记命名秒等待；名称须非空白，活动同名任务拒绝重复投递。</summary>
+        /// <summary>按名称登记一次以秒计的延迟任务。同名任务仍在运行或暂停时，无法重复登记。</summary>
+        /// <param name="name">本作用域内区分大小写的任务名，不能为 null、空串或纯空白。</param>
+        /// <param name="delay">从登记样本起等待的有限非负秒数。零秒也要等后续渲染帧。</param>
+        /// <param name="callback">到期时的同步回调。传入 null 时仍计为执行一次。</param>
+        /// <param name="clock">秒时钟，默认 Unscaled。选择 Scaled 时计入时间缩放。</param>
+        /// <param name="onCancelled">可选取消通知。取消或调度器关闭后同步传入原因，正常完成和故障不通知。</param>
+        /// <returns>由本作用域持有的任务句柄，任务进入末轮时即释放名称。</returns>
+        /// <exception cref="ArgumentException">名称为 null、空串或纯空白。</exception>
+        /// <exception cref="InvalidOperationException">同名任务仍活跃，或执行会话、默认宿主或帧时钟不可用。</exception>
+        /// <exception cref="ObjectDisposedException">作用域或绑定的调度器已关闭。</exception>
+        /// <exception cref="OverflowException">本次截止时间或登记序号溢出。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">秒数或秒时钟无效。</exception>
         public TimerHandle PostNamed(string name, double delay, Action callback = null, TimerClock clock = TimerClock.Unscaled,
             Action<TimerCancellationReason> onCancelled = null)
         {
@@ -61,6 +90,19 @@ namespace YLFramework.Timing
         }
 
         /// <summary>登记命名秒周期任务；firstDelay 与 interval 独立，count 含首轮。</summary>
+        /// <param name="name">本作用域内区分大小写的任务名，不能为 null、空串或纯空白。</param>
+        /// <param name="firstDelay">首次等待的有限非负秒数，可与后续间隔不同。</param>
+        /// <param name="interval">从实际派发样本起算的下一轮间隔，须为有限正秒数。</param>
+        /// <param name="callback">每次到期同步传入从 1 开始的轮次。传入 null 时仍推进轮数。</param>
+        /// <param name="count">包括首轮的总次数，须大于零。默认 null 表示无限重复。</param>
+        /// <param name="clock">秒时钟，默认 Unscaled。选择 Scaled 时计入时间缩放。</param>
+        /// <param name="onCancelled">可选取消通知。取消或调度器关闭后同步传入原因，正常完成和故障不通知。</param>
+        /// <returns>由本作用域持有的任务句柄，任务进入末轮时即释放名称。</returns>
+        /// <exception cref="ArgumentException">名称为 null、空串或纯空白。</exception>
+        /// <exception cref="InvalidOperationException">同名任务仍活跃，或执行会话、默认宿主或帧时钟不可用。</exception>
+        /// <exception cref="ObjectDisposedException">作用域或绑定的调度器已关闭。</exception>
+        /// <exception cref="OverflowException">本次截止时间或登记序号溢出。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">首次等待、间隔、次数或秒时钟无效。</exception>
         public TimerHandle PostNamed(string name, double firstDelay, double interval, Action<long> callback = null,
             int? count = null, TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null)
         {
@@ -70,6 +112,16 @@ namespace YLFramework.Timing
         }
 
         /// <summary>登记命名帧等待。</summary>
+        /// <param name="name">本作用域内区分大小写的任务名，不能为 null、空串或纯空白。</param>
+        /// <param name="frameDelay">要等待的未来渲染帧数，非负。0 和 1 都表示下一帧。</param>
+        /// <param name="callback">到期时的同步回调。传入 null 时仍计为执行一次。</param>
+        /// <param name="onCancelled">可选取消通知。取消或调度器关闭后同步传入原因，正常完成和故障不通知。</param>
+        /// <returns>由本作用域持有的任务句柄，任务进入末轮时即释放名称。</returns>
+        /// <exception cref="ArgumentException">名称为 null、空串或纯空白。</exception>
+        /// <exception cref="InvalidOperationException">同名任务仍活跃，或执行会话、默认宿主或帧时钟不可用。</exception>
+        /// <exception cref="ObjectDisposedException">作用域或绑定的调度器已关闭。</exception>
+        /// <exception cref="OverflowException">本次截止时间或登记序号溢出。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">等待帧数为负。</exception>
         public TimerHandle PostNamedFrames(string name, long frameDelay, Action callback = null,
             Action<TimerCancellationReason> onCancelled = null)
         {
@@ -78,6 +130,18 @@ namespace YLFramework.Timing
         }
 
         /// <summary>登记命名帧周期任务，count 含首轮。</summary>
+        /// <param name="name">本作用域内区分大小写的任务名，不能为 null、空串或纯空白。</param>
+        /// <param name="firstDelay">首次等待的渲染帧数，非负，至少等待一帧。</param>
+        /// <param name="interval">从实际派发帧起算的后续间隔，须为正帧数。</param>
+        /// <param name="callback">每次到期同步传入从 1 开始的轮次。传入 null 时仍推进轮数。</param>
+        /// <param name="count">包括首轮的总次数，须大于零。默认 null 表示无限重复。</param>
+        /// <param name="onCancelled">可选取消通知。取消或调度器关闭后同步传入原因，正常完成和故障不通知。</param>
+        /// <returns>由本作用域持有的任务句柄，任务进入末轮时即释放名称。</returns>
+        /// <exception cref="ArgumentException">名称为 null、空串或纯空白。</exception>
+        /// <exception cref="InvalidOperationException">同名任务仍活跃，或执行会话、默认宿主或帧时钟不可用。</exception>
+        /// <exception cref="ObjectDisposedException">作用域或绑定的调度器已关闭。</exception>
+        /// <exception cref="OverflowException">本次截止时间或登记序号溢出。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">首次等待为负，或间隔、指定次数不为正。</exception>
         public TimerHandle PostNamedFrames(string name, long firstDelay, long interval, Action<long> callback = null,
             int? count = null, Action<TimerCancellationReason> onCancelled = null)
         {
@@ -86,10 +150,11 @@ namespace YLFramework.Timing
                 name);
         }
 
-        /// <summary>
-        /// 先校验再取消旧同名任务并登记秒等待。取消通知重入同名投递时，外层不覆盖它并返回默认句柄。
-        /// 手动取消通知抛错时保留已提交的取消，不继续外层投递。
-        /// </summary>
+        /// <summary>先校验秒数和截止时间，再取消旧同名任务并登记新的单次等待。</summary>
+        /// <remarks>手动调度器的取消通知若抛错，本次替换中止，旧任务仍保持已取消状态。</remarks>
+        /// <inheritdoc cref="PostNamed(string, double, Action, TimerClock, Action{TimerCancellationReason})"/>
+        /// <returns>新任务的句柄。取消通知中若成功登记过同名任务，外层返回默认无效句柄，即使内层任务随后已取消。</returns>
+        /// <exception cref="InvalidOperationException">默认执行会话已更换、宿主不可用或帧时钟已耗尽。</exception>
         public TimerHandle ReplaceNamed(string name, double delay, Action callback = null, TimerClock clock = TimerClock.Unscaled,
             Action<TimerCancellationReason> onCancelled = null)
         {
@@ -97,7 +162,11 @@ namespace YLFramework.Timing
             return Schedule(TimerRequest.Delay(delay, callback, clock, onCancelled), name, replace: true);
         }
 
-        /// <summary>替换命名秒周期任务；同名取消重入优先于本次外层投递。</summary>
+        /// <summary>用新的周期和首次等待时间替换同名的秒计时任务。</summary>
+        /// <inheritdoc
+        ///     cref="PostNamed(string,double,double,Action{long},int?,TimerClock,Action{TimerCancellationReason})"/>
+        /// <returns>新任务的句柄。取消通知中若成功登记过同名任务，外层返回默认无效句柄，即使内层任务随后已取消。</returns>
+        /// <exception cref="InvalidOperationException">默认执行会话已更换、宿主不可用或帧时钟已耗尽。</exception>
         public TimerHandle ReplaceNamed(string name, double firstDelay, double interval, Action<long> callback = null,
             int? count = null, TimerClock clock = TimerClock.Unscaled, Action<TimerCancellationReason> onCancelled = null)
         {
@@ -106,7 +175,10 @@ namespace YLFramework.Timing
                 name, replace: true);
         }
 
-        /// <summary>替换命名帧等待；先校验参数，同名取消重入优先。</summary>
+        /// <summary>先校验等待帧数，再取消旧同名任务并登记新的单次等待。</summary>
+        /// <inheritdoc cref="PostNamedFrames(string, long, Action, Action{TimerCancellationReason})"/>
+        /// <returns>新任务的句柄。取消通知中若成功登记过同名任务，外层返回默认无效句柄，即使内层任务随后已取消。</returns>
+        /// <exception cref="InvalidOperationException">默认执行会话已更换、宿主不可用或帧时钟已耗尽。</exception>
         public TimerHandle ReplaceNamedFrames(string name, long frameDelay, Action callback = null,
             Action<TimerCancellationReason> onCancelled = null)
         {
@@ -114,7 +186,10 @@ namespace YLFramework.Timing
             return Schedule(TimerRequest.DelayFrames(frameDelay, callback, onCancelled), name, replace: true);
         }
 
-        /// <summary>替换命名帧周期任务；先校验参数，同名取消重入优先。</summary>
+        /// <summary>用新的帧间隔和首次等待帧数替换同名周期任务。</summary>
+        /// <inheritdoc cref="PostNamedFrames(string,long,long,Action{long},int?,Action{TimerCancellationReason})"/>
+        /// <returns>新任务的句柄。取消通知中若成功登记过同名任务，外层返回默认无效句柄，即使内层任务随后已取消。</returns>
+        /// <exception cref="InvalidOperationException">默认执行会话已更换、宿主不可用或帧时钟已耗尽。</exception>
         public TimerHandle ReplaceNamedFrames(string name, long firstDelay, long interval, Action<long> callback = null,
             int? count = null, Action<TimerCancellationReason> onCancelled = null)
         {
@@ -123,7 +198,7 @@ namespace YLFramework.Timing
                 name, replace: true);
         }
 
-        /// <summary>校验并登记范围内任务；命名替换以版本标记确认取消通知重入后是否仍持有本次投递责任。</summary>
+        /// <summary>登记计时任务。替换时用版本号识别取消回调中新登记的同名任务，避免外层覆盖它。</summary>
         private TimerHandle Schedule(in TimerRequest request, string name = null, bool replace = false)
         {
             ThrowIfUnavailable();
@@ -159,7 +234,7 @@ namespace YLFramework.Timing
                     }
                 }
                 var scheduler = _scheduler ?? Timer.GetScheduler();
-                // 默认 owner 的失效清理可能通知用户并重入；取得实例后再次核对本次投递责任。
+                // 取得调度器时可能清理旧宿主，取消通知可重入登记同名任务，返回后必须再次核对版本。
                 ThrowIfUnavailable();
                 if (replace && (!_replacements.TryGetValue(name, out var latest) || latest != version))
                 {
@@ -200,10 +275,17 @@ namespace YLFramework.Timing
             }
         }
 
-        /// <summary>查询活动同名责任，不创建默认宿主。名称按 Ordinal 比较。</summary>
+        /// <summary>查询本作用域是否仍在管理指定名称的任务，不创建默认宿主。</summary>
+        /// <param name="name">本作用域内区分大小写的任务名，不能为 null、空串或纯空白。</param>
+        /// <exception cref="ArgumentException">名称为 null、空串或纯空白。</exception>
+        /// <returns>同名任务仍可控制时返回 true。作用域关闭、任务不存在或已进入末轮时返回 false。</returns>
         public bool Contains(string name) => TryGet(name, out _);
 
-        /// <summary>查询命名句柄；未找到或范围已关闭时返回 false 和默认句柄，不创建宿主。</summary>
+        /// <summary>按名称取得仍可控制的任务句柄，不创建宿主。</summary>
+        /// <param name="name">本作用域内区分大小写的任务名，不能为 null、空串或纯空白。</param>
+        /// <exception cref="ArgumentException">名称为 null、空串或纯空白。</exception>
+        /// <param name="handle">找到时为当前任务的控制句柄，否则为默认无效句柄。</param>
+        /// <returns>仅当同名任务仍活跃并归此作用域管理时返回 true。</returns>
         public bool TryGet(string name, out TimerHandle handle)
         {
             ValidateName(name);
@@ -221,16 +303,26 @@ namespace YLFramework.Timing
             return false;
         }
 
-        /// <summary>取消当前同名任务；取消已提交后通知异常不复活旧责任。</summary>
+        /// <summary>取消当前同名任务。即使取消回调抛出异常，旧任务也不会恢复。</summary>
+        /// <param name="name">本作用域内区分大小写的任务名，不能为 null、空串或纯空白。</param>
+        /// <exception cref="ArgumentException">名称为 null、空串或纯空白。</exception>
+        /// <returns>本次成功取消返回 true，未找到可取消的同名任务时返回 false。</returns>
         public bool Cancel(string name) => TryGet(name, out var handle) && handle.Cancel();
 
         /// <summary>暂停当前同名任务并冻结剩余量。</summary>
+        /// <param name="name">本作用域内区分大小写的任务名，不能为 null、空串或纯空白。</param>
+        /// <exception cref="ArgumentException">名称为 null、空串或纯空白。</exception>
+        /// <returns>已暂停或已接受暂停请求时返回 true，没有可控任务时返回 false。</returns>
         public bool Pause(string name) => TryGet(name, out var handle) && handle.Pause();
 
         /// <summary>恢复当前同名任务，不创建或重建宿主。</summary>
+        /// <param name="name">本作用域内区分大小写的任务名，不能为 null、空串或纯空白。</param>
+        /// <exception cref="ArgumentException">名称为 null、空串或纯空白。</exception>
+        /// <returns>已恢复或已撤销回调中的暂停请求时返回 true，不存在或未暂停时返回 false。</returns>
         public bool Resume(string name) => TryGet(name, out var handle) && handle.Resume();
 
-        /// <summary>尝试取消入口时的全部责任；取消通知中新投递的任务保留，范围可继续使用。</summary>
+        /// <summary>尝试取消调用时已有的全部任务。作用域可继续使用，取消回调中新登记的任务会保留。</summary>
+        /// <exception cref="AggregateException">多个取消通知抛错。仅一个失败时抛出原异常。</exception>
         public void CancelAll()
         {
             var snapshot = ListPool<TimerHandle>.Allocate(_runs.Count);
@@ -271,7 +363,8 @@ namespace YLFramework.Timing
             throw new AggregateException(errors);
         }
 
-        /// <summary>先永久关闭再取消全部责任，禁止取消通知重入投递；不关闭所属调度器。</summary>
+        /// <summary>先关闭作用域再取消所有任务。取消回调不能再向此处登记任务，所属调度器不受影响。</summary>
+        /// <exception cref="AggregateException">多个取消通知抛错。仅一个失败时抛出原异常。</exception>
         public void Dispose()
         {
             if (IsDisposed)

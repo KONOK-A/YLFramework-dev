@@ -67,6 +67,7 @@ namespace YLFramework.Async
         /// 由拥有者串行取得，可供多个消费者 await。完成通知和必要钩子结束后，结果为 <c>this as T</c>。
         /// 普通订阅移除、静默完成或通知异常不影响 Task 完成。此方法不会自动取消生产者或切换线程。
         /// </remarks>
+        /// <returns>可重复等待的同一 Task。结果为当前请求转换到 T 后的引用，无法转换时为 null。</returns>
         public Task<T> AsTask()
         {
             _completionSource ??= new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -78,6 +79,9 @@ namespace YLFramework.Async
         }
 
         /// <summary>将生产者的失败转为诊断文字。异常格式化本身失败时仍可结束等待。</summary>
+        /// <param name="error">要报告的原始异常，可为 null。</param>
+        /// <param name="formattingError">格式化本身抛出的异常。成功或没有原始异常时为 null。</param>
+        /// <returns>原始异常的文本，格式化失败时退回异常类型全名，未提供异常时返回 null。</returns>
         protected static string FormatFailure(Exception error, out Exception formattingError)
         {
             formattingError = null;
@@ -101,6 +105,7 @@ namespace YLFramework.Async
         /// <summary>保存结果信息并结束请求；首次结束时同步通知订阅，再调用 OnCompleted。</summary>
         /// <param name="error">原样保存的错误信息；省略时写入 null。</param>
         /// <remarks>仅首次提交生效；之后完成或取消均不改写结果、进度和钩子次数。</remarks>
+        /// <exception cref="AggregateException">完成订阅和完成钩子均抛错。只有一处失败时抛出原异常。</exception>
         protected void Complete(string error = null) => Complete(error, true, false);
 
         /// <summary>保存结果并静默结束，跳过完成订阅，但仍调用 OnCompleted。</summary>
@@ -193,6 +198,7 @@ namespace YLFramework.Async
         }
 
         /// <summary>移除一次匹配的完成订阅；同一委托重复注册时，一次调用只移除其中一次。</summary>
+        /// <param name="action">要移除的委托。传入 null 或未匹配时忽略，回调中移除不会影响当前通知快照。</param>
         public void RemoveCompleteEvent(Action<T> action)
         {
             _completed -= action;
@@ -205,9 +211,12 @@ namespace YLFramework.Async
         }
 
         /// <summary>由支持取消的生产者在实际中止后调用，普通等待方不能强制提交终态。</summary>
+        /// <param name="error">要保存的取消原因，允许为 null。</param>
+        /// <remarks>先提交终态，再依次尝试完成通知、OnCompleted 和 OnAbort。重复提交不会再次调用钩子。</remarks>
+        /// <exception cref="AggregateException">多处通知或钩子失败，按发生顺序汇总。单个异常原样传播。</exception>
         protected void CompleteAborted(string error) => Complete(error, true, true);
 
-        /// <summary>首次提交取消时，在完成通知后执行一次。</summary>
+        /// <summary>首次提交取消时在 OnCompleted 之后调用。前序通知或钩子失败也会执行，基类默认为空。</summary>
         protected virtual void OnAbort()
         {
         }

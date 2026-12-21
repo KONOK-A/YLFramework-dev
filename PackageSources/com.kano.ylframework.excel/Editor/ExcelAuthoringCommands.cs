@@ -9,7 +9,7 @@ using Filter = YLFramework.Integrations.Excel.Editor.ExcelPreviewSelection.Filte
 
 namespace YLFramework.Integrations.Excel.Editor
 {
-    /// <summary>可选领域Editor接线入口；关闭文件对话框不创建计划，关闭预览即取消。</summary>
+    /// <summary>用编辑器文件对话框发起工作簿导出或导入预览，取消选择不会创建计划或写入文件。</summary>
     public static class ExcelAuthoringCommands
     {
         /// <summary>选择工作簿并显示普通列表的替换预览，不自动确认导入。</summary>
@@ -26,6 +26,8 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <summary>选择输出路径并导出普通列表，覆盖已有工作簿前要求确认。</summary>
         /// <typeparam name="T">决定导出字段的声明行类型。</typeparam>
         /// <param name="values">不含 null 行的导出集合。</param>
+        /// <exception cref="ArgumentNullException">确认导出后发现集合为 null。</exception>
+        /// <exception cref="InvalidOperationException">存在空行、字段协议冲突或没有可导出的字段。</exception>
         public static void ExportList<T>(IEnumerable<T> values)
         {
             string path = SavePath();
@@ -40,6 +42,7 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <param name="owner">位于 Assets/ 下且已保存的主资产。</param>
         /// <param name="assetFolder">显式拥有的独立条目目录；null 仅管理 owner 同文件的子资产。</param>
         /// <param name="initialize">导入前仅初始化暂存对象的回调，不得修改外部状态。</param>
+        /// <remarks>确认导入会保存变更，并删除表中缺少的自有旧条目。取消或关闭预览不会执行导入。</remarks>
         public static void ImportScriptableObjects<T>(List<T> values, ScriptableObject owner, string assetFolder = null, Action<T> initialize = null) where T : ScriptableObject
         {
             string path = EditorUtility.OpenFilePanel("选择 Excel 工作簿", string.Empty, "xlsx");
@@ -52,6 +55,8 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <summary>选择输出路径并导出带具体类型列的资产集合，覆盖已有文件前要求确认。</summary>
         /// <typeparam name="T">行资产的基类型。</typeparam>
         /// <param name="values">具备唯一稳定 ID 的资产集合。</param>
+        /// <exception cref="ArgumentNullException">确认导出后发现集合为 null。</exception>
+        /// <exception cref="InvalidOperationException">行资产缺失、ID 缺失或重复，或导出字段冲突。</exception>
         public static void ExportScriptableObjects<T>(IEnumerable<T> values) where T : ScriptableObject
         {
             string path = SavePath();
@@ -60,9 +65,10 @@ namespace YLFramework.Integrations.Excel.Editor
                 ExcelAuthoring.ScriptableObjectToExcel(values, path);
             }
         }
-        /// <summary>为非空计划创建独立预览窗口，窗口停用时释放仍待处理的计划。</summary>
-        /// <param name="plan">交由窗口持有的一次性导入计划。</param>
-        /// <returns>已显示的窗口，可在其上订阅成功应用事件。</returns>
+        /// <summary>创建独立预览窗口并交给窗口管理计划，停用时自动取消未提交的计划。</summary>
+        /// <param name="plan">一次性导入计划，显示失败时也会尝试释放。</param>
+        /// <returns>已显示的窗口，可订阅其 Applied 事件。</returns>
+        /// <exception cref="ArgumentNullException">导入计划为 null。</exception>
         public static ExcelPreviewWindow ShowPreview(ExcelImportPlan plan) => ShowPreviewWithContext(plan, null, null);
 
         internal static ExcelPreviewWindow ShowPreviewWithContext(ExcelImportPlan plan, string sourcePath, string targetAssetPath)
@@ -141,10 +147,13 @@ namespace YLFramework.Integrations.Excel.Editor
         private GUIStyle _textStyle;
         private bool _isDarkSkin;
 
-        /// <summary>窗口当前持有的计划；脚本重载后可能为空。</summary>
+        /// <summary>窗口持有的当前计划，供外部查看结果。脚本重载后可能为 null，不要另行提交或释放。</summary>
         public ExcelImportPlan Plan => _plan;
-        /// <summary>窗口确认提交且计划结果为 Applied 后同步触发的通知。</summary>
-        /// <remarks>暂存清理失败时仍通知并保留错误窗口。订阅者异常不回滚已提交结果。</remarks>
+        /// <summary>窗口提交得到 Applied 后按订阅顺序同步通知，关闭窗口前触发。</summary>
+        /// <remarks>
+        /// <para>暂存清理失败时仍通知一次并保留错误窗口。监听抛错会中断后续通知，不撤销已提交的变更。</para>
+        /// <para>此时计划已终结，不会再次执行写入。提前停止监听时使用 -= 解除订阅。</para>
+        /// </remarks>
         public event Action Applied;
 
         private int ErrorCount => (_errors?.Count ?? 0) + (_applyError == null ? 0 : 1);
@@ -243,6 +252,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 message += $"\n\n其中 {_selection.DeleteCount} 项将被删除。";
             }
 
+            // 对话框返回时只允许提交被确认的那一份计划，不能将确认沿用到新预览。
             if (EditorUtility.DisplayDialog("确认应用全部变更", message, "应用全部变更", "取消") &&
                 ReferenceEquals(pending, _plan))
             {
@@ -258,6 +268,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 return;
             }
 
+            // 以提交结果决定是否通知，以清理错误决定是否保留窗口。清理失败不能让用户重复执行已经落盘的导入。
             var result = ExcelPreviewCommit.Apply(_plan, out _applyError);
             if (result == ExcelCommitResult.Applied)
             {
@@ -379,6 +390,7 @@ namespace YLFramework.Integrations.Excel.Editor
             }
         }
 
+        // 这里只退出写入确认，保留当前计划供继续核对。放弃预览或更改设置才会取消计划。
         private void CancelExportConfirmation() => _isConfirmingExport = false;
 
         private string GetStatus()
@@ -483,6 +495,7 @@ namespace YLFramework.Integrations.Excel.Editor
             _previewDestination = _destinationPath;
             _preview = ExcelAuthoring.PreviewJson(_previewWorkbook, _previewDestination,
                 _excludedPrefix, _sheet.Length == 0 ? null : _sheet);
+            // JSON 后端按输出文件生成差异，最多一项。无差异仍可能有可提交的写入计划。
             _change = _preview.Changes.Count == 0 ? null : _preview.Changes[0];
             if (_preview.CanCommit && _change != null)
             {

@@ -9,18 +9,18 @@ using UnityEditor;
 
 namespace YLFramework.Core
 {
-    /// <summary>Core 资源请求的观察状态；进入终态不等于结果已被领取。</summary>
+    /// <summary>Core 资源请求的当前状态。等待结束后仍需单独领取成功结果。</summary>
     public enum CoreResourceStatus
     {
-        /// <summary>当前消费者仍在等待结果。</summary>
+        /// <summary>本次请求仍在等待结果。</summary>
         Pending,
-        /// <summary>结果已准备好，可由该请求单次交割。</summary>
+        /// <summary>加载成功，调用方可通过 TakeResult 领取一次结果。</summary>
         Succeeded,
         /// <summary>加载失败，原因由请求的 Error 提供。</summary>
         Failed,
-        /// <summary>当前消费者已取消等待，不代表共享加载或场景副作用被撤销。</summary>
+        /// <summary>已取消本次等待。共享加载可能仍在进行，已经发生的场景变化也可能保留。</summary>
         Canceled,
-        /// <summary>在途请求因后端会话失效而结束。</summary>
+        /// <summary>请求完成前资源服务会话已失效。</summary>
         Invalidated
     }
     /// <summary>Core 可识别的资源失败类别，不暴露具体后端的错误枚举。</summary>
@@ -28,9 +28,9 @@ namespace YLFramework.Core
     {
         /// <summary>资源地址未在指定项目中找到；View 搜索可继续尝试下一项目。</summary>
         Missing,
-        /// <summary>操作仍在途，当前入口不能立即交付结果。</summary>
+        /// <summary>操作尚未完成，当前入口无法立即返回结果。</summary>
         InProgress,
-        /// <summary>资源存在加载失败；View 搜索允许继续尝试下一项目。</summary>
+        /// <summary>加载资源失败。命名 View 和 Panel 可继续查找备用项目。</summary>
         LoadFailed,
         /// <summary>项目、地址或调用参数不符合后端要求。</summary>
         InvalidInput,
@@ -38,7 +38,7 @@ namespace YLFramework.Core
         Unavailable
     }
 
-    /// <summary>Core 消费失败分类；InnerException 保留实际后端 cause，不导入具体 Systems 类型。</summary>
+    /// <summary>供 Core 消费方判断如何处理的资源异常，InnerException 保留提供方传入的底层原因。</summary>
     public sealed class CoreResourceException : Exception
     {
         /// <summary>供 Core 决定是否继续资源项目搜索的失败类别。</summary>
@@ -53,9 +53,9 @@ namespace YLFramework.Core
         public CoreResourceException(CoreResourceError kind, string message, Exception cause = null) : base(message, cause) => Kind = kind;
     }
 
-    /// <summary>消费方窄请求合同。yield 只观察；TakeResult 单次交割，Dispose 不释放已交割结果。</summary>
-    /// <typeparam name="T">单次交割的结果类型；结果有独立释放责任时由领取方接管。</typeparam>
-    /// <remarks>派生实现须保持终态稳定并逐个隔离完成通知异常；协议按 Unity 主线程使用，不保证线程安全。</remarks>
+    /// <summary>在 Unity 主线程观察一次资源请求。协程等待不会领取结果，TakeResult 只能成功交付一次。</summary>
+    /// <typeparam name="T">请求交付的结果类型。若结果需要释放，领取后由调用方负责。</typeparam>
+    /// <remarks>请在 Unity 主线程使用。派生类须保留请求的最终状态，并分别处理每个完成回调抛出的异常。</remarks>
     public abstract class CoreResourceRequest<T> : CustomYieldInstruction, IDisposable
     {
         /// <summary>请求状态；结果被领取或请求被释放后，既有终态保持不变。</summary>
@@ -80,22 +80,23 @@ namespace YLFramework.Core
         }
         /// <summary>仅在 Pending 时让协程继续等待，不领取结果或替调用方释放请求。</summary>
         public override bool keepWaiting => Status == CoreResourceStatus.Pending;
-        /// <summary>终态通知；终态后订阅立即回放，已释放后不允许新增订阅。</summary>
-        /// <remarks>订阅可能同步重入；各观察者异常分别报告，不改变结果状态或跳过其余观察者。</remarks>
+        /// <summary>请求结束时通知。结束后订阅会立即执行回调，请求释放后不能再订阅。</summary>
+        /// <remarks>订阅可能同步重入，回调收到原请求。完成前可用 -= 退订。各观察者异常分别报告，不改变结果或阻断后续通知。</remarks>
+        /// <exception cref="ObjectDisposedException">释放后尝试添加观察者。</exception>
         public abstract event Action<CoreResourceRequest<T>> Completed;
-        /// <summary>单次领取成功结果，并将其独立所有权转交给调用方。</summary>
+        /// <summary>领取一次成功结果。结果需要释放时，由领取方负责。</summary>
         /// <returns>该请求持有的成功结果。</returns>
         /// <exception cref="ObjectDisposedException">请求已释放。</exception>
         /// <exception cref="InvalidOperationException">请求尚未完成或结果已被领取。</exception>
         /// <exception cref="CoreResourceException">请求以失败、取消或失效状态结束。</exception>
         public abstract T TakeResult();
-        /// <summary>取消本消费者的在途等待；不撤销其他消费者，终态后调用不改变原状态。</summary>
+        /// <summary>停止本次等待，不影响其他调用方。请求已结束时不改变结果。</summary>
         public abstract void Cancel();
-        /// <summary>结束本请求并释放未领取结果；不释放已交割给调用方的结果。</summary>
+        /// <summary>结束请求并释放未领取的结果。已领取的结果仍由调用方管理。</summary>
         public abstract void Dispose();
     }
 
-    /// <summary>Core 借用 Prefab 并独立持有其租约；Rent 不消费 Prefab 租约，实例另有归还责任。</summary>
+    /// <summary>持有一份 Prefab 租约，可据此借出场景实例。实例和 Prefab 的租约须分别归还。</summary>
     public abstract class CorePrefabLease : IDisposable
     {
         /// <summary>有效租约内借读的 Prefab 资产；不可把资产当作可归还的场景实例。</summary>
@@ -121,29 +122,29 @@ namespace YLFramework.Core
             }
         }
 
-        /// <summary>借出一个实例，可由后端复用空闲对象；不消费当前 Prefab 租约。</summary>
+        /// <summary>从此 Prefab 借出一个实例，可复用空闲对象。借出后本租约仍有效。</summary>
         /// <param name="parent">实例父节点；非空时以其所在场景为准。</param>
         /// <param name="scene">无父节点时使用的已加载目标场景。</param>
         /// <returns>由调用方负责 Return 或 Discard 的独立实例租约。</returns>
         public abstract CoreInstanceLease Rent(Transform parent, Scene scene);
-        /// <summary>释放本租约的 Prefab 持有责任，不代替已借出实例的归还。</summary>
+        /// <summary>释放当前持有的 Prefab 引用，已借出的实例仍须分别归还。</summary>
         public abstract void Dispose();
     }
 
-    /// <summary>Core 实例 checkout；正常 Return、损坏 Discard。Dispose 等价 Return，不归还其他 checkout。</summary>
+    /// <summary>一次独立的实例借用。正常结束用 Return 或 Dispose，实例损坏时用 Discard。</summary>
     public abstract class CoreInstanceLease : IDisposable
     {
-        /// <summary>仅在本次 checkout 有效期间借读的场景实例。</summary>
+        /// <summary>仅在本次租约有效期间借读的场景实例。</summary>
         public abstract GameObject Instance
         {
             get;
         }
-        /// <summary>本次 checkout、实例对象与所属资源会话是否仍有效。</summary>
+        /// <summary>租约、实例对象与所属资源会话是否仍有效。</summary>
         public abstract bool IsValid
         {
             get;
         }
-        /// <summary>正常结束本次借用；由后端决定缓存或销毁，不归还后来取得的 checkout。</summary>
+        /// <summary>结束本次借用，由后端决定缓存或销毁，不影响后续借出的实例。</summary>
         public abstract void Return();
         /// <summary>将本次实例视为不可复用并交给后端清理，不放回可复用缓存。</summary>
         public abstract void Discard();
@@ -151,7 +152,7 @@ namespace YLFramework.Core
         public void Dispose() => Return();
     }
 
-    /// <summary>本次真实 Scene 与副作用观察值；不拥有 Scene 卸载权，不随 Module.Close 隐式卸载。</summary>
+    /// <summary>记录实际加载的场景及是否观察到加载副作用。关闭模块不会自动卸载此场景。</summary>
     public readonly struct CoreSceneResult
     {
         /// <summary>本次加载返回的真实 Scene，不按名称重新查找或隐式卸载。</summary>
@@ -164,7 +165,7 @@ namespace YLFramework.Core
         {
             get;
         }
-        /// <summary>保存场景身份与本次操作的副作用观察值。</summary>
+        /// <summary>记录实际场景和本次加载是否已影响场景状态。</summary>
         /// <param name="scene">加载后实际返回的场景。</param>
         /// <param name="hasSceneSideEffects">是否已观察到场景加载副作用。</param>
         public CoreSceneResult(Scene scene, bool hasSceneSideEffects)
@@ -174,8 +175,8 @@ namespace YLFramework.Core
         }
     }
 
-    /// <summary>仅覆盖 Core 文本、prefab/实例和场景消费。命名操作必须显式绑定后端。</summary>
-    /// <remarks>项目标识与地址交由后端解析；按 Unity 主线程协议使用，接口不提供默认实现或线程安全保证。</remarks>
+    /// <summary>为 Core 提供配置文本、命名 Prefab 和场景加载。直接使用 Prefab 打开窗口或加载 View 无需此服务。</summary>
+    /// <remarks>由应用通过 CoreResourceAccess 绑定。在 Unity 主线程使用，提供方负责解析项目标识和项目内地址。</remarks>
     public interface ICoreResourceProvider
     {
         /// <summary>读取文本值，不向 Core 交付 TextAsset 或其资产租约。</summary>
@@ -188,7 +189,7 @@ namespace YLFramework.Core
         /// <param name="address">该项目内的 Prefab 地址。</param>
         /// <returns>由调用方独立释放的 Prefab 租约。</returns>
         CorePrefabLease AcquirePrefab(string projectId, string address);
-        /// <summary>异步取得 Prefab 租约；请求释放与结果租约释放是两项独立责任。</summary>
+        /// <summary>异步取得 Prefab 租约。领取结果后，请分别释放请求和取得的租约。</summary>
         /// <param name="projectId">正式资源项目标识。</param>
         /// <param name="address">该项目内的 Prefab 地址。</param>
         /// <returns>单次交割 Prefab 租约的请求；未领取的结果随请求释放。</returns>
@@ -239,6 +240,7 @@ namespace YLFramework.Core
             return true;
         }
 
+        // 仅资源缺失和加载失败允许查下一个项目。资源尚未就绪时必须保留原选择，不能改用已缓存的备用资源。
         internal void Resolve(Action validate = null)
         {
             CoreResourceAccess.RequireProvider(_provider);
@@ -296,6 +298,7 @@ namespace YLFramework.Core
 
                 if (status == CoreResourceStatus.Succeeded)
                 {
+                    // 先领取再释放请求。成功交付的来源租约由查找对象持有，直到调用方接走或查找对象释放。
                     Lease = _pending.TakeResult() ?? throw new InvalidOperationException("The Prefab lease is null.");
                     ReleaseRequest(null);
                     validate();
@@ -393,7 +396,7 @@ namespace YLFramework.Core
             _provider = value ?? throw new ArgumentNullException(nameof(value));
         }
 
-        /// <summary>旧 owner 解绑不覆盖后来显式绑定的 provider。</summary>
+        /// <summary>仅当指定后端仍是当前绑定时解绑，避免旧服务退出时移除后来的绑定。</summary>
         /// <param name="value">尝试解除绑定的后端实例，按引用身份匹配。</param>
         /// <returns>当前绑定恰为该实例且已清空时为 true；null 或非当前后端返回 false。</returns>
         /// <remarks>只清空绑定槽，不释放后端、请求、资产租约或场景。</remarks>

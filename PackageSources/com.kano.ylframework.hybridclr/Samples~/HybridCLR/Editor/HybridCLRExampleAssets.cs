@@ -9,14 +9,21 @@ using YLFramework.Integrations.HybridCLR.Editor;
 
 namespace YLFramework.Samples.HybridCLR.Editor
 {
-    /// <summary>仅供 Editor 显式创建隔离接入样例的作者工具，不在运行时或打开窗口时自动执行。</summary>
+    /// <summary>为 HybridCLR 示例创建构建配置、消息和带热更脚本的预制体，并将样例内容登记到 Addressables。</summary>
     public static class HybridCLRExampleAssets
     {
-        /// <summary>只创建一个全新自有样例目录；不配置官方热更名单、切换后端或保存场景。</summary>
-        /// <param name="assetDirectory">父文件夹已存在、目标尚不存在的 Assets 相对目录。</param>
-        /// <param name="persistentBaselineDirectory">写入 Profile 的持久基线目录，后续构建另行检查边界和归属。</param>
-        /// <returns>已保存并关联代码、配置和真实热更 Prefab 的样例 Profile。</returns>
-        /// <remarks>调用前须已加载 Entry 样例程序集；官方热更登记及原生环境仍由接收工程显式准备。</remarks>
+        /// <summary>在新目录下生成示例资产和 Windows 64 位构建配置，保留项目当前的 Player 后端和热更程序集名单。</summary>
+        /// <param name="assetDirectory">Assets 下尚不存在的新目录，父目录须已导入，路径使用正斜杠。</param>
+        /// <param name="persistentBaselineDirectory">写入构建配置的持久基线目录，后续构建时另行检查。</param>
+        /// <param name="settings">已有的 Addressables 设置。方法会保存这份设置和样例分组。</param>
+        /// <param name="codeGroup">同一设置下的可写代码分组。只记录到配置，待构建时登记代码产物。</param>
+        /// <param name="sampleGroup">接收消息和预制体条目的可写分组，须属于同一份设置。</param>
+        /// <returns>已保存的配置，包含供宿主启动时使用的项目标识和兼容标识。</returns>
+        /// <remarks>先导入并编译样例的 Entry 程序集。Undo 只记录设置和样例分组，失败时可能已有文件写入。</remarks>
+        /// <exception cref="ArgumentException">目录格式或分组归属不符合要求，或目标已存在。</exception>
+        /// <exception cref="DirectoryNotFoundException">上级目录不是有效的项目文件夹。</exception>
+        /// <exception cref="InvalidOperationException">编辑器正在运行、编译或导入，或找不到唯一的样例入口程序集。</exception>
+        /// <exception cref="IOException">写入示例资源或保存预制体失败。</exception>
         public static HybridCLRBuildProfile Create(string assetDirectory, string persistentBaselineDirectory,
             AddressableAssetSettings settings, AddressableAssetGroup codeGroup, AddressableAssetGroup sampleGroup)
         {
@@ -49,6 +56,7 @@ namespace YLFramework.Samples.HybridCLR.Editor
             var textPath = assetDirectory + "/Data/message.json";
             File.WriteAllText(textPath, "[{\"Id\":1,\"Text\":\"YL Resource configuration\"}]");
             AssetDatabase.ImportAsset(textPath, ImportAssetOptions.ForceSynchronousImport);
+            // 用临时预览场景构造预制体。生成结束后销毁中间对象，避免将热更组件留在用户编辑的场景里。
             var preview = EditorSceneManager.NewPreviewScene();
             GameObject source = null;
             var prefabPath = assetDirectory + "/Data/HotView.prefab";

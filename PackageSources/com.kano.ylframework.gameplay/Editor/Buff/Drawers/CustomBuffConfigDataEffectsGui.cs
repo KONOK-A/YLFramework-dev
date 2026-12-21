@@ -14,6 +14,8 @@ namespace YLFramework.Editor.Buff
         private SerializedProperty _effects;
         private int _removeIndex = -1;
 
+        /// <summary>绘制可重排的效果引用列表，允许同一效果多次出现。移除关联不会删除效果资产。</summary>
+        /// <param name="effectsProperty">当前 Buff 定义保存的效果引用数组。</param>
         public override void OnPropertyGui(SerializedProperty effectsProperty)
         {
             if (_effects != effectsProperty)

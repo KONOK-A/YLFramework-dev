@@ -16,28 +16,37 @@ namespace YLFramework.Actions
         private float _duration = 1.0f;
         private float _currentSeconds = 0;
 
-        /// <summary>设置遮罩颜色，并返回当前动作。</summary>
+        /// <summary>设置启动时应用的遮罩颜色。</summary>
+        /// <param name="color">使用 RGB 分量，透明度由 FromAlpha 和 ToAlpha 单独控制。</param>
+        /// <returns>当前过渡动作，可继续配置。</returns>
         public ScreenTransitionFade Color(Color color)
         {
             _color = color;
             return this;
         }
 
-        /// <summary>设置起始透明度，并返回当前动作。</summary>
+        /// <summary>设置动作启动时立即写入的透明度。</summary>
+        /// <param name="alpha">通常取 0 到 1，0 表示透明，1 表示不透明。</param>
+        /// <returns>当前过渡动作，可继续配置。</returns>
         public ScreenTransitionFade FromAlpha(float alpha)
         {
             _fromAlpha = alpha;
             return this;
         }
 
-        /// <summary>设置目标透明度，并返回当前动作。</summary>
+        /// <summary>设置正常完成时的目标透明度。</summary>
+        /// <param name="alpha">通常取 0 到 1。取消时不强制应用该值。</param>
+        /// <returns>当前过渡动作，可继续配置。</returns>
         public ScreenTransitionFade ToAlpha(float alpha)
         {
             _toAlpha = alpha;
             return this;
         }
 
-        /// <summary>设置有限的过渡秒数；非正值在启动后的首次执行结束，非有限值抛 ArgumentOutOfRangeException。</summary>
+        /// <summary>设置过渡时长，按执行器提供的时间增量累计。</summary>
+        /// <param name="duration">有限的秒数。非正时在启动后的首次更新结束。</param>
+        /// <returns>当前过渡动作，可继续配置。</returns>
+        /// <exception cref="System.ArgumentOutOfRangeException">时长为 NaN 或无穷大。</exception>
         public ScreenTransitionFade Duration(float duration)
         {
             ActionKit.ValidateDuration(duration, nameof(duration));

@@ -6,15 +6,6 @@ namespace YLFramework.Editor.StateMachine
     /// <summary>将普通节点数据包装为 Unity 可选择对象，为节点 Inspector 提供当前配置与图引用。</summary>
     public class FsmStateInspectorHelper : ScriptableObjectSingleton<FsmStateInspectorHelper>
     {
-        //private static FSMStateInspectorHelper _instance;
-        //public static FSMStateInspectorHelper Instance {
-        //    get {
-        //        if (_instance == null) {
-        //            _instance = ScriptableObject.CreateInstance<FSMStateInspectorHelper>();
-        //        }
-        //        return _instance;
-        //    }
-        //}
 
         /// <summary>当前检查的节点；选择无效或清除时为 null。</summary>
         public FsmStateNodeData node;

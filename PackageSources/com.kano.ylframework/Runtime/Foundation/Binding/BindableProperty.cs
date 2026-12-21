@@ -54,29 +54,30 @@ namespace YLFramework.Binding
         /// <summary>
         /// 直接写入存储值，不触发任何回调，也不做相等比较；写入后的值作为后续比较的当前值。
         /// </summary>
+        /// <param name="value">下次比较使用的存储值，跳过变化通知及其附带的写回。</param>
         void SetValueWithoutCallback(T value);
 
         /// <summary>
         /// 值发生变化时写入并触发回调；返回是否实际发生变化（未变化时返回 false 且不通知）。
         /// </summary>
+        /// <param name="value">用于与当前存储值比较的候选值。</param>
+        /// <returns>发生变化并完成通知后返回 true，相等时返回 false。</returns>
         bool TrySetValue(T value);
 
         /// <summary>
-        /// 不改变存储值，强制按当前值触发一次变化回调（适用于值对象被原地修改后）。
+        /// 主动按当前值通知监听者，适用于引用不变但对象内部数据已经修改的情况。
         /// </summary>
         void ForceNotify();
     }
 
-    /// <summary>
-    /// 可绑定属性：把“值相等时静默、变化时通知”的常见需求封装为可直接替换字段的属性。
-    /// 相等判定默认使用静态 <see cref="Comparer"/>（常见 Unity 值类型已在进入 Play 时自动注册合适的比较器），
-    /// 也可通过 <see cref="WithComparer"/> 为单个实例覆盖；新值为 null 时只检查存储值是否为 null，其余情况交给比较器。
-    /// 可读写属性（<see cref="IBindableProperty{T}.Value"/>）不会重复通知未变化的值；如需绕过比较请用
-    /// <see cref="ForceNotify"/> 或 <see cref="SetValueWithoutCallback"/>。
-    /// 该类型可通过 <see cref="Allocate"/> / <see cref="Recycle"/> 从池中复用，复用时会清空监听、比较器与值。
-    /// 非线程安全。
-    /// </summary>
-    /// <typeparam name="T">属性值类型。</typeparam>
+    /// <summary>保存可订阅的值。写入不同的值时，先更新存储，再同步通知监听者。</summary>
+    /// <typeparam name="T">属性保存并传给监听者的数据类型，可以是值类型或引用类型。</typeparam>
+    /// <remarks>
+    /// 用 <see cref="WithComparer"/> 为单个实例指定比较器，否则使用本类型的 <see cref="Comparer"/>。
+    /// 写入 null 时直接检查存储值是否为 null。
+    /// <para>修改了引用对象的内部数据时可调用 <see cref="ForceNotify"/>。需要静默写入时使用 <see cref="SetValueWithoutCallback"/>。</para>
+    /// <para>请串行访问。仅将 <see cref="Allocate"/> 借出的实例交给 <see cref="Recycle"/>，归还时会清除监听、实例比较器和值。</para>
+    /// </remarks>
     public class BindableProperty<T> : IBindableProperty<T>, IEasyEvent, IPoolBorrower<BindableProperty<T>>
     {
         PoolOrigin<BindableProperty<T>> IPoolBorrower<BindableProperty<T>>.Origin
@@ -101,11 +102,9 @@ namespace YLFramework.Binding
             StoredValue = defaultValue;
         }
 
-        /// <summary>
-        /// 静态默认比较器：实例比较器未设置时使用，判断新旧值是否相等以决定是否触发通知。
-        /// 默认使用 <c>a.Equals(b)</c>，常见值类型会在每次进入 Play 时被自动替换为更合适的比较器（见 ComparerAutoRegister）。
-        /// 运行时可直接覆盖；请勿设为 null，否则比较非 null 值时会在调用处抛出 NullReferenceException。
-        /// </summary>
+        /// <summary>同一属性值类型共享的相等比较器，未指定实例比较器时生效。</summary>
+        /// <remarks>初始实现对候选值调用 Equals。进入 Play 会重设常见类型的比较器，例如 float 使用 Mathf.Approximately。
+        /// 不要设为 null，否则在未设置实例比较器时写入非 null 值会引发 <see cref="NullReferenceException"/>。</remarks>
         public static Func<T, T, bool> Comparer { get; set; } = (a, b) => a.Equals(b);
 
         /// <summary>
@@ -134,11 +133,14 @@ namespace YLFramework.Binding
         /// <summary>
         /// 写入存储值（默认直接覆盖，不触发通知）；派生类可扩展写入行为。
         /// </summary>
+        /// <param name="value">通过比较的候选值，或静默写入时直接提供的值。</param>
+        /// <remarks>需要保留默认存储时调用基类实现。正常写入由调用方在此方法返回后发出通知。</remarks>
         protected virtual void SetValue(T value) => StoredValue = value;
 
         /// <summary>
         /// 读取存储值（默认直接返回内部字段）；派生类可扩展取值来源。
         /// </summary>
+        /// <returns>对外读取和通知使用的值，默认取自 <see cref="StoredValue"/>。</returns>
         protected virtual T GetValue() => StoredValue;
 
         /// <summary>
@@ -151,7 +153,7 @@ namespace YLFramework.Binding
         }
 
         /// <summary>
-        /// 设置值并在真的发生变化时触发回调，返回是否发生变化。
+        /// 按当前比较规则检查候选值，仅在值发生变化时写入并通知。
         /// </summary>
         /// <param name="value">参与相等比较的候选值。</param>
         /// <returns>未变化时返回 false；写入并完成通知后返回 true。</returns>
@@ -169,17 +171,16 @@ namespace YLFramework.Binding
         }
 
         /// <summary>
-        /// 不改变值，强制按当前值触发一次回调（适用于值对象被原地修改后）
+        /// 不做相等比较，直接用当前值通知监听者。无需重新赋值。
         /// </summary>
         public virtual void ForceNotify() => OnValueChange();
 
         // 映射属性需要在用户比较器返回后复核绑定，再决定是否写入。
         internal bool WouldChange(T value) => !IsSameValue(value);
 
-        /// <summary>
-        /// 比较候选值与当前存储值；派生属性可适配首次赋值或外部值的通知策略。
-        /// value 为 null 时直接按引用相等判断（null 与 null 相同，null 与非 null 不同）。
-        /// </summary>
+        /// <summary>判断候选值是否等于存储值。默认对 null 候选直接判空，其他候选交给当前比较器。</summary>
+        /// <param name="value">即将写入的候选值，作为比较器的第一个参数。</param>
+        /// <returns>返回 true 会同时跳过写入和通知。重写时可调用基类实现沿用默认规则。</returns>
         protected virtual bool IsSameValue(T value)
         {
             if (value == null)
@@ -193,6 +194,7 @@ namespace YLFramework.Binding
         /// <summary>
         /// 直接设置值，不触发回调，也不做相等比较。
         /// </summary>
+        /// <inheritdoc cref="IBindableProperty{T}.SetValueWithoutCallback"/>
         public virtual void SetValueWithoutCallback(T value) => SetValue(value);
 
         #endregion
@@ -200,6 +202,7 @@ namespace YLFramework.Binding
         /// <summary>
         /// 返回当前值的字符串表示；值为 null 时返回空字符串。
         /// </summary>
+        /// <returns>当前值的显示文本，无值时为 <see cref="string.Empty"/>。</returns>
         public override string ToString() => Value?.ToString() ?? string.Empty;
 
 
@@ -261,7 +264,7 @@ namespace YLFramework.Binding
         }
 
         /// <summary>
-        /// 只监听一次值变化；用户回调执行前消费注册，嵌套通知不会重复执行。
+        /// 监听下一次值变化。在进入回调前注销，即使回调再次修改值也不会重复执行。
         /// </summary>
         /// <param name="onValueChanged">单次变化回调；为 null 时不产生实际监听。</param>
         /// <returns>本次注册的取消句柄；触发前取消应使用此句柄，而非按委托注销。</returns>
@@ -273,6 +276,7 @@ namespace YLFramework.Binding
         /// <summary>
         /// 移除最后一个匹配的普通委托子序列；未注册时为空操作，单次监听须通过其句柄取消。
         /// </summary>
+        /// <param name="onValueChanged">要移除的普通监听。传入 null 无效果。</param>
         public virtual void Unregister(Action<T> onValueChanged)
         {
             _onValueChanged.Unregister(onValueChanged);
@@ -284,6 +288,7 @@ namespace YLFramework.Binding
         /// 从对象池分配一个实例；池首次使用时自动初始化（容量 50、预热 1）。
         /// 分配出的实例带 default 值且没有监听。
         /// </summary>
+        /// <returns>由调用方管理的属性。用完归还原池，之后不得继续使用原引用。</returns>
         public static BindableProperty<T> Allocate()
         {
             EnsurePoolInitialized();
@@ -294,6 +299,8 @@ namespace YLFramework.Binding
         /// 归还原借出池，清空监听、比较器并重置值。原池关闭后只清理，不创建新池。
         /// 外部构造的对象不可归还。
         /// </summary>
+        /// <param name="property">本次从池中取得的实例。为 null 时忽略。</param>
+        /// <exception cref="InvalidOperationException">传入自行构造的实例，或尝试绕过租约归还。</exception>
         public static void Recycle(BindableProperty<T> property)
         {
             SafeObjectPool<BindableProperty<T>>.RecycleOriginal(property);
@@ -314,6 +321,7 @@ namespace YLFramework.Binding
         /// 池回收时调用：终结旧通知代次、清空监听与实例比较器并重置值；保留自有事件，不将其归池。
         /// 直接调用不会入池，入池应使用 <see cref="Recycle"/>。
         /// </summary>
+        /// <remarks>派生类应调用基类清理，避免把旧通知或比较规则带到下一次使用。</remarks>
         public virtual void OnRecycle()
         {
             _onValueChanged.ResetOwner();
@@ -322,7 +330,7 @@ namespace YLFramework.Binding
         }
 
         /// <summary>
-        /// 领域回收标记，由池维护；真实池身份不由此标记决定。
+        /// 池维护的回收标记，仅凭此值无法判断属性是否由某个池借出。
         /// </summary>
         public bool IsRecycled
         {
@@ -330,8 +338,9 @@ namespace YLFramework.Binding
         }
 
         /// <summary>
-        /// 实现 <see cref="IOfPool"/> 的回收入口，等价于 <see cref="Recycle"/>。
+        /// 将当前属性归还原借出池，等价于 <see cref="Recycle"/>。
         /// </summary>
+        /// <exception cref="InvalidOperationException">当前实例由调用方自行构造，或仍须通过租约归还。</exception>
         public void RecycleToCache()
         {
             Recycle(this);
@@ -340,11 +349,7 @@ namespace YLFramework.Binding
         #endregion
     }
 
-    /// <summary>
-    /// 在进入 Play 时为常见值类型注册默认比较器，使 BindableProperty&lt;T&gt; 的相等判定不依赖各类型 Equals 的默认实现
-    /// （例如 float 采用 Mathf.Approximately 近似比较，Color32/RangeInt 按字段比较）。
-    /// 关闭 Domain Reload 时每次进入 Play 都会重新执行，会覆盖运行时被替换的静态比较器。
-    /// </summary>
+    /// <summary>每次进入 Play 时重设常见类型的默认比较器，即使未启用域重载也会覆盖上次的静态配置。</summary>
     internal static class ComparerAutoRegister
     {
         /// <summary>在场景加载前重设常见值类型的静态比较器，不覆盖属性实例的专用比较器。</summary>

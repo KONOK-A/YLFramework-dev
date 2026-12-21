@@ -43,19 +43,16 @@ namespace YLFramework.Singletons
             }
         }
 
-        /// <summary>
-        /// 查找或创建 MonoBehaviour 单例。
-        /// 先按 InstanceID 升序扫描场景（可选包含未激活对象），取第一个未被排除的匹配实例；
-        /// 存在多个匹配时输出警告，但不会销毁其余实例（去重策略由 PersistentMonoSingleton / ReplaceableMonoSingleton 等子类决定）。
-        /// 场景中没有时按 MonoSingletonPathAttribute 指定的路径查找/创建，仍无则新建以类型名命名的 GameObject。
-        /// 非播放模式下默认返回 null（allowEditMode 为 true 时允许）；应用退出流程中不再创建。
-        /// </summary>
-        /// <param name="excludedInstance">需要跳过的实例（例如同帧内刚被 Dispose、尚未实际销毁的对象）。</param>
-        /// <param name="allowEditMode">非播放模式下是否允许查找/创建。</param>
-        /// <param name="includeInactive">查找时是否包含未激活对象。</param>
-        /// <param name="persistent">采用/创建顶级实例时是否 DontDestroyOnLoad。</param>
-        /// <param name="onCreated">未采用场景候选而走路径或新建流程后调用的回调；路径复用已有组件时也会调用。</param>
-        /// <param name="isExcluded">自定义排除判定，返回 true 的实例会被跳过。</param>
+        /// <summary>选取场景中未被排除的首个匹配组件，没有匹配时按路径特性或类型名创建宿主。</summary>
+        /// <typeparam name="T">实现 ISingleton 的 MonoBehaviour 类型。</typeparam>
+        /// <param name="excludedInstance">场景扫描时跳过的单个实例。</param>
+        /// <param name="allowEditMode">是否允许在编辑模式查找或创建。</param>
+        /// <param name="includeInactive">场景扫描是否包含未激活对象。</param>
+        /// <param name="persistent">播放中是否将选中的根对象设为常驻。路径特性也能指定常驻。</param>
+        /// <param name="onCreated">未采用场景候选时，在初始化前执行。路径复用已有组件时也会调用。</param>
+        /// <param name="isExcluded">同时用于场景扫描和路径复用的排除条件。返回 true 时不采用该实例。</param>
+        /// <returns>完成初始化的实例。非组件类型、未获允许的编辑模式或播放退出期间返回 null。</returns>
+        /// <remarks>按 InstanceID 升序选择场景候选。多个匹配时只发出警告，不销毁多余实例。</remarks>
         public static T CreateMonoSingleton<T>(T excludedInstance = null, bool allowEditMode = false,
             bool includeInactive = false, bool persistent = false, Action<T> onCreated = null,
             Predicate<T> isExcluded = null) where T : class, ISingleton

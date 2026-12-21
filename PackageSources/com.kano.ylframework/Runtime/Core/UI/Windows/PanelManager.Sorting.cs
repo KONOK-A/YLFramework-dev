@@ -387,6 +387,7 @@ namespace YLFramework.Core
                 SyncLateSubscription();
             }
 
+            // 输入和 Canvas 回调可能已触发新一轮排序。旧通知只交给仍匹配的会话，准备中的自身错误才参与回滚。
             foreach (var pair in sorting)
             {
                 if (pair.Key.Panel != preparing && IsCurrent(pair.Key) && pair.Key.Order == pair.Value)

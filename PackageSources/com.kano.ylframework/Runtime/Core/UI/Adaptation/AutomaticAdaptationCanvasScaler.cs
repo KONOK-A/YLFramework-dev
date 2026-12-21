@@ -18,7 +18,8 @@ namespace YLFramework.Core
         private Canvas _canvas;
         private string _lastError;
 
-        /// <summary>设计参考分辨率；修改后立即刷新。</summary>
+        /// <summary>设计参考分辨率，宽高均须为有限正数。赋值后立即尝试刷新。</summary>
+        /// <exception cref="ArgumentException">传入非法分辨率。</exception>
         public Vector2 ReferenceResolution
         {
             get
@@ -36,7 +37,8 @@ namespace YLFramework.Core
             set => Configure(ReferenceResolution, value, ManualMatch);
         }
 
-        /// <summary>手动宽高匹配值，范围为 0 到 1。</summary>
+        /// <summary>手动匹配权重，0 匹配宽度，1 匹配高度。自动匹配时仍保留此值。</summary>
+        /// <exception cref="ArgumentException">数值不在 0 到 1 之间或为 NaN。</exception>
         public float ManualMatch
         {
             get
@@ -48,6 +50,11 @@ namespace YLFramework.Core
         }
 
         /// <summary>一次提交根的适配配置；非法参数不会改变已有配置。</summary>
+        /// <param name="referenceResolution">设计画布的像素宽高，均须为有限正数。</param>
+        /// <param name="automaticMatch">为 true 时，显示区域比设计画布宽则匹配高度，否则匹配宽度。</param>
+        /// <param name="manualMatch">关闭自动匹配时使用的宽高权重。即使自动匹配也须在 0 到 1 之间。</param>
+        /// <remarks>通过参数校验后保存配置并尝试刷新。组件缺失等刷新失败不会撤销已保存的配置。</remarks>
+        /// <exception cref="ArgumentException">参考分辨率或手动权重无效。</exception>
         public void Configure(Vector2 referenceResolution, bool automaticMatch, float manualMatch)
         {
             if (!IsPositiveFinite(referenceResolution))
@@ -67,6 +74,7 @@ namespace YLFramework.Core
         }
 
         /// <summary>重新应用配置；依赖或尺寸无效时报告一次错误并返回 false。</summary>
+        /// <returns>缩放器已采用目标配置时为 true，缺少依赖或尺寸、权重无效时为 false。</returns>
         public bool Refresh()
         {
             AdoptExistingConfiguration();
@@ -150,11 +158,9 @@ namespace YLFramework.Core
 
         /// <summary>唤醒时承接旧资源配置，不强制切换缩放模式。</summary>
         private void Awake() => AdoptExistingConfiguration();
-        /// <summary>重新启用时立即应用当前适配配置。</summary>
         private void OnEnable() => Refresh();
         /// <summary>持续响应显示尺寸或 Inspector 配置变化，编辑模式也沿用同一刷新入口。</summary>
         private void Update() => Refresh();
-        /// <summary>组件启用期间在矩形尺寸变化后重新计算宽高匹配。</summary>
         private void OnRectTransformDimensionsChange()
         {
             if (isActiveAndEnabled)

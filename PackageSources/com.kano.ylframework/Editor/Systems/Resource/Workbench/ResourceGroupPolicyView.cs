@@ -339,6 +339,7 @@ namespace YLFramework.Editor.Resource
 
             void Refresh()
             {
+                // 仅在没有待应用改动时自动重读。已有草稿过期时保留用户输入，由 RefreshControls 禁止提交。
                 if (draft == null || (!draft.HasChanges && !draft.IsCurrent()))
                 {
                     Render();
@@ -444,6 +445,7 @@ namespace YLFramework.Editor.Resource
                     return;
                 }
 
+                // 保存只处理已应用且列在预览中的资产。表单中尚未应用的选项仍由草稿持有。
                 var result = ResourceConfigurationSave.Save(savePreview);
                 var messages = result.Saved.Select(path => "已保存分组策略 · " + path).Concat(result.Blocked).ToArray();
                 RefreshControls();

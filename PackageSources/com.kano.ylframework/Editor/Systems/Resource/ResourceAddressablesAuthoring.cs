@@ -14,6 +14,8 @@ using UnityEngine;
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.ResourceManagement.ResourceProviders;
 #endif
+using YLFramework.Editor.Common;
+using YLFramework.Resource;
 using BuildUtility = UnityEditor.AddressableAssets.Build.BuildUtility;
 
 namespace YLFramework.Editor.Resource
@@ -22,9 +24,9 @@ namespace YLFramework.Editor.Resource
     /// <remarks>检查不写入资产或 .meta，也不主动标记资产为脏；官方枚举可刷新内存中的 IsFolder 和 SubAssets 等缓存。</remarks>
     public static class ResourceAddressablesAuthoring
     {
-        /// <summary>检查受控启动更新及单资产键的必要前置；返回可定位的错误，不自动修复配置。</summary>
-        /// <param name="settings">应用明确提供的官方配置；为空时仅报告缺失。</param>
-        /// <returns>当前配置的错误快照；没有错误时为空数组。</returns>
+        /// <summary>检查手动控制目录更新的启动设置，以及支持的分组实际发布的资源键是否有冲突。</summary>
+        /// <param name="settings">要检查的 Addressables 设置。未提供时只报告缺少设置，不创建默认配置。</param>
+        /// <returns>阻断错误的快照，不含警告。空数组仅表示本次检查未发现错误，不保证实际构建一定成功。</returns>
         public static string[] Validate(AddressableAssetSettings settings) => Inspect(settings, validateStartup: true).Errors.ToArray();
 
 #if YL_ADDRESSABLES_5
@@ -299,6 +301,7 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
+            // 地址和 GUID 应唯一，标签和文件夹键允许共享。等所有分组收集完，再查两类键是否会让一次单资源查询命中多个对象。
             foreach (var (key, members) in sharedKeys)
             {
                 if (!singleKeys.TryGetValue(key, out var single))
@@ -419,6 +422,7 @@ namespace YLFramework.Editor.Resource
             ResourceAuthoringTarget Locate(AddressableAssetEntry entry, string label = "定位条目", string field = null,
                 bool isBuiltIn = false)
             {
+                // 问题出在具体资产上，可编辑的登记却可能在上层文件夹或集合。工作台定位时需要同时保留两者的身份。
                 var source = entry.ParentEntry;
                 while (source?.ParentEntry != null)
                 {
@@ -435,7 +439,7 @@ namespace YLFramework.Editor.Resource
             locations.Clear();
             var provider = bundled ? typeof(BundledAssetProvider).FullName :
                 entry.IsScene ? string.Empty : typeof(LegacyResourcesProvider).FullName;
-            // Probe runtime types without building. CreateKeyList can prune invalid labels shared with the source entry.
+            // 只探测运行时类型，禁用标签输出。否则 CreateKeyList 可能清理与源条目共享的失效标签。
             entry.CreateCatalogEntries(locations, bundled, provider, null, null, null, providerTypes,
                 includeAddress: true, includeGUID: false, includeLabels: false, assetsInBundle: null);
             return locations.Any(location => queryType.IsAssignableFrom(location.ResourceType));
@@ -618,6 +622,7 @@ namespace YLFramework.Editor.Resource
 
                 foreach (var path in ReadFiles(root))
                 {
+                    // 显式条目、已单独登记的子目录和构建场景各有自己的归属，不能再随上级文件夹发布一次。
                     if (!_scenePaths.Contains(path) && !HasExplicitAncestor(path, root))
                     {
                         var guid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets);
@@ -881,16 +886,74 @@ namespace YLFramework.Editor.Resource
             {
                 return false;
             }
-            // These Editor types have official runtime projections in both supported Addressables versions.
+            // 这些类型虽然定义在 Editor 程序集中，Addressables 构建时能将它们映射到运行时类型。
             return type == typeof(AnimatorController) || type == typeof(SceneAsset) ||
                 type.FullName == "UnityEditor.Audio.AudioMixerController" || type.FullName == "UnityEditor.Audio.AudioMixerGroupController" ||
                 (!type.Assembly.IsDefined(typeof(AssemblyIsEditorAssembly), true) && !BuildUtility.IsEditorAssembly(type.Assembly));
         }
 
-        /// <summary>从官方配置查找唯一主资产；缺失或歧义时拒绝，不以第一项作为静默回退。</summary>
-        /// <param name="settings">应用明确提供的官方配置。</param>
-        /// <param name="key">区分大小写的官方 address 或资产 GUID。</param>
-        /// <returns>对应官方条目，只借读，不更改配置。</returns>
+        private static (string SettingsGuid, Hash128 Revision, Dictionary<string, string> Guids) _previewIndex;
+
+        [InitializeOnLoadMethod]
+        private static void InstallIconPreview()
+        {
+            EditorAssetTool.PreviewResolver ??= ResolveIcon;
+            // 文件夹成员可能随导入、移动或删除而变化，即使 Addressables 设置本身没有编辑过。
+            EditorApplication.projectChanged += ClearPreviewIndex;
+            Undo.undoRedoPerformed += ClearPreviewIndex;
+        }
+
+        private static void ClearPreviewIndex() => _previewIndex = default;
+
+        private static UnityEngine.Object ResolveIcon(string projectId, string address)
+        {
+            var key = new ResourceAddress(projectId, address).ToKey();
+            var settingsGuid = ResourcePlayModeScripts.ReadProjectDefaultGuid();
+            var path = string.IsNullOrEmpty(settingsGuid) ? null : AssetDatabase.GUIDToAssetPath(settingsGuid);
+            var settings = string.IsNullOrEmpty(path)
+                ? null
+                : AssetDatabase.LoadAssetAtPath<AddressableAssetSettings>(path);
+            if (!settings)
+            {
+                throw new InvalidOperationException("请先指定工程默认的 Addressables 设置。");
+            }
+
+            // 列表每次重绘都逐行取图。仅在索引失效时展开文件夹，缓存 GUID，不持有资产或缩略图。
+            var revision = settings.currentHash;
+            if (_previewIndex.SettingsGuid != settingsGuid || _previewIndex.Revision != revision)
+            {
+                var guids = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var entry in ReadOwnedEntries(settings))
+                {
+                    if (string.IsNullOrEmpty(entry.address))
+                    {
+                        continue;
+                    }
+                    if (!guids.TryAdd(entry.address, entry.guid) && guids[entry.address] != entry.guid)
+                    {
+                        guids[entry.address] = null;
+                    }
+                }
+                _previewIndex = (settingsGuid, revision, guids);
+            }
+
+            if (!_previewIndex.Guids.TryGetValue(key, out var guid))
+            {
+                throw new InvalidOperationException($"未找到与资源地址「{key}」匹配的 Addressables 条目。");
+            }
+            if (guid == null)
+            {
+                throw new InvalidOperationException($"资源地址「{key}」对应多个 Addressables 条目。");
+            }
+            return AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(guid));
+        }
+
+        /// <summary>按地址或 GUID 在所选设置中查找唯一资产条目，包括从文件夹等来源继承的条目。</summary>
+        /// <param name="settings">仅在归属于该设置的分组中查找。</param>
+        /// <param name="key">区分大小写的完整地址或 GUID，不按标签查找。</param>
+        /// <returns>匹配的条目，继承项可能为临时对象。仅供读取，找到登记不代表其地址已发布到 Catalog。</returns>
+        /// <exception cref="ArgumentException">设置不可用，或键为 null、空串或纯空白。</exception>
+        /// <exception cref="InvalidOperationException">没有匹配项，或同一个键匹配到多个不同 GUID。</exception>
         public static AddressableAssetEntry FindUniqueEntry(AddressableAssetSettings settings, string key)
         {
             if (!settings || string.IsNullOrWhiteSpace(key))

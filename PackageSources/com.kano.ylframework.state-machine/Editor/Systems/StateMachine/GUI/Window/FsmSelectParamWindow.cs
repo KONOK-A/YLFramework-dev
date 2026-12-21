@@ -22,16 +22,13 @@ namespace YLFramework.Editor.StateMachine
         private FsmConditionData _condition;
         private RuntimeFsmController _controller;
 
-        // 搜索框
         private SearchField _searchField;
         private Rect _searchRect;
         const float SearchHeight = 25f;
 
-        // 标签
         private Rect _labelRect;
         const float LabelHeight = 30f;
 
-        // 参数列表
         private FsmParamListTree _paramTree;
         private TreeViewState _paramState;
         private Rect _paramRect;
@@ -74,7 +71,6 @@ namespace YLFramework.Editor.StateMachine
                 _paramTree.Reload();
             }
 
-            // 搜索框
             if (_searchField == null)
             {
                 _searchField = new SearchField();
@@ -82,11 +78,9 @@ namespace YLFramework.Editor.StateMachine
             _searchRect.Set(rect.x + 5, rect.y + 5, rect.width - 10, SearchHeight);
             _paramTree.searchString = _searchField.OnGUI(_searchRect, _paramTree.searchString);
 
-            // 标签
             _labelRect.Set(rect.x, rect.y + SearchHeight, rect.width, LabelHeight);
             EditorGUI.LabelField(_labelRect, _condition.parameterName, GUI.skin.GetStyle("AC BoldHeader"));
 
-            // 参数列表
 
 
             _paramRect.Set(rect.x, rect.y + SearchHeight + LabelHeight - 5, rect.width, rect.height - SearchHeight - LabelHeight);

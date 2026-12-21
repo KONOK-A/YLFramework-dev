@@ -39,7 +39,7 @@ namespace YLFramework.Audio
         public AudioClip clip;
         /// <summary>Resource 模式的逻辑地址；ExternalProvider 模式为该后端的完整 key。</summary>
         public string key;
-        /// <summary>Resource 模式的稳定资源项目身份，不从旧 BundleName 或外部项目名称推断。</summary>
+        /// <summary>Resource 模式使用的资源项目标识，与 key 共同定位音频。</summary>
         public string projectId;
         /// <summary>Weighted 模式的有限非负相对权重；0 排除，Uniform 忽略。</summary>
         public float weight = 1f;
@@ -65,7 +65,7 @@ namespace YLFramework.Audio
         {
             get;
         }
-        /// <summary>命名资源身份快照；直接模式为 default。</summary>
+        /// <summary>按键加载时使用的完整地址。直接使用 Clip 时为 default。</summary>
         public AudioClipAddress Address
         {
             get;
@@ -93,6 +93,7 @@ namespace YLFramework.Audio
         /// <param name="groupName">区分大小写的素材组名，不是播放控制通道名。</param>
         /// <param name="selection">成功时的定位快照；失败时为默认值。</param>
         /// <param name="externalProvider">仅供 ExternalProvider 条目使用的显式后端。</param>
+        /// <returns>选到直接 Clip 或可用于提交的命名地址时为 true，不保证资源加载成功。没有有效候选或整组无效时为 false。</returns>
         public bool TrySelect(string groupName, out AudioClipSelection selection, IAudioClipProvider externalProvider = null)
         {
             selection = default;

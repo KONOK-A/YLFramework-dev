@@ -104,7 +104,7 @@ Frequency 必须有限且大于零，每个引擎回调至多采样一次，不�
 | `Collider` | 本次选择的原始代表 Collider |
 | `Target` | 未分组时 Collider，分组时实际 attached body |
 | `Identity` / `ColliderInstanceId` | 缓存的身份与 Collider ID，供销毁后通知使用 |
-| `Point` | 相对 Detector 位置取得的代表 Collider 原生最近点，Vector3；二维 Z=0，三维保留 Z |
+| `Point` | 相对检测器世界位置取得的代表碰撞体最近点。二维 Z 为 0。三维盒、球、胶囊和凸网格使用 `Collider.ClosestPoint`，其他三维类型使用 `bounds.ClosestPoint` 近似，结果可能不在真实形状上。 |
 
 Point 不是法线、穿透深度或连续接触解算。Enter/Stay 更新 Point，Exit 使用最后已提交 Point，即使目标已经销毁。
 

@@ -8,7 +8,7 @@ namespace YLFramework.Save
     /// <summary>Unity 默认 Store 的路径、配置与会话所有者；业务读写直接使用 SaveStore。</summary>
     /// <remarks>
     /// 默认 Store 是借用对象，调用方不得 Dispose；自建 SaveStore 则由创建者释放。
-    /// 配置须在并发使用前完成；关闭或换根取消并排空旧 owner，不迁移数据，也不重置默认配置。
+    /// 并发使用前完成配置。关闭或换根会取消旧实例的排队操作并等待已登记操作退出，不迁移数据，也不重置默认配置。
     /// 默认路径只在 Unity 主线程捕获，显式根可用于纯 BCL 环境；不支持历史格式导入或自动清空损坏档。
     /// </remarks>
     public static class SaveManager
@@ -27,6 +27,7 @@ namespace YLFramework.Save
         public static Formatting DefaultSerializationFormat { get; set; } = Formatting.Indented;
 
         /// <summary>当前显式根或在 Unity 主线程捕获的默认持久路径；读取本身不创建 Store。</summary>
+        /// <exception cref="InvalidOperationException">未指定根目录，且首次捕获默认路径时不在 Unity 主线程上下文。</exception>
         public static string StorageRoot
         {
             get
@@ -51,6 +52,8 @@ namespace YLFramework.Save
         }
 
         /// <summary>借用当前根的唯一默认 Store，按需创建；不得由调用方 Dispose，读取不会覆盖实例排版。</summary>
+        /// <remarks>首次访问时独占目录并加载索引，打开失败会传播 <see cref="SaveStore"/> 构造异常。关闭或换根后请重新获取。</remarks>
+        /// <exception cref="InvalidOperationException">默认持久路径尚未捕获且当前没有 Unity 主线程上下文。</exception>
         public static SaveStore Store
         {
             get
@@ -66,8 +69,9 @@ namespace YLFramework.Save
             }
         }
 
-        /// <summary>只切换路径，不复制或迁移数据。同根重设也关闭并排空旧 owner；默认配置保留。</summary>
+        /// <summary>切换下次打开存档使用的根目录，不复制或迁移数据。即使同根也会等待旧实例释放。</summary>
         /// <param name="rootPath">下次创建 Store 的根；null 或空字符串恢复默认路径，合法性在创建时校验。</param>
+        /// <remarks>保留默认序列化设置。应先结束业务读写，不得在旧实例的转换器中调用。</remarks>
         public static void SetStorageRoot(string rootPath)
         {
             SaveStore previous;
@@ -77,10 +81,12 @@ namespace YLFramework.Save
                 _store = null;
                 _storageRootOverride = string.IsNullOrEmpty(rootPath) ? null : rootPath;
             }
+            // 在锁内解除登记，锁外等待旧实例结束，避免等待磁盘操作期间一直占用管理器的锁。
             previous?.Dispose();
         }
 
         /// <summary>解除当前 Store 并等待释放，不修改根或默认配置；后续可重新打开同根。</summary>
+        /// <remarks>不写回缓存或元数据草稿。会等待已登记操作退出，不得在当前实例的转换器中调用。</remarks>
         public static void Close()
         {
             SaveStore previous;

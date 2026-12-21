@@ -16,7 +16,7 @@ namespace YLFramework.Editor.StateMachine
 
         /// <summary>响应 Project 窗口命名完成，按最终路径创建状态脚本。</summary>
         /// <param name="instanceId">命名流程提供的实例标识，此实现不使用。</param>
-        /// <param name="pathName">用户确认的脚本路径。</param>
+        /// <param name="pathName">目标 .cs 路径。文件名须以英文字母开头，仅含英文字母、数字和下划线，且路径未被占用。</param>
         /// <param name="resourceFile">命名流程提供的模板参数，此实现使用固定模板。</param>
         public override void Action(int instanceId, string pathName, string resourceFile)
         {
@@ -61,7 +61,6 @@ namespace YLFramework.Editor.StateMachine
                     if (errorTip)
                     {
                         string message = string.Format("脚本名称:{0}已经存在!", fileName);
-                        //FSMEditorWindow.ShowNotification(string.Format("脚本名称:{0}已经存在!", fileName));
                         EditorUtility.DisplayDialog("提示", message, "确定");
                     }
                     return false;
@@ -95,6 +94,7 @@ namespace YLFramework.Editor.StateMachine
 
                 return false;
             }
+            // 先把绑定目标写入会话，再请求导入。脚本编译触发域重载后将由 PendingFsmStateBindings 接手。
             if (controller && node != null)
             {
                 PendingFsmStateBindings.Schedule(controller, node, pathName);

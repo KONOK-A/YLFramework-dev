@@ -12,7 +12,8 @@ using YLFramework.Serialization;
 
 namespace YLFramework.Editor.Foundation
 {
-    /// <summary>展示原始字典行的诊断，并通过 Unity 原生字段编辑键和值。</summary>
+    /// <summary>在 Inspector 中诊断并编辑序列化字典的原始键值行，保留重复或无效的行供修复。</summary>
+    /// <remarks>单选时可调整列表结构。多选时各目标单独诊断，仅当行数和字段结构匹配时可编辑相同位置的字段。</remarks>
     [CustomPropertyDrawer(typeof(SerializedDictionary<,>), true)]
     public class SerializedDictionaryDrawer : PropertyDrawer
     {
@@ -53,7 +54,9 @@ namespace YLFramework.Editor.Foundation
             Undo.undoRedoPerformed += () => _undoVersion++;
         }
 
-        /// <summary>创建可由 Inspector 绑定的诊断、原生字典列表及同行字段。</summary>
+        /// <summary>为 UI Toolkit 创建字典列表和诊断界面。单选时可直接展开问题行进行修复。</summary>
+        /// <param name="property">由 Inspector 持有的字典属性。创建界面不会提交或丢弃同一缓冲中的其他编辑。</param>
+        /// <returns>供 Inspector 绑定的根元素。元素离开面板时解除额外跟踪，释放自行创建的序列化视图。</returns>
         public override VisualElement CreatePropertyGUI(SerializedProperty property)
         {
             var serialized = property.serializedObject;
@@ -639,7 +642,10 @@ namespace YLFramework.Editor.Foundation
             });
         }
 
-        /// <summary>绘制摘要、可滚动诊断和原始列表。</summary>
+        /// <summary>在 IMGUI 中绘制诊断摘要、可滚动的问题列表及原始行，修改由宿主 Inspector 提交。</summary>
+        /// <param name="position">与 <see cref="GetPropertyHeight"/> 的计算结果对应的绘制区域。</param>
+        /// <param name="property">要显示和编辑的字典属性。</param>
+        /// <param name="label">原始列表的标题，也用于多选时的折叠栏。</param>
         public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
         {
             // 子字段的原生绘制可能复用 Unity 传入的临时 GUIContent。
@@ -722,7 +728,10 @@ namespace YLFramework.Editor.Foundation
             }
         }
 
-        /// <summary>按展开状态计算高度；滚动区使用实际宽度换行。</summary>
+        /// <summary>根据诊断区、所选问题行和原始列表的展开状态计算 IMGUI 高度。</summary>
+        /// <param name="property">要测量的字典属性。</param>
+        /// <param name="label">传给原生列表进行布局的标题。</param>
+        /// <returns>包含行间距的总高度，单位为 GUI 点。问题列表在固定高度内滚动，不随消息条数增高。</returns>
         public override float GetPropertyHeight(SerializedProperty property, GUIContent label)
         {
             using var rows = property.FindPropertyRelative("datas");
@@ -939,6 +948,7 @@ namespace YLFramework.Editor.Foundation
                 return new Diagnostics(new[] { InspectRows(rows, null) }, rows != null);
             }
 
+            // 多选的合并属性只能提供公共部分。逐个查看每份原始列表，避免长度不同的目标被当成同一组行。
             var targets = new List<TargetDiagnostics>();
             foreach (var target in property.serializedObject.targetObjects)
             {
@@ -1193,6 +1203,7 @@ namespace YLFramework.Editor.Foundation
                 _openedAtUndoVersion = _undoVersion;
                 _rowHashes = CaptureRows(rows);
                 _parents.Clear();
+                // 字典也可能在外层数组中。即使字典行数没变，父数组重排后相同的路径也可能已指向另一个字典。
                 var path = rows.propertyPath;
                 var position = path.IndexOf(ArrayIndexPrefix, StringComparison.Ordinal);
                 while (position >= 0)

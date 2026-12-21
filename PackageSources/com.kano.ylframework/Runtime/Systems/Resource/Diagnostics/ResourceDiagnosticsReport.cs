@@ -4,7 +4,7 @@ using System.Collections.ObjectModel;
 
 namespace YLFramework.Resource
 {
-    /// <summary>YL 业务责任的值快照，不保活资源，也不伪称知道官方总引用数或 native 内存。</summary>
+    /// <summary>记录 YL 资源服务跟踪的请求、租约、缓存和清理状态。快照不延长资产寿命，也不统计 Addressables 的全部引用。</summary>
     public sealed class ResourceDiagnosticsReport
     {
         /// <summary>本次值快照的 UTC 时间。</summary>
@@ -12,23 +12,23 @@ namespace YLFramework.Resource
         {
             get;
         }
-        /// <summary>本方会话状态。</summary>
+        /// <summary>采样时资源服务的运行状态。</summary>
         public ResourceSystemState State
         {
             get;
         }
-        /// <summary>本方仍登记的租约数，不是官方总引用数。</summary>
+        /// <summary>本服务当前登记的租约数，包括内部持有的租约。</summary>
         public int LeaseCount => Leases.Count;
-        /// <summary>本方仍登记的 Scope 数。</summary>
+        /// <summary>仍登记在本服务中的资源作用域数量。</summary>
         public int ScopeCount => Scopes.Count;
-        /// <summary>尚未结束交割或观察的业务请求数。</summary>
+        /// <summary>仍由服务跟踪的请求数，包含成功但尚未领取结果的请求。</summary>
         public int RequestCount => Requests.Count;
-        /// <summary>本方逐帧工作数，不代表全部官方 operation。</summary>
+        /// <summary>服务仍需逐帧推进的工作项数，与 Addressables 的操作总数分开统计。</summary>
         public int PendingWorkCount
         {
             get;
         }
-        /// <summary>消费者已退出但仍等待官方完成的本方引用数。</summary>
+        /// <summary>调用方停止等待后，服务仍需等待底层操作结束才能释放的引用数。</summary>
         public int DrainingHandleCount => DrainingHandles.Count;
         /// <summary>无对象引用的租约明细。</summary>
         public IReadOnlyList<ResourceLeaseDiagnostics> Leases
@@ -40,27 +40,27 @@ namespace YLFramework.Resource
         {
             get;
         }
-        /// <summary>Tracked business requests, including results that still await transfer.</summary>
+        /// <summary>本服务跟踪的请求，包括已完成但还未转交结果的请求。</summary>
         public IReadOnlyList<ResourceRequestDiagnostics> Requests
         {
             get;
         }
-        /// <summary>Owned Prefab pools, including retired pools with pending cleanup.</summary>
+        /// <summary>本服务管理的实例缓存，包括已退休但尚未清理完的缓存。</summary>
         public IReadOnlyList<ResourcePoolDiagnostics> Pools
         {
             get;
         }
-        /// <summary>Independently owned load and unload intents, not all Unity scenes.</summary>
+        /// <summary>由本服务持有的场景加载与卸载记录，不覆盖其他 Unity 场景。</summary>
         public IReadOnlyList<ResourceSceneDiagnostics> Scenes
         {
             get;
         }
-        /// <summary>Owned handle references waiting for official completion after the caller left.</summary>
+        /// <summary>调用者停止等待后，服务仍需等底层操作完成才能释放的引用。</summary>
         public IReadOnlyList<ResourceDrainDiagnostics> DrainingHandles
         {
             get;
         }
-        /// <summary>本方未掩盖的清理错误。</summary>
+        /// <summary>本服务在清理时记录的异常文本，具体作用域和场景还可查各自的错误字段。</summary>
         public IReadOnlyList<string> Errors
         {
             get;
@@ -86,29 +86,35 @@ namespace YLFramework.Resource
         internal static ReadOnlyCollection<T> Copy<T>(IEnumerable<T> values) => new List<T>(values ?? Array.Empty<T>()).AsReadOnly();
     }
 
-    /// <summary>Detached identity and latest outcome of one tracked request.</summary>
+    /// <summary>记录采样时的请求编号和状态，不保留请求对象本身。</summary>
     public readonly struct ResourceRequestDiagnostics
     {
+        /// <summary>当前服务内分配的请求编号，可与录制事件中的诊断编号对照。</summary>
         public int Id
         {
             get;
         }
+        /// <summary>发起请求的资源操作名称。</summary>
         public string Operation
         {
             get;
         }
+        /// <summary>请求登记时的资源键或批量键说明，未登记时为 null。</summary>
         public string Key
         {
             get;
         }
+        /// <summary>发起请求的业务标签，未提供时为 null。</summary>
         public string Owner
         {
             get;
         }
+        /// <summary>采样时的等待状态，成功不代表结果已领取。</summary>
         public ResourceRequestStatus Status
         {
             get;
         }
+        /// <summary>请求记录的资源异常文本，没有异常时为 null。</summary>
         public string Error
         {
             get;
@@ -125,37 +131,45 @@ namespace YLFramework.Resource
         }
     }
 
-    /// <summary>Live idle and checked-out instances, and work that still protects the Prefab pin.</summary>
+    /// <summary>一个预制体缓存的实例分布与未结束的操作。</summary>
     public readonly struct ResourcePoolDiagnostics
     {
+        /// <summary>缓存使用的预制体键。</summary>
         public string Key
         {
             get;
         }
+        /// <summary>决定缓存是否随绑定场景卸载的寿命策略。</summary>
         public InstanceCachePolicy Policy
         {
             get;
         }
+        /// <summary>绑定场景的名称，无有效绑定场景时为 null。</summary>
         public string Scene
         {
             get;
         }
+        /// <summary>缓存是否已拒绝新借用。退休后仍可能有实例在外使用。</summary>
         public bool Retired
         {
             get;
         }
+        /// <summary>仍存活的闲置实例数。已退休的缓存计为零。</summary>
         public int IdleCount
         {
             get;
         }
+        /// <summary>仍存活且处在借出状态的实例数，不按 GameObject 激活状态统计。</summary>
         public int ActiveCount
         {
             get;
         }
+        /// <summary>已在销毁或对象已消失、尚待移出缓存记录的实例数。</summary>
         public int CleanupCount
         {
             get;
         }
+        /// <summary>采样时仍未退出的缓存操作数，包括回调重入产生的操作。</summary>
         public int Transitions
         {
             get;
@@ -174,33 +188,40 @@ namespace YLFramework.Resource
         }
     }
 
-    /// <summary>A YL scene load sequence and native state, with no retained Scene or load handle.</summary>
+    /// <summary>一次场景加载的序号与原生状态快照，不保留场景对象或句柄。</summary>
     public readonly struct ResourceSceneDiagnostics
     {
+        /// <summary>所属服务分配的加载序号，对应 SceneLease.LoadSequence。</summary>
         public long Sequence
         {
             get;
         }
+        /// <summary>发起本次场景加载的原始键。</summary>
         public string Key
         {
             get;
         }
+        /// <summary>接管租约的作用域标签，未转交时为 null。</summary>
         public string Owner
         {
             get;
         }
+        /// <summary>采样时的加载、激活、关闭或失败阶段，供诊断显示。</summary>
         public string State
         {
             get;
         }
+        /// <summary>已确认的场景名称，尚未取得或场景无效时为 null。</summary>
         public string Scene
         {
             get;
         }
+        /// <summary>原生场景有效且 Unity 报告已加载，不表示租约仍可交付。</summary>
         public bool Loaded
         {
             get;
         }
+        /// <summary>最近记录的场景操作异常文本，无错误时为 null。</summary>
         public string Error
         {
             get;
@@ -218,17 +239,20 @@ namespace YLFramework.Resource
         }
     }
 
-    /// <summary>An abandoned wait that still has one owned official reference to return.</summary>
+    /// <summary>调用方已停止等待，服务仍需等底层操作完成后归还的引用。</summary>
     public readonly struct ResourceDrainDiagnostics
     {
+        /// <summary>留下待归还引用的操作名称。</summary>
         public string Operation
         {
             get;
         }
+        /// <summary>原操作登记的资源键，未登记时为 null。</summary>
         public string Key
         {
             get;
         }
+        /// <summary>来源作用域或原操作的持有者标签，未提供时为 null。</summary>
         public string Owner
         {
             get;
@@ -242,10 +266,10 @@ namespace YLFramework.Resource
         }
     }
 
-    /// <summary>一份本方租约的责任身份，不包含 Unity 对象或官方 Handle。</summary>
+    /// <summary>记录一份租约的编号、持有者和归还状态，不保留 Unity 对象或 Addressables 句柄。</summary>
     public readonly struct ResourceLeaseDiagnostics
     {
-        /// <summary>当前会话内的责任 ID。</summary>
+        /// <summary>服务在当前会话内为这份租约分配的编号。</summary>
         public int Id
         {
             get;
@@ -265,7 +289,7 @@ namespace YLFramework.Resource
         {
             get;
         }
-        /// <summary>是否为池或在途排空的内部保活。</summary>
+        /// <summary>是否由服务内部持有，例如用于保持实例缓存的预制体有效。</summary>
         public bool Internal
         {
             get;
@@ -275,7 +299,7 @@ namespace YLFramework.Resource
         {
             get;
         }
-        /// <summary>是否真正结束本份责任。</summary>
+        /// <summary>这份租约的清理是否已经结束。发起归还和清理完成可能发生在不同帧。</summary>
         public bool Settled
         {
             get;
@@ -305,7 +329,7 @@ namespace YLFramework.Resource
         {
             get;
         }
-        /// <summary>尚未结算的本 Scope 租约数。</summary>
+        /// <summary>当前仍登记在该作用域名下的租约数。</summary>
         public int LeaseCount
         {
             get;

@@ -18,7 +18,7 @@ namespace YLFramework.Singletons
         }
 
         /// <summary>
-        /// 路径根节点是否 DontDestroyOnLoad，默认 true。
+        /// 是否将新建的路径根设为跨场景常驻。默认开启，不改变已有父节点。
         /// </summary>
         public bool IsDontDestroy
         {
@@ -29,7 +29,7 @@ namespace YLFramework.Singletons
         /// 创建路径特性。
         /// </summary>
         /// <param name="hierarchyPath">层级路径，'/' 分隔；为空时无法沿路径查找，改在备用节点上添加组件。</param>
-        /// <param name="isDontDestroy">路径根节点是否 DontDestroyOnLoad。</param>
+        /// <param name="isDontDestroy">是否让新建根节点或空路径的备用节点跨场景常驻。</param>
         public MonoSingletonPathAttribute(string hierarchyPath, bool isDontDestroy = true)
         {
             HierarchyPath = hierarchyPath;

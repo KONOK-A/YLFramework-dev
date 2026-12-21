@@ -26,6 +26,10 @@ namespace YLFramework.DependencyInjection
         }
 
         /// <summary>从三张注册表创建独立的只读副本，供容器实现返回诊断数据。</summary>
+        /// <param name="mappings">以服务类型和名称为键的实现类型表。</param>
+        /// <param name="instances">以服务类型和名称为键的实例表，值按引用保留。</param>
+        /// <param name="relationshipMappings">以主体类型和服务类型为键的实现类型表。</param>
+        /// <exception cref="ArgumentNullException">任一来源表为 null。</exception>
         public IOCRegistrationSnapshot(IDictionary<Tuple<Type, string>, Type> mappings,
             IDictionary<Tuple<Type, string>, object> instances,
             IDictionary<Tuple<Type, Type>, Type> relationshipMappings)

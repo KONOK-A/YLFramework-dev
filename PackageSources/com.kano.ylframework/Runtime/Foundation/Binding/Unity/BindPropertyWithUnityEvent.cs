@@ -3,13 +3,9 @@ using UnityEngine.Events;
 
 namespace YLFramework.Binding
 {
-    /// <summary>
-    /// 同时向代码监听者与 Inspector 配置的 UnityEvent 广播值变化的可绑定属性。
-    /// 触发顺序：先执行基类的代码监听回调，再调用 <see cref="unityEvent"/>；
-    /// OnRecycle 仅清除 UnityEvent 的运行时监听，保留 Inspector 配置的持久监听。
-    /// 仅可在主线程使用（UnityEvent 限制）。
-    /// </summary>
-    /// <typeparam name="T">属性值类型。</typeparam>
+    /// <summary>在 Unity 主线程先通知代码监听者，再将当前值传给 Inspector 中配置的 <see cref="unityEvent"/>。</summary>
+    /// <typeparam name="T">属性与 UnityEvent 传递的值类型。</typeparam>
+    /// <remarks>代码回调抛错会阻止后续 UnityEvent。回收时清除运行时监听，保留 Inspector 持久监听。</remarks>
     [Serializable]
     public class BindPropertyWithUnityEvent<T> : BindableProperty<T>
     {

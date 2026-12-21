@@ -4,11 +4,12 @@ using UnityEngine;
 
 namespace YLFramework.Audio
 {
-    /// <summary>统一 AudioClip 播放内核。直接传 Clip 只借用；显式命名入口通过窄 Provider 持有资源。不创建 AudioListener。</summary>
+    /// <summary>播放借用的 AudioClip，或按显式地址加载并管理播放所需的资源租约。不会创建 AudioListener。</summary>
     /// <remarks>播放回调收到实际 Clip 和原播放句柄；开始回调可能在播放入口返回前同步执行。
     /// 自然完成回调在原责任清理前执行；回调内的停止、替换或 Shutdown 可使原句柄失效。
     /// 停止、拒播、替换、关闭分类和目标丢失本身不触发自然完成回调。
     /// 播放及控制须在 Unity 主线程调用，不提供跨线程调度。
+    /// 命名播放的同步入口直接抛出取得或提交时的异常。异步入口仍同步校验地址和配置，后续失败检查 AudioPlayRequest。
     /// 缺省 Music 使用至多两个过渡声部，Voice 使用独占槽；命名通道的 Music/Voice 不占这些缺省槽，Sound 共用分类预算。</remarks>
     public static partial class AudioKit
     {
@@ -59,12 +60,15 @@ namespace YLFramework.Audio
         public static AudioHandle Music => AudioManager.TryGetInstance(out var host) ? host.Music?.Handle ?? default : default;
         /// <summary>最新 Voice 请求的句柄；没有请求时返回无效句柄。读取不会创建宿主。</summary>
         public static AudioHandle Voice => AudioManager.TryGetInstance(out var host) ? host.Voice?.Handle ?? default : default;
-        /// <summary>登记独立命名通道。名称与显式持久化身份冲突均拒绝；省略 persistenceId 不读写通道偏好键。</summary>
+        /// <summary>登记独立音频通道。通道名与持久化标识都须各自唯一，省略 persistenceId 时不保存通道偏好。</summary>
         /// <remarks>区分大小写，身份限 ASCII 字母/数字及 . _ - /。登记创建同一 Audio 宿主但不播放；Dispose/Shutdown 后身份失效。</remarks>
         /// <param name="name">当前会话内唯一、区分大小写的通道登记名。</param>
-        /// <param name="category">决定分类设置及是否参与 Sound 预算，不决定独占拓扑。</param>
+        /// <param name="category">选择适用的分类设置及是否计入 Sound 并发上限。独占或重叠播放由 mode 决定。</param>
         /// <param name="mode">通道采用替换旧请求还是重叠播放。</param>
-        /// <param name="persistenceId">可选的唯一稳定存储身份；null 表示不持久化局部音量和静音。</param>
+        /// <param name="persistenceId">用来保存本通道音量和静音设置的唯一标识，为 null 时不持久化。</param>
+        /// <returns>由登记者负责 Dispose 的通道。释放后可再次使用相同名称，旧引用不能操作新登记。</returns>
+        /// <exception cref="ArgumentException">名称、持久化标识、分类或通道模式无效。</exception>
+        /// <exception cref="InvalidOperationException">会话不可用，或名称、显式持久化标识已被占用。</exception>
         public static AudioChannel RegisterChannel(string name, AudioCategory category = AudioCategory.Music,
             AudioChannelMode mode = AudioChannelMode.Exclusive, string persistenceId = null)
         {
@@ -307,6 +311,7 @@ namespace YLFramework.Audio
             }
         }
         /// <summary>包含边界的全局去重窗口，默认五帧，仅对应模式使用；零表示只限制同一帧。</summary>
+        /// <exception cref="ArgumentOutOfRangeException">帧数为负数。</exception>
         public static int GlobalFrameCountForIgnoreSameSound
         {
             get => Channels.GlobalFrameCountForIgnoreSameSound;
@@ -320,6 +325,7 @@ namespace YLFramework.Audio
             }
         }
         /// <summary>包含边界的单 Clip 去重窗口，默认五帧，仅对应模式使用；零表示只限制同一帧。</summary>
+        /// <exception cref="ArgumentOutOfRangeException">帧数为负数。</exception>
         public static int SoundFrameCountForIgnoreSameSound
         {
             get => Channels.SoundFrameCountForIgnoreSameSound;
@@ -334,6 +340,7 @@ namespace YLFramework.Audio
         }
 
         /// <summary>初始化持久化设置和去重记录，不创建宿主、音源或监听器。</summary>
+        /// <exception cref="InvalidOperationException">正在关闭会话或退出应用。</exception>
         public static void Initialize()
         {
             if (IsClosing)
@@ -361,7 +368,9 @@ namespace YLFramework.Audio
             }
         }
 
-        /// <summary>结束原 Audio 会话，释放自有音源、订阅及命名资源责任，不自行卸载调用方借入的 Clip。</summary>
+        /// <summary>结束音频会话，清理自有音源和订阅，释放按地址取得的资源。直接传入的 Clip 仍由调用方管理。</summary>
+        /// <remarks>重复关闭不会重新进入清理。运行时并发规则、缓存容量和统计随会话重置，持久化偏好保留。</remarks>
+        /// <exception cref="AggregateException">至少一项宿主清理失败。</exception>
         public static void Shutdown()
         {
             if (_isShuttingDown)
@@ -402,8 +411,7 @@ namespace YLFramework.Audio
             _isQuitting = true;
             Shutdown();
         }
-        // 每次进入播放都会执行（包括关闭 Domain Reload 的会话），避免静态状态在会话之间泄漏。
-        /// <summary>在子系统注册阶段重置退出标记并清理上轮 Audio 静态会话。</summary>
+        // 禁用 Domain Reload 时静态字段跨 Play 会话保留，进入下一轮前解除退出限制并清理旧会话。
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetSession()
         {
@@ -414,6 +422,8 @@ namespace YLFramework.Audio
         /// <summary>复制校验后的分类 Mixer 默认路由，不创建播放宿主，也不写入 Mixer 参数。</summary>
         /// <remarks>配置和 Mixer 资源由调用方保活；资产编辑后须再次显式应用。</remarks>
         /// <param name="config">有效的分类路由配置，所有已填输出组必须属于其中的 Mixer。</param>
+        /// <exception cref="ArgumentNullException">配置为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">Mixer 或输出组已销毁，或输出组不属于配置指定的 Mixer。</exception>
         public static void ApplyMixerConfig(AudioMixerConfig config)
         {
             if (!config)
@@ -469,20 +479,24 @@ namespace YLFramework.Audio
         /// <summary>替换缺省音乐请求；分类关闭时保留本请求，待重新启用后从头播放。</summary>
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="loop">是否重复播放 Clip。</param>
-        /// <param name="volume">请求音量倍率。</param>
+        /// <param name="volume">有限非负的音量倍率，默认 1，可大于 1。</param>
         /// <param name="onStarted">首次启动后的实际 Clip 和原句柄，可能在本方法返回前同步通知。</param>
         /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄；Stop 或替换不通知。</param>
         /// <param name="outputRoute">可选的分类继承、显式 Mixer 组或直接输出路由。</param>
+        /// <returns>本次音乐句柄。分类关闭时仍可有效，Clip 缺失、未接纳或回调中已结束时无效。</returns>
+        /// <exception cref="ArgumentException">音量倍率或输出路由无效。</exception>
         public static AudioHandle PlayMusic(AudioClip clip, bool loop = true, float volume = 1f,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null,
             AudioOutputRoute outputRoute = default) => PlaySlot(clip, true, loop, volume, onStarted, onFinished, outputRoute);
         /// <summary>独立于音乐和音效替换缺省 Voice 请求。</summary>
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="loop">是否重复播放 Clip。</param>
-        /// <param name="volume">请求音量倍率。</param>
+        /// <param name="volume">有限非负的音量倍率，默认 1，可大于 1。</param>
         /// <param name="onStarted">首次启动后的实际 Clip 和原句柄，可能在本方法返回前同步通知。</param>
         /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄。</param>
         /// <param name="outputRoute">可选的分类继承、显式 Mixer 组或直接输出路由。</param>
+        /// <returns>本次语音句柄。Voice 分类关闭时保留请求待启用，Clip 缺失、未接纳或返回前已结束时无效。</returns>
+        /// <exception cref="ArgumentException">音量倍率或输出路由无效。</exception>
         public static AudioHandle PlayVoice(AudioClip clip, bool loop = false, float volume = 1f,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null,
             AudioOutputRoute outputRoute = default) => PlaySlot(clip, false, loop, volume, onStarted, onFinished, outputRoute);
@@ -491,6 +505,8 @@ namespace YLFramework.Audio
         /// <param name="options">复制的请求配置；null 使用 MusicDefaults，显式 Defaults 不循环；忽略 Sound 去重、Priority 及空间字段。</param>
         /// <param name="onStarted">首次启动后的实际 Clip 和原句柄；自动包络的初始增益在播放前设置。</param>
         /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄；自动淡变不提前停止请求。</param>
+        /// <returns>新的默认音乐句柄。Clip 缺失时不替换原曲并返回无效句柄。同步回调可能在返回前停止新曲。</returns>
+        /// <exception cref="ArgumentException">2D 播放选项或自动淡变所需的采样信息无效。</exception>
         public static AudioHandle PlayMusicWithOptions(AudioClip clip, AudioSoundOptions options,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
             PlaySlotWithOptions(clip, true, options, onStarted, onFinished);
@@ -499,6 +515,8 @@ namespace YLFramework.Audio
         /// <param name="options">复制的请求配置；null 使用 Defaults，忽略 Sound 去重、Priority 及空间字段。</param>
         /// <param name="onStarted">首次启动后的实际 Clip 和原句柄；自动包络的初始增益在播放前设置。</param>
         /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄；自动淡变不提前停止请求。</param>
+        /// <returns>新的默认语音句柄。Clip 缺失、未接纳或同步回调中已结束时无效。</returns>
+        /// <exception cref="ArgumentException">2D 播放选项或自动淡变所需的采样信息无效。</exception>
         public static AudioHandle PlayVoiceWithOptions(AudioClip clip, AudioSoundOptions options,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
             PlaySlotWithOptions(clip, false, options, onStarted, onFinished);
@@ -543,6 +561,8 @@ namespace YLFramework.Audio
         /// <param name="options">请求参数，省略时使用 Defaults；忽略 Sound Priority。</param>
         /// <param name="onStarted">首次启动后的实际 Clip 和原句柄，可能在本方法返回前同步通知。</param>
         /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄。</param>
+        /// <returns>本次定位语音的句柄。Clip 缺失、未接纳或已结束时无效。</returns>
+        /// <exception cref="ArgumentException">空间播放或自动淡变配置无效。</exception>
         /// <exception cref="ArgumentOutOfRangeException">position 包含非有限分量。</exception>
         public static AudioHandle PlayVoiceAt(AudioClip clip, Vector3 position, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null)
@@ -556,6 +576,8 @@ namespace YLFramework.Audio
         /// <param name="options">请求参数，省略时使用 Defaults；忽略 Sound Priority。</param>
         /// <param name="onStarted">首次启动后的实际 Clip 和原句柄，可能在本方法返回前同步通知。</param>
         /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄；目标丢失不通知。</param>
+        /// <returns>本次跟随播放的句柄。目标缺失或未激活、Clip 缺失、未接纳或已结束时无效。</returns>
+        /// <exception cref="ArgumentException">空间播放或自动淡变配置无效。</exception>
         /// <exception cref="ArgumentOutOfRangeException">target.position 包含非有限分量。</exception>
         public static AudioHandle PlayVoiceFollowing(AudioClip clip, Transform target, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null)
@@ -618,6 +640,9 @@ namespace YLFramework.Audio
         /// <param name="options">完整 2D 选项；省略时循环，显式 Defaults 不循环；忽略 Sound 去重、Priority 及空间字段。</param>
         /// <param name="onStarted">目标首次启动后的实际 Clip 和原句柄，可能在返回前通知；过渡增益已预先初始化。</param>
         /// <param name="onFinished">仅通知目标自然完成；尾轨按替换结束，不视为自然完成。</param>
+        /// <returns>控制目标曲目的句柄，不控制尾轨。未接纳或在回调中结束时无效。</returns>
+        /// <remarks>分类关闭时只替换待播放的曲目。分类开启时，新曲继承原曲的手动暂停。</remarks>
+        /// <exception cref="ArgumentException">目标播放配置或自动淡变所需的采样信息无效。</exception>
         public static AudioHandle CrossFadeMusic(AudioClip clip, MusicTransition transition, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
             CrossFadeMusicWithSnapshot(clip, transition, AudioPlaybackOptions.Capture(options, true),
@@ -690,7 +715,7 @@ namespace YLFramework.Audio
                 host.MusicPlayback.Resume();
             }
         }
-        /// <summary>停止当前 Voice 请求，不触发其自然完成回调。没有宿主或请求时安全 no-op。</summary>
+        /// <summary>停止调用时的默认 Voice 及其命名等待请求，不影响自定义通道，也不触发自然完成回调。</summary>
         public static void StopVoice()
         {
             if (!AudioManager.TryGetInstance(out var host))
@@ -710,16 +735,18 @@ namespace YLFramework.Audio
                 AudioManager.EndPending(pending, AudioPlayEnd.Stopped);
             }
         }
-        /// <summary>暂停当前 Voice 请求。没有宿主或请求时安全 no-op。</summary>
+        /// <summary>手动暂停当前默认语音。没有有效请求时无操作。</summary>
         public static void PauseVoice() => Voice.Pause();
         /// <summary>恢复当前 Voice 请求；等待 Voice 通道重新启用的请求会保持停止，直到该通道恢复启用。</summary>
         public static void ResumeVoice() => Voice.Resume();
 
-        /// <summary>播放 2D 音效并返回带代次保护的控制句柄。</summary>
+        /// <summary>播放 2D 音效并返回只对本次播放有效的控制句柄。</summary>
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="options">请求参数，省略时使用 Defaults。</param>
-        /// <param name="onStarted">播放启动后、入口返回前的实际 Clip 和原句柄；容量与去重已经提交。</param>
+        /// <param name="onStarted">首次提交播放时通知实际 Clip 和原句柄。此时容量与去重已提交，自动暂停可推迟通知。</param>
         /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄；停止和拒播不通知。</param>
+        /// <returns>本次音效句柄。Clip 无效、分类关闭、去重或容量拒绝、返回前已结束时无效。</returns>
+        /// <exception cref="ArgumentException">音效选项或自动淡变所需的采样信息无效。</exception>
         public static AudioHandle PlaySound(AudioClip clip, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onStarted = null,
             Action<AudioClip, AudioHandle> onFinished = null) =>
             PlaySoundInternal(clip, options, started: onStarted, finished: onFinished, false, Vector3.zero, null);
@@ -727,8 +754,10 @@ namespace YLFramework.Audio
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="position">固定的世界坐标。</param>
         /// <param name="options">请求参数，省略时使用 Defaults。</param>
-        /// <param name="onStarted">完成配置并启动后、入口返回前的实际 Clip 和原句柄。</param>
+        /// <param name="onStarted">首次提交播放时的实际 Clip 和原句柄，自动暂停可推迟通知。</param>
         /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄。</param>
+        /// <returns>固定位置的播放句柄。Clip 缺失、拒播或已结束时无效。</returns>
+        /// <exception cref="ArgumentException">空间音效或自动淡变配置无效。</exception>
         /// <exception cref="ArgumentOutOfRangeException">position 包含非有限分量。</exception>
         public static AudioHandle PlaySoundAt(AudioClip clip, Vector3 position, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onStarted = null,
             Action<AudioClip, AudioHandle> onFinished = null)
@@ -748,8 +777,10 @@ namespace YLFramework.Audio
         /// <param name="clip">由调用方保活至本请求结束的 Clip。</param>
         /// <param name="target">要跟随的有效且激活的 Transform。</param>
         /// <param name="options">请求参数，省略时使用 Defaults。</param>
-        /// <param name="onStarted">完成配置并启动后、入口返回前的实际 Clip 和原句柄。</param>
+        /// <param name="onStarted">首次提交播放时的实际 Clip 和原句柄，自动暂停可推迟通知。</param>
         /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄；目标丢失不通知。</param>
+        /// <returns>跟随目标的播放句柄。目标缺失或未激活、Clip 缺失、拒播或已结束时无效。</returns>
+        /// <exception cref="ArgumentException">空间音效或自动淡变配置无效。</exception>
         /// <exception cref="ArgumentOutOfRangeException">target.position 包含非有限分量。</exception>
         public static AudioHandle PlaySoundFollowing(AudioClip clip, Transform target, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onStarted = null,
             Action<AudioClip, AudioHandle> onFinished = null)
@@ -821,6 +852,8 @@ namespace YLFramework.Audio
         /// <param name="options">请求参数，省略时使用 Defaults。</param>
         /// <param name="onStarted">接纳并启动后实际选中的 Clip 和原句柄；拒播不通知，也不重选。</param>
         /// <param name="onFinished">自然结束且清理前实际选中的 Clip 和原句柄。</param>
+        /// <returns>选中音效的播放句柄。候选为 null、无有效 Clip、拒播或已结束时无效。</returns>
+        /// <exception cref="ArgumentException">选中后发现音效选项或自动淡变配置无效。</exception>
         public static AudioHandle PlayRandomSound(IReadOnlyList<AudioClip> clips, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onStarted = null,
             Action<AudioClip, AudioHandle> onFinished = null) =>
             TrySelectRandomClip(clips, out var clip) ? PlaySound(clip, options, onStarted: onStarted, onFinished: onFinished) : default;
@@ -829,6 +862,9 @@ namespace YLFramework.Audio
         /// <param name="options">请求参数及输出路由，省略时使用 Defaults。</param>
         /// <param name="onStarted">接纳并启动后实际选中的 Clip 和原句柄；拒播不通知，也不重选。</param>
         /// <param name="onFinished">自然结束且清理前实际选中的 Clip 和原句柄。</param>
+        /// <returns>单次抽选的播放句柄。无正权重有效候选、拒播或已结束时无效。</returns>
+        /// <exception cref="ArgumentOutOfRangeException">任一候选的权重为负数或非有限值。</exception>
+        /// <exception cref="ArgumentException">选中后发现音效选项或自动淡变配置无效。</exception>
         public static AudioHandle PlayWeightedRandomSound(IReadOnlyList<AudioWeightedClip> clips, AudioSoundOptions options = null, Action<AudioClip, AudioHandle> onStarted = null,
             Action<AudioClip, AudioHandle> onFinished = null) =>
             TrySelectWeightedRandomClip(clips, out var clip) ? PlaySound(clip, options, onStarted: onStarted, onFinished: onFinished) : default;
@@ -926,7 +962,7 @@ namespace YLFramework.Audio
 
             return false;
         }
-        /// <summary>停止所有有效 Sound 请求，不触发自然完成回调。不影响 Music 和 Voice；没有宿主时安全 no-op。</summary>
+        /// <summary>停止当前所有 Sound 播放和等待，包括自定义通道的音效。不触发自然完成通知，不影响 Music 和 Voice。</summary>
         public static void StopAllSound()
         {
             if (AudioManager.TryGetInstance(out var host))
@@ -935,6 +971,7 @@ namespace YLFramework.Audio
             }
         }
         /// <summary>返回有效 Sound 请求的句柄快照，包含暂停音效；读取不创建宿主。</summary>
+        /// <returns>当前音效的独立句柄数组。没有宿主或有效请求时为空，数组中的句柄仍会随播放结束而失效。</returns>
         public static AudioHandle[] GetPlayingSounds()
         {
             if (!AudioManager.TryGetInstance(out var host))
@@ -948,6 +985,7 @@ namespace YLFramework.Audio
         }
         /// <summary>以当前 Sound 句柄覆盖调用方列表，避免创建快照数组。</summary>
         /// <param name="destination">接收句柄的非空列表，原有元素先被清除。</param>
+        /// <exception cref="ArgumentNullException">目标列表为 null。</exception>
         public static void CopyPlayingSounds(List<AudioHandle> destination)
         {
             if (destination == null)

@@ -17,17 +17,20 @@ using Object = UnityEngine.Object;
 
 namespace YLFramework.Editor.Resource
 {
-    /// <summary>官方内容构建的实际结果；不代表已上传、部署或完成 Player 验证。</summary>
+    /// <summary>记录一次成功的 Addressables 内容构建及其输入身份。报告不表示已构建 Player 或上传产物。</summary>
     public sealed class ResourceEditorBuildReport
     {
+        /// <summary>官方构建器返回的结果。OutputPath 指向构建输出的运行时设置文件，后续构建可能覆盖该文件。</summary>
         public AddressablesPlayerBuildResult Result
         {
             get; internal set;
         }
+        /// <summary>构建时项目默认 Addressables 设置资产的 GUID。</summary>
         public string SettingsGuid
         {
             get; internal set;
         }
+        /// <summary>本次构建采用的活动 Profile 标识，区别于可重命名的显示名称。</summary>
         public string ProfileId
         {
             get; internal set;
@@ -36,14 +39,17 @@ namespace YLFramework.Editor.Resource
         {
             get; set;
         }
+        /// <summary>构建内容时编辑器的活动目标平台。</summary>
         public BuildTarget Target
         {
             get; internal set;
         }
+        /// <summary>本地内容状态归档的绝对路径。全量构建时指向新归档，更新构建时仍指向作为输入的原归档。</summary>
         public string ContentStatePath
         {
             get; internal set;
         }
+        /// <summary>为 true 表示使用已有 Player 的内容状态构建更新，为 false 表示执行全量构建。</summary>
         public bool IsContentUpdate
         {
             get; internal set;
@@ -56,12 +62,13 @@ namespace YLFramework.Editor.Resource
         {
             get; set;
         }
+        /// <summary>汇总构建类型、平台、Profile 标识、设置输出和状态归档路径，供工作台显示。</summary>
         public string Summary => "Addressables " + (IsContentUpdate ? "Content Update" : "Full Build") +
             "\nTarget=" + Target + " / Profile=" + ProfileId + "\nOutput=" + Result.OutputPath +
             "\nContentState=" + ContentStatePath;
     }
 
-    /// <summary>仅编排官方构建，不维护私有 Catalog、BundleMap、发布快照或运行时配置工厂。</summary>
+    /// <summary>预检并同步调用当前平台的 Addressables 内容构建器，区分全量构建和基于原 Player 状态的更新。</summary>
     public static class ResourceEditorOperations
     {
         private const string ContentStateFileName = "addressables_content_state.bin";
@@ -186,7 +193,10 @@ namespace YLFramework.Editor.Resource
             internal bool CanBuild => Checks.All(check => check.State is BuildCheckState.Ready or BuildCheckState.Warning);
         }
 
-        /// <summary>只读门禁；不切平台、Profile、Builder，不保存用户场景或自动修复设置。</summary>
+        /// <summary>检查编辑器、资源配置、构建器和未保存的更改，不切换平台、保存场景或修正设置。</summary>
+        /// <param name="settings">项目已登记并保存的默认 Addressables 设置，需选定有效的 Profile。</param>
+        /// <remarks>一般警告不阻断构建。此检查不验证本地归档路径或旧内容状态。</remarks>
+        /// <exception cref="InvalidOperationException">存在阻断项，或尚未完成必要检查。</exception>
         public static void ValidateBuild(AddressableAssetSettings settings) => RequireBuild(settings);
 
         internal static BuildPreflight InspectBuild(AddressableAssetSettings settings, bool validateConfiguration = true)
@@ -378,7 +388,18 @@ namespace YLFramework.Editor.Resource
             return full;
         }
 
-        /// <summary>构建当前官方配置，并以拒绝覆盖的方式保存该 Player/平台对应的官方内容状态文件。</summary>
+        /// <summary>执行全量内容构建，并将本次生成的内容状态另存为供后续更新使用的归档。</summary>
+        /// <param name="settings">已保存并能通过 <see cref="ValidateBuild"/> 的项目默认设置。</param>
+        /// <param name="contentStateArchivePath">构建输出之外的新本地 .bin 路径，扩展名不区分大小写。
+        /// 父目录须存在，目标和相应的 .meta 均不能被占用。</param>
+        /// <param name="cancellation">默认不取消。在预检前和官方构建返回后检查，不打断正在执行的官方构建。</param>
+        /// <returns>含实际输出和新归档路径的报告。归档成功不代表已经封存用于签名更新的基线。</returns>
+        /// <remarks>若在官方构建返回后取消，仍可能已有构建产物，此方法不会回滚官方输出。</remarks>
+        /// <exception cref="ArgumentException">归档不是本地 .bin 文件路径，或与正在使用的构建路径冲突。</exception>
+        /// <exception cref="IOException">归档路径已占用、父目录不存在、文件读写失败或归档字节与构建输出不一致。</exception>
+        /// <exception cref="InvalidDataException">官方构建未生成必要的运行时设置或有效的内容状态文件。</exception>
+        /// <exception cref="InvalidOperationException">预检失败、路径经过链接、构建输入身份变化或官方构建器报告失败。</exception>
+        /// <exception cref="OperationCanceledException">在取消检查点检测到取消请求。</exception>
         public static ResourceEditorBuildReport BuildContent(AddressableAssetSettings settings, string contentStateArchivePath,
             CancellationToken cancellation = default) =>
             BuildContent(settings, contentStateArchivePath, cancellation, null);
@@ -423,7 +444,18 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        /// <summary>用明确的官方旧内容状态构建更新；限制冲突须先在官方工具中处理，不擅自搬组。</summary>
+        /// <summary>从目标 Player 的内容状态归档构建更新。发现内容更新限制时停止，需先在官方工具中处理。</summary>
+        /// <param name="settings">已通过预检的项目默认设置，须启用远程 Catalog 并沿用归档记录的加载路径。</param>
+        /// <param name="previousContentStatePath">目标 Player 全量构建时另存的本地 .bin 文件，扩展名不区分大小写。
+        /// 不能使用随构建覆盖的工作文件。</param>
+        /// <param name="cancellation">默认不取消。读取归档和构建前后检查取消，不中断官方构建器或撤销其输出。</param>
+        /// <returns>更新构建的结果。报告保留原归档路径，提交给官方工具的是临时副本。</returns>
+        /// <exception cref="FileNotFoundException">未提供归档或归档文件不存在。</exception>
+        /// <exception cref="ArgumentException">归档路径不符合要求，或指向活动构建输出。</exception>
+        /// <exception cref="InvalidDataException">内容状态与当前环境或目录配置不匹配，或缺少必要构建产物。</exception>
+        /// <exception cref="InvalidOperationException">构建检查不通过、更新限制未解决、构建身份变化或构建失败。</exception>
+        /// <exception cref="IOException">文件读写失败，或发现原归档内容在构建期间发生变化。</exception>
+        /// <exception cref="OperationCanceledException">在取消检查点检测到取消请求。</exception>
         public static ResourceEditorBuildReport BuildContentUpdate(AddressableAssetSettings settings, string previousContentStatePath,
             CancellationToken cancellation = default) =>
             BuildContentUpdate(settings, previousContentStatePath, null, cancellation);
@@ -506,6 +538,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
+        // 官方构建会触发外部回调。成功返回后还要确认所选设置、平台与构建器仍对应预检时的报告。
         private static void RequireBuildIdentity(AddressableAssetSettings settings, BuildPreflight preflight, string operation)
         {
             if (!ResourcePlayModeScripts.IsProjectDefault(settings) ||
@@ -582,7 +615,7 @@ namespace YLFramework.Editor.Resource
 
         private static string RequireStateFileName(string path)
         {
-            if (string.IsNullOrWhiteSpace(path) || !path.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) ||
+            if (!ResourcePathValidation.HasContentStateExtension(path) ||
                 ResourceManagerConfig.ShouldPathUseWebRequest(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
                 path.StartsWith("//", StringComparison.Ordinal))
             {

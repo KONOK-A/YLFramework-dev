@@ -15,7 +15,8 @@ namespace YLFramework.Http
     /// <summary>主线程轻量 HTTP 入口；每笔请求独占传输，不管理认证、重试或共享资源生产者。</summary>
     /// <remarks>
     /// 入口立即创建并尝试启动请求，逐请求设置原生超时，默认 5 秒。发送前钩子可覆盖超时和请求头。
-    /// 参数、构造和配置错误记入返回请求；无有效执行会话时返回失效请求，不遗留待完成的传输。
+    /// 参数、构造和配置错误记入返回请求。发送前发现执行会话失效则返回 Invalidated。
+    /// 等待只表示结束，请检查 Status。原生传输由请求自动释放，提前退出时由发起方在创建线程调用 Abort。
     /// </remarks>
     public class HttpManager
     {
@@ -40,16 +41,17 @@ namespace YLFramework.Http
 
         /// <summary>发送前同步配置。不得持有或释放借用的原生请求/Handler；异常使本请求失败。</summary>
         /// <remarks>
-        /// 调用前已设置本次请求的超时和请求头，订阅者可按注册顺序覆盖配置。
-        /// 订阅者应在自己的生命周期结束时解除订阅；HTTP 会话重置时清空订阅。
+        /// 调用前已设置本次请求的超时和请求头。按订阅顺序同步调用，后者可覆盖前者，抛错会中断配置。
+        /// 在回调中发起新请求会再次触发配置。订阅者退出时应退订，会话重置后需重新订阅。
         /// 初始及回调返回时附着的 Handler 归 HTTP；同一回调内创建并再次替换的中间 Handler 由配置者释放。
         /// </remarks>
         public static event Action<UnityWebRequest> PreWebRequest;
 
         /// <summary>原生完成后的同步借读观察（含协议/网络错误），第二参数为未缩放耗时（秒）。</summary>
         /// <remarks>
-        /// Status 与响应快照已提交，原生对象仅在回调期间借用，不得持有或释放；取消和构造失败不触发此事件。
-        /// 观察异常逐个报告，不改结果；基类 IsDone 及完成通知在资源释放后才更新，完成订阅应读取请求快照。
+        /// Status 与响应快照已提交。原生对象仅在回调期间借用，不得持有或释放。取消、失效及快照提交前的失败不触发。
+        /// 按订阅顺序同步通知，单个观察者抛错不影响后续通知。订阅者退出时应退订，会话重置后需重新订阅。
+        /// 此时 Abort 不再改变结果。基类 IsDone 及完成通知在资源释放后才更新。
         /// </remarks>
         public static event Action<UnityWebRequest, float> PostWebRequest;
 
@@ -96,11 +98,12 @@ namespace YLFramework.Http
         }
 #endif
 
-        /// <summary>GET 参数保留原 query/fragment，键和值分别编码；null 值按空值，数值使用 InvariantCulture。</summary>
+        /// <summary>以 GET 追加查询参数，保留原查询和片段。键和值单独编码，null 值按空字符串，数值使用固定区域格式。</summary>
         /// <param name="url">绝对 HTTP 或 HTTPS 地址。</param>
         /// <param name="param">追加的查询参数；null 或空字典不追加。</param>
         /// <param name="headers">发送前设置的请求头；允许为 null。</param>
         /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        /// <returns>已尝试发送的独立请求。地址、参数编码或超时设置无效时返回失败请求，通过 Exception 读取原因。</returns>
         public static SendWebRequest Get(string url, Dictionary<string, object> param = null,
             Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
             => Create(operation => Build(operation, QueryUrl(url, param), UnityWebRequest.kHttpVerbGET,
@@ -111,6 +114,7 @@ namespace YLFramework.Http
         /// <param name="param">表单字段；null 表示空表单。</param>
         /// <param name="headers">附加请求头，可覆盖初始 Content-Type；允许为 null。</param>
         /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        /// <returns>本次表单请求。构造或配置出错时立即以 Failed 结束，响应到达后按 Status 判定结果。</returns>
         public static SendWebRequest PostForm(string url, Dictionary<string, string> param,
             Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
             => Create(operation =>
@@ -138,6 +142,7 @@ namespace YLFramework.Http
         /// <param name="param">待序列化的请求体字典。</param>
         /// <param name="headers">附加请求头，可覆盖初始 Content-Type；允许为 null。</param>
         /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        /// <returns>本次 JSON 请求。字典序列化或配置出错时返回失败请求，Exception 保留原始异常。</returns>
         public static SendWebRequest PostJson(string url, Dictionary<string, object> param,
             Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
             => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbPOST,
@@ -148,27 +153,22 @@ namespace YLFramework.Http
         /// <param name="jsonParam">待按 UTF-8 编码的原始请求体，不能为 null。</param>
         /// <param name="headers">附加请求头，可覆盖初始 Content-Type；允许为 null。</param>
         /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        /// <returns>本次原文提交请求。传入 null 时返回 Failed 并记录 ArgumentNullException，空字符串仍可提交。</returns>
         public static SendWebRequest PostBody(string url, string jsonParam,
             Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
             => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbPOST,
                 jsonParam ?? throw new ArgumentNullException(nameof(jsonParam)), "application/json; charset=utf-8"),
                 headers, timeoutSeconds);
 
-        /// <summary>以 PUT 提交字典的 UTF-8 JSON。</summary>
-        /// <param name="url">绝对 HTTP 或 HTTPS 地址。</param>
-        /// <param name="param">待序列化的请求体字典；null 序列化为 JSON null。</param>
-        /// <param name="headers">附加请求头，可覆盖初始 Content-Type；允许为 null。</param>
-        /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        /// <summary>以 PUT 提交字典的 UTF-8 JSON，null 字典会序列化为 JSON null。</summary>
+        /// <inheritdoc cref="PostJson"/>
         public static SendWebRequest Put(string url, Dictionary<string, object> param,
             Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
             => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbPUT,
                 JsonConvert.SerializeObject(param), "application/json; charset=utf-8"), headers, timeoutSeconds);
 
-        /// <summary>以 DELETE 提交字典的 UTF-8 JSON。</summary>
-        /// <param name="url">绝对 HTTP 或 HTTPS 地址。</param>
-        /// <param name="param">待序列化的请求体字典；null 序列化为 JSON null。</param>
-        /// <param name="headers">附加请求头，可覆盖初始 Content-Type；允许为 null。</param>
-        /// <param name="timeoutSeconds">本次原生超时（秒），默认 5，0 表示不设超时。须能表示为非负 Int32 毫秒数。</param>
+        /// <summary>以 DELETE 发送 UTF-8 JSON 请求体，null 字典也会发送 JSON null。</summary>
+        /// <inheritdoc cref="PostJson"/>
         public static SendWebRequest Delete(string url, Dictionary<string, object> param,
             Dictionary<string, string> headers = null, int timeoutSeconds = DefaultTimeoutSeconds)
             => Create(operation => Build(operation, url, UnityWebRequest.kHttpVerbDELETE,

@@ -173,8 +173,9 @@ function Get-YLFrozenEncryptionRelease {
     $files += @{ path = $catalogFile; sha256 = Get-YLFrozenFileSha256 (Join-Path $Repository $catalogFile) }
     Assert-YLFrozenCommittedFiles -Repository $Repository -SourceCommit $SourceCommit -Files $files -FullPackageInventory `
         -RequireLfs 'PackageSources/com.kano.ylframework.resource-encryption/Runtime/Plugins/Win64/ylresource_tink.dll'
+    $products = @(New-YLProductPackageSet -Sources $sources -Catalog $catalog)
     foreach ($package in $release.packages) {
-        $sourcePackage = @($sources | Where-Object id -CEQ $package.id)
+        $sourcePackage = @($products | Where-Object id -CEQ $package.id)
         if ($sourcePackage.Count -ne 1 -or $sourcePackage[0].version -cne $package.version -or $sourcePackage[0].payloadSha256 -cne $package.payloadSha256) {
             throw "Release package payload does not match clean SourceCommit: $($package.id)"
         }

@@ -6,24 +6,16 @@ using YLFramework.Foundation;
 namespace YLFramework.Mission
 {
 
-    /// <summary>
-    /// 任务状态
-    /// </summary>
+    /// <summary>决定任务是否监听条件和自动完成的运行状态。</summary>
     public enum MissionState
     {
-        /// <summary>
-        /// 未开始
-        /// </summary>
+        /// <summary>初始或重置后的状态，任务尚未监听条件变化。</summary>
         [Tooltip("未开始")]
         NotStarted,
-        /// <summary>
-        /// 执行中
-        /// </summary>
+        /// <summary>监听条件进度和满足通知，进入时也会检查能否完成。</summary>
         [Tooltip("执行中")]
         InProgress,
-        /// <summary>
-        /// 已完成
-        /// </summary>
+        /// <summary>已结束条件监听，进度固定为 1。奖励由业务另行发放。</summary>
         [Tooltip("已完成")]
         Completed,
     }
@@ -31,7 +23,11 @@ namespace YLFramework.Mission
     /// <summary>
     /// 任务运行实例，协调条件监听、状态通知和完成后的共享参数重置。
     /// </summary>
-    /// <remarks>管理器绑定独立的配置副本；奖励仅保存配置，本类不发奖，也不负责存档。</remarks>
+    /// <remarks>
+    /// 从 MissionManager 借用运行实例，移除配表后不可继续访问。框架不负责发奖和存档。
+    /// 状态和进度回调同步执行，异常会中断后续通知。订阅者退出时应退订，重置任务也会清空委托。
+    /// 基类钩子为空，派生实现无需调用基类。
+    /// </remarks>
     public class MissionBase
     {
 
@@ -40,9 +36,7 @@ namespace YLFramework.Mission
         private MissionState _state = MissionState.NotStarted;
         private int _version;
 
-        /// <summary>
-        /// 自定义数据
-        /// </summary>
+        /// <summary>本次任务的业务数据。重置或回收时清空引用，资源由业务自行释放。</summary>
         [Tooltip("自定义数据")]
         public object UserData;
 
@@ -50,18 +44,15 @@ namespace YLFramework.Mission
 
         #region 属性
 
-        /// <summary>
-        /// 任务配置数据
-        /// </summary>
+        /// <summary>本次运行专用的任务定义和条件副本。配表移除后解除绑定。</summary>
         public MissionConfigData MissionConfig
         {
             get; internal set;
         }
 
-        /// <summary>
-        /// 任务状态
-        /// </summary>
-        /// <remarks>切换时先调整条件监听，再调用状态钩子和通知；进入执行中还会立即检查已有条件。</remarks>
+        /// <summary>切换任务状态并同步通知。重复设置相同状态时无操作。</summary>
+        /// <remarks>先调整条件监听，再执行钩子和委托。进入执行中会立即检查完成条件。直接设为 Completed 不执行完成后的参数归零。</remarks>
+        /// <exception cref="InvalidOperationException">尝试切换状态时任务尚未绑定配置或已释放。</exception>
         public MissionState State
         {
             get
@@ -81,10 +72,8 @@ namespace YLFramework.Mission
 
         internal int ConfigNameHash;
 
-        /// <summary>
-        /// 当前任务进度(0-1)
-        /// </summary>
-        /// <remarks>已完成固定为 1；无条件为 0，多条件取进度乘积，并非平均值。</remarks>
+        /// <summary>完成时为 1，否则取各条件进度的乘积。无条件且未完成时为 0。</summary>
+        /// <remarks>例如条件要求数值大于 10，当前值为 10 时进度已是 1。判断完成请读取 <see cref="State"/>。</remarks>
         public float Progress
         {
             get
@@ -120,17 +109,12 @@ namespace YLFramework.Mission
 
         #region 事件
 
-        /// <summary>
-        /// 状态改变时触发
-        /// </summary>
-        /// <remarks>在 OnStateChange 返回且本次状态仍有效时同步调用；静默切换不调用。</remarks>
+        /// <summary>状态钩子返回后，若仍处于本次切换的状态，则以当前任务为参数通知。静默切换跳过此委托。</summary>
         [Tooltip("状态改变时触发")]
         public Action<MissionBase> StatusChanged;
 
-        /// <summary>
-        /// 进度改变时触发
-        /// </summary>
-        /// <remarks>执行中的条件参数更新后，先调用 OnProgressChange，再通知本委托；不比较总进度是否变化。</remarks>
+        /// <summary>执行中的条件更新后，先调用 OnProgressChange，任务仍有效且在执行时再传入本任务和该条件。</summary>
+        /// <remarks>即使总进度没有变化也可能收到通知。</remarks>
         [Tooltip("进度改变时触发")]
         public Action<MissionBase, MissionCondition> ProgressValueChanged;
 
@@ -139,24 +123,19 @@ namespace YLFramework.Mission
 
         #region 方法
 
-        /// <summary>
-        /// 完成任务的条件满足时触发
-        /// </summary>
+        /// <summary>进入执行中或收到任一满足通知时复查全部条件。只有非空的条件集合才能触发自动完成。</summary>
         private void OnCompleteConditionMeet()
         {
-            // 如果该任务不是在执行中的状态 则不需要处理
             if (State != MissionState.InProgress)
             {
                 return;
             }
 
-            // 如果没有条件 任务则不能完成
             if (MissionConfig.conditions.Count == 0)
             {
                 return;
             }
 
-            // 判断完成的条件是否全都满足
             foreach (var item in MissionConfig.conditions)
             {
                 if (!item.IsMet)
@@ -177,7 +156,6 @@ namespace YLFramework.Mission
         /// <summary>仅向执行中的任务转发条件进度更新，并在钩子返回后检查实例版本与状态。</summary>
         private void OnConditionProgressChange(MissionCondition condition)
         {
-            // 如果状态不是进行中 直接return
             if (State != MissionState.InProgress)
             {
                 return;
@@ -197,7 +175,6 @@ namespace YLFramework.Mission
         internal void Init(IReadOnlyDictionary<int, MissionParameter> parameters)
         {
             _version++;
-            // 初始化条件
             foreach (var item in MissionConfig.conditions)
             {
                 item.Init(parameters);
@@ -216,11 +193,9 @@ namespace YLFramework.Mission
                     condition.Dispose();
                 }
             }
-            // 清理事件
             StatusChanged = null;
             ProgressValueChanged = null;
 
-            // 重置状态
             _state = MissionState.NotStarted;
             UserData = null;
         }
@@ -251,18 +226,14 @@ namespace YLFramework.Mission
             }
         }
 
-        /// <summary>
-        /// 任务状态改变时调用
-        /// </summary>
-        /// <param name="state">当前任务状态</param>
+        /// <summary>状态和条件监听已更新，在 StatusChanged 通知之前调用。静默切换不调用。</summary>
+        /// <param name="state">本次提交的新状态。重入更改状态可能使外层通知失效。</param>
         protected virtual void OnStateChange(MissionState state)
         {
 
         }
 
-        /// <summary>
-        /// 任务进度改变时调用
-        /// </summary>
+        /// <summary>任务执行期间收到条件进度通知时调用，先于 ProgressValueChanged。可从配置副本读取已更新的条件。</summary>
         protected virtual void OnProgressChange()
         {
 
@@ -278,7 +249,7 @@ namespace YLFramework.Mission
                 return;
             }
 
-            // 遍历所有条件 判断是否有别的任务引用该参数
+            // 参数在同表任务间共享。每次写零可能同步改变其他任务的状态，因此要逐项重新检查引用。
 
             foreach (var condition in MissionConfig.conditions)
             {
@@ -286,7 +257,6 @@ namespace YLFramework.Mission
                 {
                     continue;
                 }
-                // 对值进行重置
                 if (condition.Param != null)
                 {
                     condition.Param.Value = 0;
@@ -322,11 +292,10 @@ namespace YLFramework.Mission
         }
 
 
-        /// <summary>
-        /// 修改任务状态并且不会触发状态改变的事件
-        /// </summary>
-        /// <param name="state">任务状态</param>
-        /// <remarks>跳过状态钩子和状态通知，但仍调整监听并检查完成条件；由此引发的完成切换仍可能通知。</remarks>
+        /// <summary>跳过本次状态切换的钩子和通知，仍调整条件监听。</summary>
+        /// <param name="state">目标状态。与当前状态相同时无操作。</param>
+        /// <remarks>进入执行中仍会立即检查条件。若因此自动完成，切换到 Completed 时会正常通知。</remarks>
+        /// <exception cref="InvalidOperationException">切换时任务尚未绑定配置或已释放。</exception>
         public void SetStateWithoutNotify(MissionState state)
         {
             if (this._state == state)
@@ -351,12 +320,10 @@ namespace YLFramework.Mission
 
             if (state == MissionState.InProgress)
             {
-                // 监听条件改变的事件
                 AddListener();
             }
             else
             {
-                // 移除事件
                 RemoveListener();
             }
 
@@ -371,7 +338,7 @@ namespace YLFramework.Mission
                 StatusChanged?.Invoke(this);
             }
 
-            // 如果任务状态被切换为执行中 这里判断一下是否已经完成
+            // 参数可能在任务开始前就已满足，此后未必再有变化。状态回调也可能移除或重置任务，须先核对版本。
             if (version == _version && this._state == state && state == MissionState.InProgress)
             {
                 OnCompleteConditionMeet();

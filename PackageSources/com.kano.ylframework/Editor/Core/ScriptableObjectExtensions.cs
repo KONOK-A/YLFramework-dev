@@ -11,14 +11,14 @@ namespace YLFramework.Editor.Core
     {
 #if UNITY_EDITOR
 
-        // Fix编码
         /// <summary>本工具允许写入的唯一资产根目录，可在其下创建子目录。</summary>
         public const string GeneratedAssetRoot = "Assets/YLFrameworkData/ScriptableObjects";
 
-        /// <summary>
-        /// 在YL专用生成目录下创建资源文件
-        /// </summary>
-        /// <param name="scriptableObject">尚未归属 AssetDatabase 的有效新实例。</param>
+        /// <summary>在 <see cref="GeneratedAssetRoot"/> 下按类型名创建并选中新的 .asset 文件，不登记创建操作的 Undo。</summary>
+        /// <param name="scriptableObject">尚未保存的新实例。创建成功后成为资产，失败时本方法不销毁实例。</param>
+        /// <exception cref="ArgumentNullException">实例为 null 或已被销毁。</exception>
+        /// <exception cref="InvalidOperationException">实例已经属于 AssetDatabase。</exception>
+        /// <exception cref="IOException">生成路径经过链接、已有内容占用目标，或目录创建失败。</exception>
         public static void CreateAsset(this ScriptableObject scriptableObject)
         {
             scriptableObject.CreateAsset(GeneratedAssetRoot);

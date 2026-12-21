@@ -11,8 +11,13 @@ using YLFramework.Update;
 
 namespace YLFramework.Skill
 {
-    /// <summary>保留技能装备/释放流程。CLR宿主退出显式CloseHost，整个会话由Shutdown归还。</summary>
-    /// <remarks>源配表只提供定义；每次装备分配池化技能及配置副本，并在移除时统一清理。批量操作不保证原子回滚。</remarks>
+    /// <summary>在 Unity 主线程登记技能配表，为各宿主装备、更新和回收技能。</summary>
+    /// <remarks>
+    /// 每次装备分配池化实例和独立配置副本。宿主退出时调用 <see cref="CloseHost"/>。
+    /// 配表由首次登记者负责移除。加载入口首次登记时持有独立资源租约，重复加载不改变原来的保活和移除责任。
+    /// 批量操作逐项生效，中途异常不会回滚已成功项。
+    /// <para>组件宿主所在的 GameObject 在层级中未激活时跳过更新。只禁用组件本身不会暂停技能。</para>
+    /// </remarks>
     public static class SkillManager
     {
         // 每次登记创建独立身份，即使回调撤销后登记了相同根和 ID，也不能继续交付旧实例。
@@ -56,8 +61,12 @@ namespace YLFramework.Skill
         }
 
         /// <summary>校验技能 ID 和运行类型后登记源配表；同一资产重复登记无操作，不同同名资产会抛错。</summary>
+        /// <param name="config">由调用方保活的配表根。登记期间保持条目、ID、顺序和运行脚本不变。</param>
         /// <remarks>本入口不创建技能实例，也不接管调用方的资源租约。</remarks>
         /// <returns>首次登记返回 true，由本次登记者负责移除。重复登记返回 false。</returns>
+        /// <exception cref="ArgumentNullException">配表为空或已销毁。</exception>
+        /// <exception cref="InvalidOperationException">正在关闭、根名冲突、条目为空、技能 ID 在已登记根或本根中重复，或运行类型无效。</exception>
+        /// <exception cref="OperationCanceledException">登记期间技能管理器关闭，本次登记失效。</exception>
         public static bool AddConfig(SkillsConfig config)
         {
             if (!config)
@@ -110,16 +119,28 @@ namespace YLFramework.Skill
             return true;
         }
 
-        /// <summary>只同步登记已加载配表，冷资源明确抛 InProgress；根租约保留到配表或管理器关闭。</summary>
-        /// <remarks>同一资产已有管理器租约时释放本次取得的租约；登记失败也释放本次租约。</remarks>
+        /// <summary>同步登记已就绪的技能配表，不启动加载。</summary>
+        /// <param name="resources">由应用启动并持有的资源系统。</param>
+        /// <param name="address">按 <see cref="SkillsConfig"/> 类型持有有效单项租约的精确地址。</param>
+        /// <returns>已登记的源根，供登记期间借读。</returns>
+        /// <exception cref="ArgumentNullException">资源系统为空。</exception>
+        /// <exception cref="ResourceException">地址或会话无效。未就绪报 InProgress，可改用 <see cref="LoadConfigAsync"/>。</exception>
+        /// <exception cref="InvalidOperationException">不在主线程或登记未通过 <see cref="AddConfig"/> 的校验。</exception>
+        /// <exception cref="OperationCanceledException">取得租约或登记期间技能会话已结束。</exception>
         public static SkillsConfig LoadConfig(ResourceSystem resources, ResourceAddress address)
         {
             return _configLoads.Load(resources, address,
                 "The Skill config is not loaded. Use LoadConfigAsync: ");
         }
 
-        /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
-        /// <returns>实际登记的配表根。重复取得同一根时不增加登记或移除责任。</returns>
+        /// <summary>加载技能配表并尝试登记。<see cref="Shutdown"/> 取消本域等待，不停止共享资源系统。</summary>
+        /// <param name="resources">由应用保活到配表移除之后的资源系统。</param>
+        /// <param name="address">技能配表根的精确项目地址。</param>
+        /// <returns>等待成功后得到已登记的源根。加载或登记失败时由等待方接收异常，未接管的租约由本次请求归还。</returns>
+        /// <exception cref="ArgumentNullException">传入的资源系统为空，等待任务时抛出。</exception>
+        /// <exception cref="InvalidOperationException">调用线程无效、管理器正在关闭或配表登记被拒绝。</exception>
+        /// <exception cref="ResourceException">地址、资源会话或配表加载失败。</exception>
+        /// <exception cref="OperationCanceledException">等待或登记期间技能会话已结束。</exception>
         public static async Task<SkillsConfig> LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
         {
             if (resources == null)
@@ -143,10 +164,14 @@ namespace YLFramework.Skill
             return true;
         }
 
-        /// <summary>按登记时的资产名称取得源配表；未登记或名称为 null 时返回 null。</summary>
+        /// <summary>按登记时的资产名称借读技能配表。</summary>
+        /// <param name="name">区分大小写的根资产名称，不使用显示名。</param>
+        /// <returns>已登记的源根。名称为 null 或未找到时返回 null。</returns>
         public static SkillsConfig GetConfig(string name) => name != null && _configs.TryGetValue(name, out var config) ? config : null;
         /// <summary>先取消配表登记，再移除各宿主中归属该配表的技能，并释放管理器持有的资源租约。</summary>
+        /// <param name="config">首次登记的配表实例。为空、已移除或正移除时无操作。</param>
         /// <remarks>逐宿主收集移除异常后继续清理，最后汇总抛出；不会恢复已移除的技能。</remarks>
+        /// <exception cref="AggregateException">移除技能或归还租约时发生错误。</exception>
         public static void RemoveConfig(SkillsConfig config)
         {
             if (!config)
@@ -256,8 +281,12 @@ namespace YLFramework.Skill
         }
 
         /// <summary>为宿主装备技能，建立独立配置副本和运行状态，登记字典与更新后调用 OnAdd。</summary>
+        /// <param name="host">持有稳定且已初始化的技能字典的宿主。</param>
+        /// <param name="skillId">已登记且该宿主尚未装备的技能 ID。</param>
         /// <returns>仍在宿主字典中的本次实例；添加期间被关闭或移除时可返回 null。</returns>
         /// <remarks>宿主须预先初始化 Skills；失败会清理本次实例，但不撤销构造器或 OnAdd 的外部业务副作用。</remarks>
+        /// <exception cref="ArgumentException">宿主或其技能字典为空。</exception>
+        /// <exception cref="InvalidOperationException">会话或宿主正在退出、技能已装备，或定义未登记或已改变。</exception>
         public static SkillBase AddSkills(IEquippableSkill host, int skillId)
         {
             if (host == null || host.Skills == null)
@@ -293,6 +322,7 @@ namespace YLFramework.Skill
             _depth++;
             try
             {
+                // 构造器和配置复制都可能触发业务代码。每一步返回后都要确认宿主和原登记仍接受本次装备。
                 skill = pool.Allocate();
                 if (_cancelledAdds.Contains(host) || !IsCurrent(skillId, entry))
                 {
@@ -350,6 +380,11 @@ namespace YLFramework.Skill
         }
 
         /// <summary>按输入 ID 快照逐项装备；中途异常不会撤销已成功项，关闭宿主会停止剩余添加。</summary>
+        /// <param name="host">接收整批技能的宿主，须预先初始化技能字典。</param>
+        /// <param name="skills">按输入顺序装备的 ID 列表。重复 ID 也会再次尝试装备。</param>
+        /// <exception cref="ArgumentNullException">宿主或 ID 列表为空。</exception>
+        /// <exception cref="ArgumentException">装备时宿主的技能字典为空。</exception>
+        /// <exception cref="InvalidOperationException">某项不满足单次装备的条件，例如已装备或定义无效。</exception>
         public static void AddSkills(IEquippableSkill host, IList<int> skills)
         {
             if (host == null)
@@ -380,6 +415,10 @@ namespace YLFramework.Skill
             }
         }
         /// <summary>按宿主实例快照移除选中 ID，跳过回调中已失效或被替换的实例，并汇总逐项异常。</summary>
+        /// <param name="host">拥有待移除技能的宿主。宿主或字典为空时无操作。</param>
+        /// <param name="skills">要移除的 ID 集合。重复 ID 只处理一次，未装备的 ID 忽略。</param>
+        /// <exception cref="ArgumentNullException">ID 列表为空。</exception>
+        /// <exception cref="AggregateException">有技能移除失败，其他项已继续尝试。</exception>
         public static void RemoveSkills(IEquippableSkill host, IList<int> skills)
         {
             var selected = new HashSet<int>(skills);
@@ -462,6 +501,8 @@ namespace YLFramework.Skill
         }
 
         /// <summary>先从宿主字典摘除技能并标记移除，再尝试中断、调用 OnRemove，最后安排归还池。</summary>
+        /// <param name="host">拥有该技能的宿主。宿主或字典为空时无操作。</param>
+        /// <param name="id">宿主字典中的技能 ID。未装备时无操作。</param>
         /// <remarks>即使中断抛错也尝试 OnRemove；移除后不应继续持有实例，因为它可能被其他装备请求复用。</remarks>
         public static void RemoveSkills(IEquippableSkill host, int id)
         {
@@ -500,7 +541,9 @@ namespace YLFramework.Skill
         }
 
         /// <summary>关闭宿主当前技能，取消该宿主尚在进行的添加链，并在无宿主时解除更新订阅。</summary>
-        /// <remarks>可供普通 CLR 宿主显式结束使用；不永久封禁宿主，关闭流程结束后仍可重新装备。</remarks>
+        /// <param name="host">要结束使用的宿主。传入 null 或重入关闭同一宿主时无操作。</param>
+        /// <remarks>关闭和已取消的添加链都退出后，仍可为有效宿主重新装备。</remarks>
+        /// <exception cref="AggregateException">移除宿主技能时发生错误。</exception>
         public static void CloseHost(IEquippableSkill host)
         {
             if (host == null || !_closing.Add(host))
@@ -526,11 +569,15 @@ namespace YLFramework.Skill
         }
 
         /// <summary>中断快照中仍归属宿主的技能，不卸下技能；逐项异常在遍历后汇总抛出。</summary>
+        /// <param name="host">要中断技能的宿主。宿主或字典为空时无操作。</param>
+        /// <exception cref="AggregateException">一个或多个中断回调抛错。</exception>
         public static void InterruptAllSkill(IEquippableSkill host)
         {
             ForEachOwnedSkill(host, (_, skill) => skill.Interrupt());
         }
-        /// <summary>查询宿主字典中是否有释放中的技能；宿主或字典为空时为 false。</summary>
+        /// <summary>查询当前是否有技能正在施放，不执行释放条件检查。</summary>
+        /// <param name="host">要查询的宿主。</param>
+        /// <returns>字典中至少一个技能在施放时为 true。宿主或字典为空时返回 false。</returns>
         public static bool IsAnySkillReleasing(IEquippableSkill host)
         {
             if (host?.Skills != null)
@@ -559,7 +606,7 @@ namespace YLFramework.Skill
             _late = UpdateManager.AddLateUpdateEvent(() => Dispatch(2));
         }
 
-        /// <summary>按宿主和技能快照派发指定阶段，清理已销毁宿主，跳过未激活的 Component 宿主及失效实例。</summary>
+        /// <summary>分阶段驱动技能，清理已销毁的宿主，跳过不再属于本轮的实例。</summary>
         private static void Dispatch(int phase)
         {
             if (_isStopping)
@@ -570,6 +617,7 @@ namespace YLFramework.Skill
             _depth++;
             try
             {
+                // 先固定宿主范围，轮到每个宿主时才读取其技能。嵌套派发各自租用列表，避免改写外层遍历。
                 using var hostsRental = ListPool<IEquippableSkill>.Rent(out var hosts, _hosts.Count);
                 hosts.AddRange(_hosts);
                 foreach (var host in hosts)
@@ -671,7 +719,8 @@ namespace YLFramework.Skill
         }
 
         /// <summary>关闭全部已登记宿主并请求释放整个技能会话；嵌套调用中会延后到最外层退出时完成归还。</summary>
-        /// <remarks>逐宿主收集关闭异常，清理后汇总抛出；不承诺撤销业务回调或恢复先前状态。</remarks>
+        /// <remarks>取消本域尚在等待的配表加载。重复进入关闭流程时无操作，不会停止共享资源系统。</remarks>
+        /// <exception cref="AggregateException">取消加载或关闭宿主时出现错误，其他宿主仍会尝试关闭。</exception>
         public static void Shutdown()
         {
             if (_isStopping)

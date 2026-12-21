@@ -24,7 +24,9 @@ using PackageInfo = UnityEditor.PackageManager.PackageInfo;
 
 namespace YLFramework.Editor.Resource
 {
-    /// <summary>封存的 A 构建身份和官方原始制品，供后续内容构建读取。</summary>
+    /// <summary>一次完整内容构建封存的 Player 基线，记录可用于后续内容更新的配置、目录和状态文件。</summary>
+    /// <remarks>从 <see cref="ResourceContentUpdateAuthoring.BuildBaseline"/> 或 PrepareBaseline 取得。
+    /// 可通过 <see cref="ResourceContentUpdateAuthoring.ReadBaseline"/> 重新打开回执。请一起保留回执和同目录的归档文件。</remarks>
     public sealed class ResourceContentBaseline
     {
         internal ResourceContentBaseline(ResourceEditorBuildReport build, string receiptPath, string contentStatePath,
@@ -48,68 +50,84 @@ namespace YLFramework.Editor.Resource
             Target = target;
         }
 
-        /// <summary>本进程的官方构建回执。从磁盘打开已封存基线时为空。</summary>
+        /// <summary>封存时传入的全量构建报告。按文件路径封存或从磁盘重读基线时为 null。</summary>
         public ResourceEditorBuildReport Build
         {
             get;
         }
+        /// <summary>记录各项文件摘要和构建身份的 resource-content-baseline.json 的绝对路径。</summary>
         public string ReceiptPath
         {
             get;
         }
+        /// <summary>目标 Player 的原始 Addressables 内容状态归档路径，后续构建更新时使用该文件。</summary>
         public string ContentStatePath
         {
             get;
         }
+        /// <summary>封存时内容状态归档的 SHA-256 摘要，用于识别归档变化。</summary>
         public string ContentStateSha256
         {
             get;
         }
+        /// <summary>与回执一起保存的固定启动设置副本路径，独立于构建器的临时输出。</summary>
         public string StartupSettingsPath => Path.Combine(Path.GetDirectoryName(ReceiptPath), "settings.json");
+        /// <summary>固定后的 settings.json 的 SHA-256 摘要，供清单和 Player 信任配置共同使用。</summary>
         public string StartupSettingsSha256
         {
             get;
         }
+        /// <summary>启动设置引用的逻辑 Catalog 路由，保留运行时路径占位符。</summary>
         public string CatalogRoute
         {
             get;
         }
+        /// <summary>归档中与启动设置配套的本地 Catalog 文件路径。</summary>
         public string CatalogPath => Path.Combine(Path.GetDirectoryName(ReceiptPath), Path.GetFileName(CatalogRoute));
+        /// <summary>归档 Catalog 原始文件的 SHA-256 摘要。</summary>
         public string CatalogSha256
         {
             get;
         }
+        /// <summary>内容状态中记录的 Unity 编辑器版本，后续更新构建须与之匹配。</summary>
         public string EditorVersion
         {
             get;
         }
+        /// <summary>封存时使用的 Addressables 包版本，须与启动设置和后续构建环境一致。</summary>
         public string AddressablesVersion
         {
             get;
         }
+        /// <summary>官方内容状态的 Player 版本标识，用于确定更新 Catalog 的文件名。</summary>
         public string PlayerVersion
         {
             get;
         }
+        /// <summary>原构建使用的远端 Catalog 加载路径，更新时须保持一致。构建输出目录可以不同。</summary>
         public string RemoteCatalogLoadPath
         {
             get;
         }
+        /// <summary>用于确认更新构建沿用同一份 Addressables 设置资产的 GUID。</summary>
         public string SettingsGuid
         {
             get;
         }
+        /// <summary>封存时活动 Profile 的标识。后续构建校验该标识和远端加载路径。</summary>
         public string ProfileId
         {
             get;
         }
+        /// <summary>内容所针对的 Player 平台。签名更新构建仅支持 Windows 64 位目标。</summary>
         public BuildTarget Target
         {
             get;
         }
     }
 
-    /// <summary>一次官方内容更新的实际结果和用于发布的远端 Catalog 路径。</summary>
+    /// <summary>基于已封存的 Player 生成的内容更新，包含官方构建报告和待发布的 Catalog 文件位置。</summary>
+    /// <remarks>由 <see cref="ResourceContentUpdateAuthoring.BuildContentUpdate"/> 返回。产物仍在本地，尚未暂存或上传。</remarks>
     public sealed class ResourceContentUpdateBuild
     {
         internal ResourceContentUpdateBuild(ResourceEditorBuildReport build, ResourceContentBaseline baseline, string catalogPath)
@@ -119,21 +137,26 @@ namespace YLFramework.Editor.Resource
             CatalogPath = catalogPath;
         }
 
+        /// <summary>本次更新的官方构建结果，其内容状态路径仍指向原 Player 归档。</summary>
         public ResourceEditorBuildReport Build
         {
             get;
         }
+        /// <summary>本次构建所依据的 Player 基线，暂存制品时会再次核验。</summary>
         public ResourceContentBaseline Baseline
         {
             get;
         }
+        /// <summary>远端构建输出目录中按 Player 版本命名的本地 Catalog 路径。</summary>
         public string CatalogPath
         {
             get;
         }
     }
 
-    /// <summary>为事务启动封存官方内容基线，按同一 Player 版本构建后续内容。</summary>
+    /// <summary>为签名内容更新封存 Player 启动所需的文件，并基于这份归档构建和暂存后续内容。</summary>
+    /// <remarks>基线构建和更新构建要求活动目标为 Windows 64 位。先封存，再用固定的启动设置构建 Player。
+    /// 构建、清点、暂存均为本地操作，签名和上传由发布方另行执行。</remarks>
     public static partial class ResourceContentUpdateAuthoring
     {
         private const string StartupSettingsName = "settings.json";
@@ -163,7 +186,18 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        /// <summary>先构建并封存内容，再由调用方用该启动配置构建 Player。</summary>
+        /// <summary>执行全量内容构建并封存为新基线，随后由调用方用固定后的启动设置构建 Player。</summary>
+        /// <param name="settings">已保存的默认设置。需启用远端 Catalog，并禁用随 Player 重建内容。</param>
+        /// <param name="archivePath">本地新路径，.bin 后缀不区分大小写。父目录须已存在，与 Assets 和构建输出分开，且无文件冲突。</param>
+        /// <param name="cancellation">默认不取消。构建前及全量构建的检查点响应取消，进入封存后不再检查。</param>
+        /// <returns>带本次构建报告的基线，回执和配套文件保存在归档所在目录。</returns>
+        /// <remarks>会原位替换构建输出中的 settings.json。封存失败时可能已有构建产物或部分归档文件。</remarks>
+        /// <exception cref="PlatformNotSupportedException">当前构建目标不是 Windows 64 位。</exception>
+        /// <exception cref="InvalidOperationException">设置、构建器或编辑器状态不允许执行此构建。</exception>
+        /// <exception cref="ArgumentException">归档路径不符合全量构建要求。</exception>
+        /// <exception cref="IOException">归档位置不可用或文件读写失败。</exception>
+        /// <exception cref="InvalidDataException">实际构建产物不满足封存要求。</exception>
+        /// <exception cref="OperationCanceledException">在检查点检测到取消请求。</exception>
         public static ResourceContentBaseline BuildBaseline(AddressableAssetSettings settings, string archivePath,
             CancellationToken cancellation = default)
         {
@@ -177,7 +211,15 @@ namespace YLFramework.Editor.Resource
             return PrepareBaseline(settings, build);
         }
 
-        /// <summary>封存本次官方内容构建基线，原位改写 Player 将复制的临时 settings.json。</summary>
+        /// <summary>封存当前全量构建的内容状态、启动设置和 Catalog，并原位替换构建输出中的 settings.json。</summary>
+        /// <param name="settings">生成报告时使用的设置和 Profile。须启用远端 Catalog，并禁用随 Player 重建内容。</param>
+        /// <param name="build">ResourceEditorOperations.BuildContent 返回的全量构建报告，须在临时输出被覆盖前使用。</param>
+        /// <returns>与本次报告关联的新基线。回执最后写入，失败时可能已留下部分文件。</returns>
+        /// <exception cref="PlatformNotSupportedException">当前构建目标不是 Windows 64 位。</exception>
+        /// <exception cref="ArgumentException">报告缺失、来自更新构建或与当前设置、Profile、平台不符。</exception>
+        /// <exception cref="InvalidOperationException">当前设置不支持封存，或路径经过链接。</exception>
+        /// <exception cref="InvalidDataException">原始输出已变化或与目标环境不匹配。</exception>
+        /// <exception cref="IOException">归档位置冲突或无法读写文件。</exception>
         public static ResourceContentBaseline PrepareBaseline(AddressableAssetSettings settings, ResourceEditorBuildReport build)
         {
             if (!settings || build == null || build.IsContentUpdate || build.Result == null ||
@@ -195,10 +237,26 @@ namespace YLFramework.Editor.Resource
             return PrepareBaseline(settings, Path.GetFullPath(build.Result.OutputPath), null, build.ContentStatePath, build);
         }
 
-        /// <summary>封存选装构建器已生成的正式制品。制品所在目录可由该构建器私有管理。</summary>
+        /// <summary>按选装构建器提供的实际路径封存基线，适用于没有主包全量构建报告的场合。</summary>
+        /// <param name="settings">本次内容构建使用的 Addressables 设置，须启用远端 Catalog。</param>
+        /// <param name="builtSettingsPath">本次构建生成的运行时设置文件，封存时会在原路径替换为固定启动设置。</param>
+        /// <param name="builtCatalogPath">与启动设置对应的未打包 Catalog 文件，文件名和格式须与当前 Addressables 配置匹配。</param>
+        /// <param name="contentStateArchivePath">同次构建归档的内容状态文件，.bin 后缀不区分大小写。配套文件写入同一目录。</param>
+        /// <returns>封存的基线。此入口没有原始构建报告，<see cref="ResourceContentBaseline.Build"/> 为 null。</returns>
+        /// <remarks>由调用方保证各路径来自同一次构建。封存会逐个写入文件，失败时可能已有部分输出。</remarks>
+        /// <exception cref="ArgumentException">内容状态归档路径未以 .bin 结尾。</exception>
+        /// <exception cref="PlatformNotSupportedException">当前构建目标不是 Windows 64 位。</exception>
+        /// <exception cref="InvalidOperationException">设置不支持封存或路径包含链接。</exception>
+        /// <exception cref="InvalidDataException">内容状态、启动设置或 Catalog 不符合封存要求。</exception>
+        /// <exception cref="IOException">配套文件已占用或归档文件读写失败。</exception>
         public static ResourceContentBaseline PrepareBaseline(AddressableAssetSettings settings, string builtSettingsPath,
             string builtCatalogPath, string contentStateArchivePath)
         {
+            if (!ResourcePathValidation.HasContentStateExtension(contentStateArchivePath))
+            {
+                throw new ArgumentException("请指定 .bin 内容状态归档文件。", nameof(contentStateArchivePath));
+            }
+
             return PrepareBaseline(settings, builtSettingsPath, builtCatalogPath, contentStateArchivePath, null);
         }
 
@@ -263,6 +321,7 @@ namespace YLFramework.Editor.Resource
                 state.playerVersion, state.remoteCatalogLoadPath,
                 AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(settings)), settings.activeProfileId, target);
 
+            // 先保留可供后续核对的设置和目录，再改写 Player 会复制的启动输入。回执最后落盘，不能只凭部分文件判定封存成功。
             WriteFile(baseline.StartupSettingsPath, settingsBytes);
             WriteFile(baseline.CatalogPath, catalogBytes);
             WriteFile(builtSettingsPath, settingsBytes, replace: true);
@@ -285,7 +344,14 @@ namespace YLFramework.Editor.Resource
             return baseline;
         }
 
-        /// <summary>生成只含官方本地 Catalog 入口且无 hash 依赖的启动设置，可原位改写生成物。</summary>
+        /// <summary>将启动设置固定为只加载本地 Catalog，移除自动更新依赖并写出设置文件。</summary>
+        /// <param name="settingsPath">官方构建生成的运行时设置文件。</param>
+        /// <param name="catalogName">启动 Catalog 的文件名，须与当前格式及原始设置中的本地入口一致。</param>
+        /// <param name="outputPath">目标文件路径。与输入同路径时替换源文件，其他路径须尚未占用。</param>
+        /// <returns>固定后用于启动的逻辑 Catalog 路由，包含运行时路径占位符。</returns>
+        /// <exception cref="InvalidDataException">目录入口、依赖关系或设置内容不受支持。</exception>
+        /// <exception cref="InvalidOperationException">路径包含链接或存在多个启动目录入口。</exception>
+        /// <exception cref="IOException">无法读写文件或新目标已存在。</exception>
         public static string FreezeStartupSettings(string settingsPath, string catalogName, string outputPath)
         {
             var data = ReadSettings(settingsPath);
@@ -294,7 +360,13 @@ namespace YLFramework.Editor.Resource
             return StartupCatalogRoute(catalogName);
         }
 
-        /// <summary>重新读取单独归档的 A，验证官方状态、启动设置及 Catalog 未变化。</summary>
+        /// <summary>从回执重新打开已封存的基线，复核内容状态、固定启动设置和 Catalog。</summary>
+        /// <param name="receiptPath">私有归档目录中 resource-content-baseline.json 的路径。</param>
+        /// <returns>通过文件核对的基线。磁盘回执不还原进程内的 <see cref="ResourceContentBaseline.Build"/>。</returns>
+        /// <exception cref="JsonException">回执不是可解析的 JSON 对象或存在重复字段。</exception>
+        /// <exception cref="InvalidDataException">回执不完整、版本不支持或归档文件与记录不一致。</exception>
+        /// <exception cref="IOException">找不到或无法读取所需文件。</exception>
+        /// <exception cref="InvalidOperationException">读取路径包含链接。</exception>
         public static ResourceContentBaseline ReadBaseline(string receiptPath)
         {
             ResourcePathValidation.RejectLinks(receiptPath);
@@ -309,7 +381,7 @@ namespace YLFramework.Editor.Resource
             }
 
             var stateName = Field("contentStateName");
-            if (stateName != Path.GetFileName(stateName) || !stateName.EndsWith(".bin", StringComparison.Ordinal))
+            if (stateName != Path.GetFileName(stateName) || !ResourcePathValidation.HasContentStateExtension(stateName))
             {
                 throw new InvalidDataException("Invalid archived official content state filename.");
             }
@@ -337,7 +409,18 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        /// <summary>仅用封存的 A 官方状态执行更新，远端输出 Profile 路径须指向新的私有目录。</summary>
+        /// <summary>沿用已封存 Player 的内容状态构建更新，验证新的版本化 Catalog，保留原归档。</summary>
+        /// <param name="settings">须沿用基线的设置资产、Profile、远端加载路径以及匹配的官方版本和平台。</param>
+        /// <param name="baseline">原 Player 的已封存基线，可通过 <see cref="ReadBaseline"/> 重新打开。</param>
+        /// <param name="remoteBuildRoot">与远端 Catalog 构建路径一致的已有空目录，须与 Assets、本地构建输出和基线归档分开。</param>
+        /// <param name="cancellation">默认不取消。构建前和官方更新构建的检查点响应取消，不撤销已生成的文件。</param>
+        /// <returns>本次更新的报告、原基线和待暂存的 Catalog 路径。</returns>
+        /// <exception cref="PlatformNotSupportedException">当前构建目标不是 Windows 64 位。</exception>
+        /// <exception cref="ArgumentNullException">未提供基线。</exception>
+        /// <exception cref="InvalidDataException">基线与环境不符、归档变化或没有得到预期的更新产物。</exception>
+        /// <exception cref="InvalidOperationException">构建预检、路径检查、更新限制检查或官方构建失败。</exception>
+        /// <exception cref="IOException">读取归档或写入构建产物失败。</exception>
+        /// <exception cref="OperationCanceledException">在检查点检测到取消请求。</exception>
         public static ResourceContentUpdateBuild BuildContentUpdate(AddressableAssetSettings settings, ResourceContentBaseline baseline,
             string remoteBuildRoot, CancellationToken cancellation = default)
         {
@@ -481,6 +564,7 @@ namespace YLFramework.Editor.Resource
             var catalog = FindStartupCatalog(data, catalogName);
             var dependencies = catalog.Dependencies ?? Array.Empty<string>();
             var catalogKey = ResourceManagerRuntimeData.kCatalogAddress;
+            // 只允许移除与主 Catalog 一一对应的官方哈希定位记录。其他入口若被直接清空，可能改变初始化行为。
             foreach (var location in data.CatalogLocations.Where(location => location != catalog))
             {
                 if (location?.Keys == null || location.Keys.Length != 1 || location.Provider != typeof(TextDataProvider).FullName ||

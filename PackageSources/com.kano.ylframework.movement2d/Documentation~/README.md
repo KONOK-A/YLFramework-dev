@@ -14,7 +14,7 @@
 
 ## 前置与程序集
 
-自有包来源配置见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，该链接指向源码仓库当前文档。
+自有包来源配置见[安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，对应资料随该包提供。
 
 两个 Runtime 各自引用主包 `YLFramework.Runtime`，不互相引用。`YLFramework.Movement2D.Editor` 依赖两个 Runtime 和主包 `YLFramework.Editor`，仅在自定义编辑器需要访问其中的类型时引用。
 

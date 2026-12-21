@@ -15,6 +15,7 @@ param(
     [string] $Dotnet = (Get-Command dotnet -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue).Source,
     [string] $NUnitAssembly = (Join-Path $env:USERPROFILE '.nuget/packages/nunit/3.14.0/lib/net45/nunit.framework.dll'),
     [switch] $KeepArtifacts,
+    [switch] $KeepReport,
     [switch] $Apply
 )
 
@@ -97,6 +98,9 @@ function Get-OfflineSelection([string] $Executable, [object] $InputIdentity) {
 }
 
 try {
+    if ($KeepReport -and ($KeepArtifacts -or $Action -cnotin @('Discover','Run'))) {
+        throw 'Use KeepReport for Run or Discover without KeepArtifacts.'
+    }
     if ($UpmReport -and $Action -cnotin @('Discover','Run')) { throw 'UpmReport requires offline discovery or execution.' }
     if ($InputSystemOnly -and ($Module -cne 'Core' -or $Suite -cne 'Daily' -or $Action -cnotin @('Discover','Run'))) {
         throw 'InputSystemOnly is available only for Daily/Core discovery or execution.'
@@ -149,7 +153,8 @@ try {
                 . (Join-Path $PSScriptRoot 'UnityHost.ps1')
                 $definition = Resolve-YLUnityDefinition $definition $Suite
                 Invoke-YLUnitySuite -Repository $repository -Definition $definition -EditorProfile $editor -Unity $Unity -WorkspaceRoot $root `
-                    -Action $Action -Suite $Suite -Module $Module -TimeoutSeconds $TimeoutSeconds -Selection $Selection -DOTweenArchive $DOTweenArchive -InputSystemOnly:$InputSystemOnly -KeepArtifacts ([bool]$KeepArtifacts) -Summary $summary -SuiteClock $suiteClock
+                    -Action $Action -Suite $Suite -Module $Module -TimeoutSeconds $TimeoutSeconds -Selection $Selection -DOTweenArchive $DOTweenArchive -InputSystemOnly:$InputSystemOnly `
+                    -KeepArtifacts ([bool]$KeepArtifacts) -KeepReport ([bool]$KeepReport) -Summary $summary -SuiteClock $suiteClock
                 $exitCode = 0
             } else {
             $Dotnet = Get-YLTestPath -Path $Dotnet -ReadOnly
@@ -232,7 +237,10 @@ try {
             $runLease = Lock-YLTestDirectory -Workspace $workspace -Path $run.path
             $summary.ownerId = $run.id
             $summary.summary = Join-Path $run.path 'summary.json'
-            if ($KeepArtifacts) { [IO.File]::WriteAllText((Join-Path $run.path '.pinned'), 'Explicit KeepArtifacts retention.') }
+            if ($KeepArtifacts -or $KeepReport) {
+                $message = if ($KeepArtifacts) { 'Explicit KeepArtifacts retention.' } else { 'Explicit KeepReport retention.' }
+                [IO.File]::WriteAllText((Join-Path $run.path '.pinned'), $message)
+            }
             $exitCode = 1
             $summary.status = 'Failed'
             $cache = New-YLTestDirectory -Workspace $workspace -Kind Cache -Key ('Offline-' + $baseIdentity.sha256.Substring(0, 32))

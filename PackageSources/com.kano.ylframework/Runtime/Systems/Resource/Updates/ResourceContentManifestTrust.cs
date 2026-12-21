@@ -21,6 +21,16 @@ namespace YLFramework.Resource
         private readonly Dictionary<string, RSAParameters> _keys = new Dictionary<string, RSAParameters>(StringComparer.Ordinal);
         private readonly List<string> _sourceRoots = new List<string>();
 
+        /// <summary>冻结发布目标和受信来源。各标识以 ASCII 字母或数字起始，后续还可含点、下划线或连字符，最长 128 个字符。</summary>
+        /// <param name="application">目标应用标识。</param>
+        /// <param name="channel">区分同一应用不同发布渠道的标识。</param>
+        /// <param name="platform">与 Player 启动设置和清单匹配的平台标识。</param>
+        /// <param name="compatibility">当前安装基线允许的兼容性标识。</param>
+        /// <param name="settingsSha256">启动设置文件的 SHA-256 小写十六进制摘要。</param>
+        /// <param name="publicKeys">按签名标识索引的预置 RSA-3072 公钥，至少一项，构造时复制。</param>
+        /// <param name="trustedSourceRoots">受信 HTTPS 目录地址，须以斜杠结尾且无查询、用户信息或片段。null 不授权网络来源。</param>
+        /// <param name="allowLoopbackHttp">仅测试时按需允许 127.0.0.1 上的 HTTP 来源，默认关闭。</param>
+        /// <exception cref="ArgumentException">标识、摘要、公钥集合或受信目录格式无效。</exception>
         public ResourceContentManifestTrust(string application, string channel, string platform, string compatibility,
             string settingsSha256, IReadOnlyDictionary<string, RSAParameters> publicKeys,
             IEnumerable<Uri> trustedSourceRoots, bool allowLoopbackHttp = false)
@@ -56,22 +66,27 @@ namespace YLFramework.Resource
             }
         }
 
+        /// <summary>允许接收公告的应用标识。</summary>
         public string Application
         {
             get;
         }
+        /// <summary>本地版本记录和公告共同使用的发布渠道。</summary>
         public string Channel
         {
             get;
         }
+        /// <summary>允许接收的 Player 平台标识。</summary>
         public string Platform
         {
             get;
         }
+        /// <summary>允许与当前安装基线配合使用的发布兼容标识。</summary>
         public string Compatibility
         {
             get;
         }
+        /// <summary>需与安装文件和清单一致的 Addressables 启动设置摘要。</summary>
         public string SettingsSha256
         {
             get;

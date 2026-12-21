@@ -10,7 +10,7 @@ namespace YLFramework.Editor.Help
         private void EnsureStyles()
         {
             var dark = EditorGUIUtility.isProSkin;
-            // 样式字段是 NonSerialized：域重载后会变 null 需要重建；皮肤切换时配色也要更新。
+            // 域重载会丢失未序列化的样式，即使主题没变也可能需要重新创建。
             if (_body != null && _searchPlaceholder != null && _notice != null && _isDarkTheme == dark)
             {
                 return;
@@ -185,7 +185,7 @@ namespace YLFramework.Editor.Help
             _wrappedCodeRenderer = new CSharpCodeRenderer(_codeWrap, dark);
             _bodyClamp = new GUIStyle(_body) { clipping = TextClipping.Clip };
             _smallLink = new GUIStyle(EditorStyles.linkLabel) { fontSize = 13, wordWrap = false, richText = false };
-            // 成员信息块：3 个状态各一张九宫格圆角纹理（底色、细边框、左侧强调线）。
+            // 换肤时先销毁窗口拥有的纹理。只替换样式引用不会释放旧的 Unity 对象。
             if (_memberTexture)
             {
                 DestroyImmediate(_memberTexture);
@@ -216,7 +216,6 @@ namespace YLFramework.Editor.Help
             _memberBoxHover.normal.background = _memberHoverTexture;
             _memberBoxExpanded = new GUIStyle(_memberBox);
             _memberBoxExpanded.normal.background = _memberExpandedTexture;
-            // 详情内嵌区：无强调线的圆角浅底层，与外层成员块形成两级层次。
             _detailTexture = HelpTexture.RoundedBox(BoxSize, BoxRadius, _palette.DetailInsetBg, _palette.DetailInsetBorder);
             _memberDetailBox = new GUIStyle { padding = new RectOffset(14, 12, 11, 12), border = new RectOffset(BoxSlice, BoxSlice, BoxSlice, BoxSlice) };
             _memberDetailBox.normal.background = _detailTexture;

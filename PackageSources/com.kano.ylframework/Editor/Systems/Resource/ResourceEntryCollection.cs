@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace YLFramework.Editor.Resource
 {
-    /// <summary>投影继承条目，保留 Addressables 对来源和标签的语义。</summary>
+    /// <summary>为继承条目创建只读检查用的临时副本，保留来源、分组和标签信息。</summary>
     internal static class ResourceEntryCollection
     {
 #if !YL_ADDRESSABLES_5
@@ -20,7 +20,7 @@ namespace YLFramework.Editor.Resource
 
         internal static IReadOnlyList<AddressableAssetEntry> ReadMembers(string path)
         {
-            // The SDK's expansion touches group hashes and can mark the group dirty while applying inherited labels.
+            // 直接让 SDK 展开集合会在继承标签时更新分组哈希，甚至将分组标记为已修改。这里仅取成员，稍后在副本上合并标签。
             if (!IsCollection(path))
             {
                 return null;

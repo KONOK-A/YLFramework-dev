@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace YLFramework.Actions
 {
-    /// <summary>可选的缓动曲线；保留现有成员名和数值，Count 表示曲线数量。</summary>
+    /// <summary>标识缓动曲线，Count 仅用于统计数量。</summary>
     public enum EaseType
     {
         /// <summary>线性插值，进度钳制到 0 到 1。</summary>
@@ -18,7 +18,7 @@ namespace YLFramework.Actions
         InOutBounce,
         /// <summary>终点附近多次弹跳的缓出曲线。</summary>
         OutBounce,
-        /// <summary>沿用现有反向弹跳公式的曲线，不保证精确落在端点。</summary>
+        /// <summary>从起点附近的小幅弹跳逐渐加速的缓入曲线。</summary>
         InBounce,
         /// <summary>圆弧形状的缓入缓出曲线。</summary>
         InOutCircle,
@@ -74,9 +74,8 @@ namespace YLFramework.Actions
 
     /// <summary>根据起点、终点和归一化进度计算缓动插值。</summary>
     /// <remarks>
-    /// 各方法参数含义一致：start 为起始值，end 为结束值，pos 为归一化进度（通常取 0 到 1）；
-    /// 除 Linear 使用 Mathf.Lerp 外，其余曲线不统一钳制输入。bounciness、elasticity、duration 是曲线形状参数，
-    /// 只影响计算结果，不参与动作计时。In、Out、InOut 分别表示缓入、缓出、缓入缓出；弹性和回退曲线可超出端点范围。
+    /// 进度通常取 0 到 1。除 Linear 外不统一钳制输入。In、Out、InOut 分别表示缓入、缓出、缓入缓出。
+    /// 回退幅度、振荡周期和时间尺度只影响计算，不驱动动作计时。
     /// 此类为无状态纯计算工具，不依赖执行器，也不缓存结果。
     /// </remarks>
     public class EaseUtility
@@ -84,13 +83,19 @@ namespace YLFramework.Actions
         /// <summary>计算线性插值，将进度钳制到 0 到 1。</summary>
         /// <param name="start">起始值。</param>
         /// <param name="end">结束值。</param>
-        /// <param name="pos">归一化插值进度。</param>
+        /// <param name="pos">归一化进度，超出 0 到 1 的部分按最近端点处理。</param>
+        /// <returns>位于起始值和结束值之间的线性插值结果。</returns>
         public static float Linear(float start, float end, float pos)
         {
             return Mathf.Lerp(start, end, pos);
         }
 
         /// <summary>计算带回退的缓入缓出插值，bounciness 控制回退幅度。</summary>
+        /// <param name="start">回退前的起始值。</param>
+        /// <param name="end">曲线收敛的目标值。</param>
+        /// <param name="pos">归一化进度，通常取 0 到 1，不自动钳制。</param>
+        /// <param name="bounciness">回退和超出幅度的系数。默认 1.5，取 0 时去掉回退。</param>
+        /// <returns>按进度计算的值，可能超出起止值范围。</returns>
         public static float InOutBack(float start, float end, float pos, float bounciness = 1.5f)
         {
             var mid = (start + end) * 0.5f;
@@ -100,6 +105,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算起点附近先回退再加速的插值，bounciness 控制回退幅度。</summary>
+        /// <inheritdoc cref="InOutBack"/>
         public static float InBack(float start, float end, float pos, float bounciness = 1.5f)
         {
             var distance = end - start;
@@ -107,6 +113,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算超出终点后回落的缓出插值，bounciness 控制超出幅度。</summary>
+        /// <inheritdoc cref="InOutBack"/>
         public static float OutBack(float start, float end, float pos, float bounciness = 1.5f)
         {
             var distance = end - start;
@@ -115,6 +122,10 @@ namespace YLFramework.Actions
         }
 
         /// <summary>组合前后半程的弹跳插值，使用两条子曲线的默认参数。</summary>
+        /// <param name="start">弹跳开始时的值。</param>
+        /// <param name="end">后半段的目标值。</param>
+        /// <param name="pos">归一化进度，0.5 处切换到缓出弹跳。</param>
+        /// <returns>前半段缓入，后半段缓出，在起点与终点的中值处衔接。</returns>
         public static float InOutBounce(float start, float end, float pos)
         {
             return pos < 0.5f
@@ -123,9 +134,15 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算在终点附近多次弹跳的缓出插值，bounciness 控制各段幅度。</summary>
+        /// <param name="start">弹跳开始时的值。</param>
+        /// <param name="end">终点附近的基准值。</param>
+        /// <param name="pos">归一化进度，通常取 0 到 1。</param>
+        /// <param name="bounciness">各段抛物线的二次项系数，默认 7.5625。</param>
+        /// <returns>分段弹跳值。更改系数后各段不一定连续，终点也可能偏移。</returns>
         public static float OutBounce(float start, float end, float pos, float bounciness = 7.5625f)
         {
             var distance = end - start;
+            // 用逐渐缩短的时间区间模拟反弹。各段顶点和高度固定，只有默认系数能让相邻段在接点重合。
             if (pos < 1f / 2.75f)
             {
                 return distance * (bounciness * pos * pos) + start;
@@ -147,15 +164,22 @@ namespace YLFramework.Actions
             return distance * (bounciness * pos * pos + 63f / 64f) + start;
         }
 
-        /// <summary>按现有反向弹跳公式计算插值，不对进度作钳制。</summary>
+        /// <summary>反向播放从终点到起点的缓出弹跳，得到缓入效果。</summary>
+        /// <param name="start">弹跳开始时的值。</param>
+        /// <param name="end">进度为 1 时的目标值。</param>
+        /// <param name="pos">归一化进度，通常取 0 到 1。</param>
+        /// <param name="bounciness">反向取样时各段抛物线的二次项系数，默认 7.5625。</param>
+        /// <returns>默认系数下从 start 变化到 end。自定义系数可能改变起点和各段的衔接。</returns>
         public static float InBounce(float start, float end, float pos, float bounciness = 7.5625f)
         {
-            var distance = end - pos;
-            pos = 1 - pos;
-            return distance - OutBounce(start, end, pos, bounciness) + start;
+            return OutBounce(end, start, 1f - pos, bounciness);
         }
 
         /// <summary>计算圆弧曲线的缓入缓出插值，进度应处于 0 到 1。</summary>
+        /// <param name="start">进度为 0 时的起始值。</param>
+        /// <param name="end">进度为 1 时的结束值。</param>
+        /// <param name="pos">归一化进度，请使用 0 到 1 之间的值。</param>
+        /// <returns>圆弧插值结果。进度越界可能使平方根的被开方数为负，得到 NaN。</returns>
         public static float InOutCircle(float start, float end, float pos)
         {
             return pos < 0.5f
@@ -164,6 +188,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算圆弧曲线的缓出插值，进度应处于 0 到 1。</summary>
+        /// <inheritdoc cref="InOutCircle"/>
         public static float OutCircle(float start, float end, float pos)
         {
             var distance = end - start;
@@ -172,6 +197,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算圆弧曲线的缓入插值，进度应处于 0 到 1。</summary>
+        /// <inheritdoc cref="InOutCircle"/>
         public static float InCircle(float start, float end, float pos)
         {
             var distance = end - start;
@@ -179,6 +205,10 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算三次曲线的缓入缓出插值。</summary>
+        /// <param name="start">插值的起始值。</param>
+        /// <param name="end">插值的目标值。</param>
+        /// <param name="pos">归一化进度，通常取 0 到 1，不自动钳制。</param>
+        /// <returns>给定进度在该曲线上的插值结果。</returns>
         public static float InOutCubic(float start, float end, float pos)
         {
             return pos < 0.5f
@@ -187,6 +217,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算三次曲线的缓出插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float OutCubic(float start, float end, float pos)
         {
             var distance = end - start;
@@ -194,6 +225,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算三次曲线的缓入插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float InCubic(float start, float end, float pos)
         {
             var distance = end - start;
@@ -203,9 +235,10 @@ namespace YLFramework.Actions
         /// <summary>计算弹性振荡的缓入缓出插值，允许结果超出端点范围。</summary>
         /// <param name="start">起始值。</param>
         /// <param name="end">结束值。</param>
-        /// <param name="pos">归一化插值进度。</param>
-        /// <param name="elasticity">与 duration 一起决定振荡周期的系数。</param>
-        /// <param name="duration">曲线计算用的时间尺度，不负责动作计时。</param>
+        /// <param name="pos">归一化进度，通常为 0 到 1。</param>
+        /// <param name="elasticity">振荡周期相对时间尺度的比例，默认 0.3。</param>
+        /// <param name="duration">计算周期所用的时间尺度，默认 5，不代替动作计时。</param>
+        /// <returns>带振荡的插值结果，可能超出两端。应避免周期为 0，否则中间值可能为 NaN。</returns>
         public static float InOutElastic(float start, float end, float pos, float elasticity = 0.3f, float duration = 5.0f)
         {
             return pos < 0.5f
@@ -260,6 +293,8 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算指数曲线的缓入缓出插值。</summary>
+        /// <returns>前后半段分别使用指数缓入和缓出，两端均保留微小偏差。</returns>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float InOutExpo(float start, float end, float pos)
         {
             return pos < 0.5f
@@ -268,6 +303,8 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算指数曲线的缓出插值。</summary>
+        /// <returns>缓出插值结果。进度为 1 时仍与终点相差总变化量的 1/1024。</returns>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float OutExpo(float start, float end, float pos)
         {
             var distance = end - start;
@@ -275,6 +312,8 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算指数曲线的缓入插值。</summary>
+        /// <returns>缓入插值结果。进度为 0 时已从起点移动总变化量的 1/1024。</returns>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float InExpo(float start, float end, float pos)
         {
             var distance = end - start;
@@ -282,6 +321,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算二次曲线的缓入缓出插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float InOutQuad(float start, float end, float pos)
         {
             return pos < 0.5f
@@ -290,6 +330,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算二次曲线的缓出插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float OutQuad(float start, float end, float pos)
         {
             var distance = end - start;
@@ -297,6 +338,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算二次曲线的缓入插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float InQuad(float start, float end, float pos)
         {
             var distance = end - start;
@@ -304,6 +346,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算四次曲线的缓入缓出插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float InOutQuart(float start, float end, float pos)
         {
             return pos < 0.5f
@@ -312,6 +355,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算四次曲线的缓出插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float OutQuart(float start, float end, float pos)
         {
             var distance = end - start;
@@ -319,6 +363,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算四次曲线的缓入插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float InQuart(float start, float end, float pos)
         {
             var distance = end - start;
@@ -326,6 +371,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算五次曲线的缓入缓出插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float InOutQuint(float start, float end, float pos)
         {
             return pos < 0.5f
@@ -334,6 +380,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算五次曲线的缓出插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float OutQuint(float start, float end, float pos)
         {
             var distance = end - start;
@@ -341,6 +388,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算五次曲线的缓入插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float InQuint(float start, float end, float pos)
         {
             var distance = end - start;
@@ -348,6 +396,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算正弦曲线的缓入缓出插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float InOutSine(float start, float end, float pos)
         {
             var distance = end - start;
@@ -355,6 +404,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算正弦曲线的缓出插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float OutSine(float start, float end, float pos)
         {
             var distance = end - start;
@@ -362,6 +412,7 @@ namespace YLFramework.Actions
         }
 
         /// <summary>计算正弦曲线的缓入插值。</summary>
+        /// <inheritdoc cref="InOutCubic"/>
         public static float InSine(float start, float end, float pos)
         {
             var distance = end - start;

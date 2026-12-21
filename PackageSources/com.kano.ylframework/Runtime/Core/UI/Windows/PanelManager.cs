@@ -136,7 +136,9 @@ namespace YLFramework.Core
                 manager.Reconcile();
             }
         }
-        /// <summary>宿主默认根准备过程中的通知；本轮成功准备后不再重复，自定义根登记不触发。</summary>
+        /// <summary>宿主准备默认根时，在登记后、最终复检前同步传出 Canvas。自定义根登记不触发。</summary>
+        /// <remarks>回调中不可重入默认根准备。抛错将中断后续通知并使准备失败，再次准备可能再次通知。
+        /// 订阅者退出时应以 -= 移除自己的回调。协调器重置时清空该委托。</remarks>
         public static Action<Canvas> CanvasCreated;
 
         /// <summary>检查记录是否仍对应当前受管会话，不把组件复用后的新会话视为原状态。</summary>

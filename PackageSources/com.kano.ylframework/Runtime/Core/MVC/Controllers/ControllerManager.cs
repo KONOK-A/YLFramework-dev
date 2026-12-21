@@ -222,6 +222,7 @@ namespace YLFramework.Core
                 module.EndObjectTransaction();
             }
 
+            // 结束事务可能触发延后的启动回滚。同一实例即使已重新登记，也不能作为本次创建的结果。
             if (!ModuleManager.IsRegistered(module, registration) || !ReferenceEquals(controller.Module, module) ||
                 controller.RegistrationVersion != version)
             {

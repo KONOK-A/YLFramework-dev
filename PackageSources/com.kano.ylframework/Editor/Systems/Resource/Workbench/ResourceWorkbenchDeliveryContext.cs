@@ -1,6 +1,6 @@
 namespace YLFramework.Editor.Resource
 {
-    /// <summary>当前所选 Addressables 设置的只读资产身份。</summary>
+    /// <summary>记录工作台选中的 Addressables 设置和已确认的默认分组资产路径。</summary>
     public readonly struct ResourceWorkbenchDeliveryContext
     {
         /// <summary>本次检查所选 Settings 的工程相对资产路径。</summary>

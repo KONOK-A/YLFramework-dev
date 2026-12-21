@@ -2,7 +2,7 @@ using System;
 
 namespace YLFramework.Actions
 {
-    /// <summary>接收动作控制器并管理其执行的宿主扩展点。</summary>
+    /// <summary>由自定义宿主实现的动作调度接口。内置 Start 系列入口固定使用框架执行器，不会查找其他实现。</summary>
     public interface IActionExecutor
     {
         /// <summary>接管控制器指向的动作，管理更新、正常完成通知和清理。</summary>
@@ -16,10 +16,10 @@ namespace YLFramework.Actions
     {
         /// <summary>推进控制器绑定的动作，正常完成后通知并清理动作。</summary>
         /// <param name="self">调用此辅助方法的执行器。</param>
-        /// <param name="controller">待推进的控制器。</param>
+        /// <param name="controller">待推进的控制器。传入 null、没有动作或动作标识不匹配时直接结束。</param>
         /// <param name="dt">本次时间增量，单位为秒。</param>
         /// <param name="onFinish">正常完成回调；取消或绑定失效时不调用。</param>
-        /// <returns>任务已完成、取消或绑定失效时为 true，执行器应将其移出更新列表。</returns>
+        /// <returns>无需再次推进时返回 true，包括完成、清理或动作标识失效。返回 false 时仍需由调用方安排后续更新。</returns>
         /// <remarks>
         /// 此方法不回收控制器，也不选择时间源，仍由调用方管理。
         /// 完成回调异常会向外传播，但仍尝试清理当前动作；Execute 自身抛异常时不进入此完成清理分支。

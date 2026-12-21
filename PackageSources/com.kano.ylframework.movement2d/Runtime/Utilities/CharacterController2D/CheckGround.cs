@@ -23,8 +23,6 @@ namespace YLFramework.Character2D
             get; protected set;
         }
 
-        //private RaycastHit2D raycastHit;
-        //private bool check = false;
 
         private float _timeInterval = 1.0f / 15; // 每秒最多检测15次
 
@@ -40,6 +38,7 @@ namespace YLFramework.Character2D
             _contactsCount = count;
             this._groundAngle = groundAngle;
 
+            // 竖直积分需要本步接触结果，落地通知和坡面方向则沿用限频投射的结果。两者可能暂时不同。
             IsGroundedByContacts = HasGroundContacts(count);
 
             if (IsGroundedByContacts != characher.IsGrounded)

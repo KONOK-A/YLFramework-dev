@@ -5,10 +5,8 @@ using YLFramework.DataAssets;
 
 namespace YLFramework.Editor.DataAssets
 {
-    /// <summary>
-    /// 按资产GUID记住最近导出的工作簿，只保存在本机 EditorPrefs，不写入配置资产或仓库。
-    /// 资产改名/移动仍沿用同一GUID；删除资产后可调用 Forget 清理。
-    /// </summary>
+    /// <summary>按配表 GUID 在本机 EditorPrefs 保存最近使用的工作簿路径。</summary>
+    /// <remarks>资产移动或改名不影响记录。需要清除记录时，在根仍可解析 GUID 时调用 Forget。</remarks>
     public static class DataAssetsWorkbookMemory
     {
         private const string Prefix = "YLFramework.DataAssets.LastWorkbook.";
@@ -31,6 +29,7 @@ namespace YLFramework.Editor.DataAssets
         /// <summary>读取根记住的工作簿路径，仅检查非空及扩展名，不检查文件是否存在。</summary>
         /// <param name="root">用于取得本机偏好键的配置根。</param>
         /// <param name="path">成功时为保存的路径，未找到有效记录时为空引用。</param>
+        /// <returns>有可用的路径记录时为 true，不保证对应文件仍存在。</returns>
         public static bool TryGetPath(ScriptableObjectConfigs root, out string path)
         {
             path = null;
@@ -49,11 +48,14 @@ namespace YLFramework.Editor.DataAssets
             return true;
         }
 
-        /// <summary>检查根是否记住了工作簿路径，且该路径当前存在文件。</summary>
+        /// <summary>检查最近记录是否仍指向现有工作簿。</summary>
+        /// <param name="root">用于取得本机偏好键的配置根。</param>
+        /// <returns>路径存在且 File.Exists 返回 true 时为 true。</returns>
         public static bool CanReveal(ScriptableObjectConfigs root) => TryGetPath(root, out var path) && File.Exists(path);
 
-        /// <summary>仅在记住的工作簿仍存在时调用系统文件定位，不创建文件或修复失效路径。</summary>
-        /// <returns>已发出定位调用时为真，缺少有效记录或文件时为假。</returns>
+        /// <summary>在系统文件管理器中定位仍存在的工作簿。</summary>
+        /// <param name="root">用于取得本机偏好键的配置根。</param>
+        /// <returns>已发出定位请求时为 true，缺少记录或文件时为 false。</returns>
         public static bool Reveal(ScriptableObjectConfigs root)
         {
             if (!TryGetPath(root, out var path) || !File.Exists(path))
@@ -65,7 +67,8 @@ namespace YLFramework.Editor.DataAssets
             return true;
         }
 
-        /// <summary>按根当前可解析的 GUID 删除本机路径记录，不删除工作簿文件。</summary>
+        /// <summary>删除本机路径记录，保留工作簿文件。</summary>
+        /// <param name="root">用于取得 GUID 的配置根，无法解析时不处理。</param>
         public static void Forget(ScriptableObjectConfigs root)
         {
             if (TryKey(root, out var key))

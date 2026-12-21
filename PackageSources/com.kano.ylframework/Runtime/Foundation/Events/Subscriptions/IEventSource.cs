@@ -2,11 +2,14 @@ using System;
 
 namespace YLFramework.Events
 {
-    /// <summary>不依赖池或 Unity owner 的无参观察入口；泛型事件按注册顺序丢弃 payload。</summary>
+    /// <summary>只关心事件发生时使用的无参订阅入口。观察带参数事件时忽略全部参数。</summary>
+    /// <remarks>通过本接口观察带参 EventChannel 时，整个无参委托只算一个监听者。
+    /// 若多播委托中某个目标抛错，即使通道继续通知其他监听者，也会跳过该委托内余下的目标。</remarks>
     public interface IEventSource
     {
-        /// <summary>注册观察者，返回本次注册的精确注销身份；null 返回空句柄。</summary>
-        /// <remarks>调用方负责保存并按生命周期取消句柄；此接口本身不承诺自动解绑或异步通知。</remarks>
+        /// <summary>添加一个观察者，退出时请用返回的句柄注销本次订阅。</summary>
+        /// <param name="callback">每次收到通知时调用。传入 null 不添加监听。</param>
+        /// <returns>只取消本次注册的句柄。空回调也返回可安全注销的句柄。</returns>
         IUnregister Register(Action callback);
     }
 

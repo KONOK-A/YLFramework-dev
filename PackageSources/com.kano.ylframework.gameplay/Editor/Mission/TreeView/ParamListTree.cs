@@ -16,10 +16,11 @@ using YLFramework.Mission;
 namespace YLFramework.Editor.Mission
 {
 
-    /// <summary>保存参数对象引用，以参数名称哈希作为行 ID 的平面树节点。</summary>
 #if UNITY_6000_2_OR_NEWER
+    /// <summary>保存参数对象引用，以参数名称哈希作为行 ID 的平面树节点。</summary>
     public class ParamTreeViewItem : TreeViewItem<int>
 #else
+    /// <summary>保存参数对象引用，以参数名称哈希作为行 ID 的平面树节点。</summary>
     public class ParamTreeViewItem : TreeViewItem
 #endif
 
@@ -29,6 +30,7 @@ namespace YLFramework.Editor.Mission
         public MissionParameter MissionParameter;
 
         /// <summary>绑定参数引用，以名称和描述构建用于搜索的行文本。</summary>
+        /// <param name="missionParameter">源配表中的参数对象，名称须能计算哈希。</param>
         public ParamTreeViewItem(MissionParameter missionParameter) :
             base(MissionManager.StringToHash(missionParameter.name), 0, $"{missionParameter.name} {missionParameter.description}")
         {
@@ -64,12 +66,19 @@ namespace YLFramework.Editor.Mission
         /// <summary>当前列表绑定的源任务配表。</summary>
         public MissionsConfig MissionsConfig => _missionsConfig;
         /// <summary>将名称哈希行 ID 映射回当前参数列表索引，供重排使用。</summary>
+        /// <param name="id">参数名称的哈希。</param>
+        /// <returns>首个匹配的参数下标，未找到时返回 -1。</returns>
         protected override int GetItemIndex(int id) => _missionsConfig.parameters.FindIndex(data => data != null && MissionManager.StringToHash(data.name) == id);
 
-        /// <summary>绑定配表及其当前参数列表并设置行高，创建后由调用方重载。</summary>
 #if UNITY_6000_2_OR_NEWER
+        /// <summary>绑定参数列表，创建后由调用方重载。</summary>
+        /// <param name="state">由调用窗口保存的树状态，供重建时恢复选择和滚动位置。</param>
+        /// <param name="missionsConfig">提供参数定义并接收重排结果的任务配表。</param>
         public ParamListTree(TreeViewState<int> state, MissionsConfig missionsConfig) : base(missionsConfig, () => missionsConfig.parameters, state)
 #else
+        /// <summary>绑定参数列表，创建后由调用方重载。</summary>
+        /// <param name="state">由调用窗口保存的树状态，供重建时恢复选择和滚动位置。</param>
+        /// <param name="missionsConfig">提供参数定义并接收重排结果的任务配表。</param>
         public ParamListTree(TreeViewState state, MissionsConfig missionsConfig) : base(missionsConfig, () => missionsConfig.parameters, state)
 #endif
 
@@ -79,10 +88,15 @@ namespace YLFramework.Editor.Mission
             rowHeight = 28;
         }
 
-        /// <summary>跳过空参数，建立保存参数引用的平面行。</summary>
 #if UNITY_6000_2_OR_NEWER
+        /// <summary>按参数列表顺序建立保存源引用的行，并使配表索引失效。</summary>
+        /// <param name="root">接收参数行的隐藏根节点。</param>
+        /// <param name="datas">当前配表的参数定义列表，跳过空项。</param>
         protected override void OnBuildRoot(TreeViewItem<int> root, IList<MissionParameter> datas)
 #else
+        /// <summary>按参数列表顺序建立保存源引用的行，并使配表索引失效。</summary>
+        /// <param name="root">接收参数行的隐藏根节点。</param>
+        /// <param name="datas">当前配表的参数定义列表，跳过空项。</param>
         protected override void OnBuildRoot(TreeViewItem root, IList<MissionParameter> datas)
 #endif
 
@@ -116,6 +130,8 @@ namespace YLFramework.Editor.Mission
             }
         }
 
+        /// <summary>显示参数名称和类型。播放期间附加匹配的运行值，未找到时显示占位符。</summary>
+        /// <param name="args">当前参数行的选择状态和绘制区域。</param>
         protected override void RowGUI(RowGUIArgs args)
         {
             var parameter = GetMissionParameter(args.item.id);
@@ -143,6 +159,7 @@ namespace YLFramework.Editor.Mission
         {
             _runtimeByName.Clear();
             _runtimeParameters.Clear();
+            // 同名的另一份配表也可能已登记，只有源根一致时才能把运行值显示在当前定义旁。
             if (!Application.isPlaying || MissionManager.GetConfig(_missionsConfig.name) != _missionsConfig)
             {
                 return;
@@ -202,16 +219,23 @@ namespace YLFramework.Editor.Mission
             }
         }
 
+        /// <summary>将双击参数设为唯一选择并请求展示详情。</summary>
+        /// <param name="id">参数名哈希，作为行标识。</param>
         protected override void DoubleClickedItem(int id)
         {
             SetSelection(new[] { id });
             OpenDetails?.Invoke();
         }
 
-        /// <summary>允许多选参数行以执行批量菜单操作。</summary>
 #if UNITY_6000_2_OR_NEWER
+        /// <summary>允许在列表中同时选择多行。</summary>
+        /// <param name="item">当前参与选择的行。</param>
+        /// <returns>始终返回 true。</returns>
         protected override bool CanMultiSelect(TreeViewItem<int> item)
 #else
+        /// <summary>允许在列表中同时选择多行。</summary>
+        /// <param name="item">当前参与选择的行。</param>
+        /// <returns>始终返回 true。</returns>
         protected override bool CanMultiSelect(TreeViewItem item)
 #endif
 
@@ -219,6 +243,7 @@ namespace YLFramework.Editor.Mission
             return true;
         }
 
+        /// <summary>在列表空白处提供按类型新建参数和粘贴的菜单。</summary>
         protected override void ContextClicked()
         {
             if (_isContextClickItem)
@@ -233,6 +258,8 @@ namespace YLFramework.Editor.Mission
             menu.ShowAsContext();
         }
 
+        /// <summary>为右击行或包含它的可见选择提供参数复制、粘贴与删除菜单。</summary>
+        /// <param name="id">右击行的参数名称哈希。</param>
         protected override void ContextClickedItem(int id)
         {
             _isContextClickItem = true;
@@ -297,6 +324,7 @@ namespace YLFramework.Editor.Mission
             {
                 return;
             }
+            // 剪贴板中的 JSON 可能带有运行值。逐项复制配置，避免把当时的进度带入新参数。
             SetSelection(Array.Empty<int>());
             foreach (var parameter in parameters)
             {
@@ -420,6 +448,7 @@ namespace YLFramework.Editor.Mission
                 return;
             }
 
+            // 删除只改配表的参数列表，任务仍保留原条件名，供作者按确认框列出的任务逐一修复。
             Undo.RecordObject(_missionsConfig, "删除任务参数");
             foreach (var target in targets)
             {
@@ -465,6 +494,8 @@ namespace YLFramework.Editor.Mission
 
 
         /// <summary>将参数及当前配表中匹配的条件引用一起改名，记录同组 Undo 并保存受影响资产。</summary>
+        /// <param name="originalName">要修改的现有参数名，未找到时无操作。</param>
+        /// <param name="newName">同一配表中未占用的非空白名称。</param>
         /// <remarks>拒绝空白或已占用名称；仅更新当前源配表，不迁移已登记的运行参数。</remarks>
         public void RenameParam(string originalName, string newName)
         {
@@ -523,6 +554,8 @@ namespace YLFramework.Editor.Mission
         }
 
         /// <summary>通过已构建行的 ID 取得参数对象，未找到对应参数行时返回 null。</summary>
+        /// <param name="itemId">建立行时计算的参数名哈希。</param>
+        /// <returns>当前行关联的源参数，找不到该行时为 null。</returns>
         public MissionParameter GetMissionParameter(int itemId)
         {
             ParamTreeViewItem paramTreeViewItem = FindItem(itemId, rootItem) as ParamTreeViewItem;

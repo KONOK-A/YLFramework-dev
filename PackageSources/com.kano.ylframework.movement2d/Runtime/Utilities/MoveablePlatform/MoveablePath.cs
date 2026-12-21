@@ -112,6 +112,7 @@ namespace YLFramework.Platform2D
                 }
                 _nodes.Add(new PositionInfo(Distance, points[i]));
             }
+            // 将每个节点标在总路程上的相对位置，让长线段占用更多时间，避免跨越节点时改变速度。
             if (Distance > 0)
             {
                 for (int i = 0; i < _nodes.Count; i++)

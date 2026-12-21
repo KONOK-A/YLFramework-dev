@@ -4,10 +4,8 @@ using UnityEngine.EventSystems;
 namespace YLFramework.Extensions
 {
 
-    /// <summary>
-    /// 管理 EventTrigger 的运行时回调，不删除事件条目，也不自动解绑回调。
-    /// trigger 为 null 或已销毁时跳过；移除操作不影响 Inspector 配置的持久回调。
-    /// </summary>
+    /// <summary>增删 EventTrigger 的运行时监听，保留事件条目和 Inspector 中的持久监听。</summary>
+    /// <remarks>传入 null 或已销毁的组件时跳过操作。监听不再需要时由调用方主动移除。</remarks>
     public static class EventTriggerExtensions
     {
 

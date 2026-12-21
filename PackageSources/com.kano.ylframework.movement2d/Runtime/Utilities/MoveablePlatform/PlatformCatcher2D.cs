@@ -18,7 +18,8 @@ namespace YLFramework.Platform2D
     }
 
     /// <summary>沿配置线段执行二维 Linecast，缓存可供移动平台携带的候选乘客。</summary>
-    /// <remarks>自动检测由 Update 中的接触变化和限频刷新触发，与平台 FixedUpdate 不保证同步。</remarks>
+    /// <remarks>局部端点转到世界坐标后在默认二维物理场景中查询 XY 线段。每条线段在过滤前最多接收 10 个命中。
+    /// <para>自动检测由 Update 中的接触变化和限频刷新触发，与平台 FixedUpdate 不保证同步。需要立即采样时调用 <see cref="RefreshContacts"/>。</para></remarks>
     public class PlatformCatcher2D : MonoBehaviour
     {
 
@@ -30,7 +31,7 @@ namespace YLFramework.Platform2D
 
         private readonly RaycastHit2D[] _hits = new RaycastHit2D[10];
 
-        /// <summary>最近一次线段查询的可写命中列表，可包含同一刚体或碰撞体的重复项。</summary>
+        /// <summary>最近检测得到的可写列表，已过滤触发器与平台自身层级。可能有重复项或无刚体的命中，搬运时再按刚体去重。</summary>
         /// <remarks>下次检测会清空重填，停用时清空；刷新前不会自动移除已失效命中，不是稳定快照。</remarks>
         [Tooltip("当前平台接触到的游戏物体")]
         public List<RaycastHit2D> Contacts = new List<RaycastHit2D>();
@@ -180,6 +181,7 @@ namespace YLFramework.Platform2D
             }
 
 
+            // 接触变化只决定何时重查。实际乘客由配置线段的命中决定，不能把接触点直接当作乘客。
             if (!CompareTheSame())
             {
                 Check();

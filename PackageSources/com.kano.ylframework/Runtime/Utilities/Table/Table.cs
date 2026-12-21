@@ -4,19 +4,12 @@ using System.Collections.Generic;
 
 namespace YLFramework.Tables
 {
-    /// <summary>
-    /// 轻量数据表基类。
-    /// <para>
-    /// 基类自身不保存任何数据，只负责把 <see cref="Add"/> / <see cref="Remove"/> / <see cref="Clear"/> /
-    /// <see cref="Dispose"/> 转发给子类的抽象钩子，并约定统一的枚举入口；
-    /// 实际存储与索引由子类维护，基类不选择存储容器。
-    /// </para>
-    /// <para>
-    /// 数据所有权：基类不取得 <typeparamref name="TDataItem"/> 的生命周期，也不直接释放数据项；
-    /// 子类钩子若需要接管或释放数据项，必须另行约定，不能仅凭 Table 的接口判断。
-    /// </para>
-    /// </summary>
-    /// <typeparam name="TDataItem">数据项类型。</typeparam>
+    /// <summary>为自定义数据表提供增删、清空、释放和枚举入口，实际存储与索引由子类维护。</summary>
+    /// <typeparam name="TDataItem">表中数据项的类型。</typeparam>
+    /// <remarks>
+    /// <para>基类不接管数据项的生命周期。子类若负责释放数据项，应单独说明所有权。</para>
+    /// <para>各钩子同步执行，异常直接传播。写入次序、索引一致性和重入保护由子类负责，基类不回滚。</para>
+    /// </remarks>
     public abstract class Table<TDataItem> : IEnumerable<TDataItem>, IDisposable
     {
         /// <summary>
@@ -65,32 +58,19 @@ namespace YLFramework.Tables
             }
         }
 
-        /// <summary>
-        /// 添加数据项时调用；子类在此写入实际存储并同步维护索引。
-        /// 基类不拦截异常，钩子抛出的异常会原样传给 <see cref="Add"/> 调用方；
-        /// 基类也不做回滚，异常前钩子已产生的副作用保留，写入顺序由子类负责。
-        /// </summary>
-        /// <param name="item">要添加的数据项。</param>
+        /// <summary>添加时写入子类存储并同步更新相关索引。</summary>
+        /// <param name="item">调用方提交的原始数据项，空值与重复项策略由子类决定。</param>
         protected abstract void OnAdd(TDataItem item);
 
-        /// <summary>
-        /// 移除数据项时调用；子类在此同步移除存储与索引。
-        /// 不存在的项如何处理由子类决定；钩子异常原样传播，基类不回滚已有副作用。
-        /// </summary>
-        /// <param name="item">要移除的数据项。</param>
+        /// <summary>移除数据时同步更新索引，由子类决定如何处理缺失项。</summary>
+        /// <param name="item">待移除的数据项。</param>
         protected abstract void OnRemove(TDataItem item);
 
-        /// <summary>
-        /// 清空时调用；子类在此清空存储并释放索引资源
-        /// （例如 TableIndex.Clear 会把内部列表归还 ListPool）。
-        /// 基类不做重入保护，钩子内再次调用 Add/Remove/Clear 由子类自行保证安全；
-        /// 钩子异常原样传播，基类不回滚已有副作用。
-        /// </summary>
+        /// <summary>清空存储和关联索引，保持表可复用。例如可调用索引的 Clear 归还内部列表。</summary>
         protected abstract void OnClear();
 
-        /// <summary>
-        /// 获取枚举器；枚举内容由子类存储决定，枚举期间修改可能导致异常（取决于子类存储实现）。
-        /// </summary>
+        /// <summary>由子类提供数据项的枚举入口。</summary>
+        /// <returns>遍历当前存储的枚举器，顺序及修改限制由具体存储决定。</returns>
         public abstract IEnumerator<TDataItem> GetEnumerator();
 
         /// <summary>将非泛型枚举入口转发到子类提供的泛型枚举器。</summary>
@@ -99,21 +79,14 @@ namespace YLFramework.Tables
             return GetEnumerator();
         }
 
-        /// <summary>
-        /// 释放表，转发到 <see cref="OnDispose"/>。
-        /// 基类不跟踪释放状态、不做幂等保护：每次调用都会触发 OnDispose，子类钩子应自行保证可重复调用。
-        /// 基类不会直接 Dispose 数据项；钩子中的数据项处理责任及释放后能否继续使用由子类决定。
-        /// </summary>
+        /// <summary>调用派生类的 <see cref="OnDispose"/> 释放表，每次调用都会执行该钩子。</summary>
+        /// <remarks>基类不记录释放状态，也不直接释放数据项。派生类应处理重复调用，并明确数据项的清理责任及释放后能否继续使用表。</remarks>
         public void Dispose()
         {
             OnDispose();
         }
 
-        /// <summary>
-        /// 释放钩子；子类在此释放自身维护的数据结构（如索引）。
-        /// 与 <see cref="OnClear"/> 的“清空可复用”不同，这里表达的是“销毁”；
-        /// 钩子异常原样传播，基类不回滚也不重试。
-        /// </summary>
+        /// <summary>释放子类持有的存储和索引，每次 Dispose 都会调用，需自行处理重复释放。</summary>
         protected abstract void OnDispose();
     }
 }

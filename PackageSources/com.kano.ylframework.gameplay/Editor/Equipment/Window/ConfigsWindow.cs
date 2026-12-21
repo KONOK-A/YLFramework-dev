@@ -97,6 +97,7 @@ namespace YLFramework.Editor.Equipment
         }
 
         /// <summary>释放旧树与检查器，切换配表并重建选择状态；null 会清空当前配表。</summary>
+        /// <param name="root">目标源配表。有效资产的 GUID 会保存为当前工程的上次选择。</param>
         public void SetCurrentConfigs(EquipmentsConfig root)
         {
             ReleaseTree();
@@ -122,6 +123,7 @@ namespace YLFramework.Editor.Equipment
         }
 
         /// <summary>按装备业务 ID 选择并显示定义；尚无装备树时不处理。</summary>
+        /// <param name="id">当前表内的装备业务 ID。列表存在时先清除搜索，未匹配时清空选择。</param>
         public void SetSelection(int id)
         {
             if (EquipmentListTree == null)
@@ -143,6 +145,7 @@ namespace YLFramework.Editor.Equipment
             Repaint();
         }
 
+        /// <summary>在布局阶段恢复配表，绘制工具栏与当前装备定义的编辑区域。</summary>
         protected override void OnGUI()
         {
             if (_restoreTable && Event.current.type == EventType.Layout)
@@ -172,6 +175,8 @@ namespace YLFramework.Editor.Equipment
             _gui.DrawBody(this, ref horizontalSplitPercent, ref showDetails, "装备", DrawGuiLeft, DrawGuiRight, StatusText());
         }
 
+        /// <summary>绘制装备搜索、条目列表及创建入口，播放期间保留查看和选择。</summary>
+        /// <param name="rect">分配给装备列表的窗口区域。</param>
         protected override void DrawGuiLeft(Rect rect)
         {
             _gui.DrawEntries(rect, EquipmentListTree, "装备", currentEquipmentConfig.Equipments.Count,
@@ -212,6 +217,8 @@ namespace YLFramework.Editor.Equipment
             _detail = data;
         }
 
+        /// <summary>为单个选中的有效定义创建或复用内嵌 Inspector，其他状态显示提示。</summary>
+        /// <param name="rect">分配给装备详情的窗口区域。</param>
         protected override void DrawGuiRight(Rect rect)
         {
             if (!_detail)

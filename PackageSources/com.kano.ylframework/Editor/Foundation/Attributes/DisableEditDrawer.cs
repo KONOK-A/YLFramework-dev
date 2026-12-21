@@ -10,7 +10,10 @@ namespace YLFramework.Editor.Foundation
     {
 
 
-        /// <summary>禁用控件后绘制字段及其子字段，离开作用域时恢复原有 GUI 启用状态。</summary>
+        /// <summary>在禁用输入的作用域中绘制字段及其子字段，退出时恢复原有 GUI 状态。</summary>
+        /// <param name="position">Inspector 为整个字段分配的矩形。</param>
+        /// <param name="property">带有 DisableEdit 标记的序列化字段。</param>
+        /// <param name="label">随字段传给 Unity 原生绘制器的标签。</param>
         public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
         {
 
@@ -20,7 +23,10 @@ namespace YLFramework.Editor.Foundation
             }
         }
 
-        /// <summary>沿用包含子字段的原生属性高度，使只读绘制与展开布局一致。</summary>
+        /// <summary>按当前展开状态为只读字段及其可见子项预留空间。</summary>
+        /// <param name="property">与绘制时相同的序列化字段。</param>
+        /// <param name="label">参与原生布局计算的字段标签。</param>
+        /// <returns>Unity 为该字段及其展开子项计算的总高度，单位为 GUI 点。</returns>
         public override float GetPropertyHeight(SerializedProperty property, GUIContent label)
         {
             return EditorGUI.GetPropertyHeight(property, label, true);

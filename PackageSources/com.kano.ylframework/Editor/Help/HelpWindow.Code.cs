@@ -11,7 +11,7 @@ namespace YLFramework.Editor.Help
             var textSize = _codeRenderer.GetNaturalSize(text);
             var codeWidth = textSize.x + 20;
             var codeHeight = textSize.y + 20;
-            // 高度按文本估算并限制在 96~384；横向需要滚动时额外留出滚动条的空间。
+            // 代码不自动换行，超宽时给横向滚动条留出高度，避免遮住最后一行。
             var height = Mathf.Clamp(codeHeight + 46 + (codeWidth > _readingWidth - 24 ? 16 : 0), 96, 384);
             var block = GUILayoutUtility.GetRect(_readingWidth, height, GUILayout.Width(_readingWidth));
             EditorGUI.DrawRect(block, _palette.CodeBg);

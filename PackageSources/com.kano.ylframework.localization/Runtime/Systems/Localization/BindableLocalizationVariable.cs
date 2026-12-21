@@ -40,6 +40,7 @@ namespace YLFramework.Localization
         public object GetSourceValue(ISelectorInfo selector)
         {
             _checkThread();
+            // 单独解除业务监听后，官方格式化仍可能读取变量。保留最后的原类型值，避免后续刷新再次访问已解绑的数据源。
             if (!IsDisposed)
             {
                 _value = _source.Value;

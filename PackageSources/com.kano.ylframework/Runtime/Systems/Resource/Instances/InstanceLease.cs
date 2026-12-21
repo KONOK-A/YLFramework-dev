@@ -4,7 +4,8 @@ using UnityEngine;
 
 namespace YLFramework.Resource
 {
-    /// <summary>不可复用的一次实例身份；旧 Lease 不能操作下一次 checkout。</summary>
+    /// <summary>标识一次实例借用。在主线程归还后不能再操作同一对象的下一轮借用。</summary>
+    /// <remarks>独立实例由领取者归还。Return、Discard 和 Dispose 只接受首次操作，后续调用不会改变既定的归还方式。</remarks>
     public sealed class InstanceLease : IDisposable, IBudgetedResourceLease
     {
         private readonly InstanceCache _cache;
@@ -46,11 +47,13 @@ namespace YLFramework.Resource
         {
             get; private set;
         }
-        /// <summary>当前身份仍借出且对象和执行会话存活；Stopping 不撤销现有借读。</summary>
+        /// <summary>本轮仍在借出，且对象和执行会话存活。服务开始停止时仍可使用未归还的实例。</summary>
         public bool IsValid => !IsDisposed && _entry != null && ReferenceEquals(_entry.Checkout, this) &&
             _entry.Object && !_entry.IsDestroying && System.IsSessionActive;
 
         /// <summary>借读本次对象；不得在归还后继续使用或送入其他池。</summary>
+        /// <exception cref="ObjectDisposedException">本轮借用已结束。</exception>
+        /// <exception cref="ResourceException">实例或会话已失效。</exception>
         public GameObject GameObject
         {
             get
@@ -69,7 +72,7 @@ namespace YLFramework.Resource
             }
         }
 
-        /// <summary>Rent 归池，Instantiate 销毁；退休桶和 Stopping 期间的归还一律销毁。</summary>
+        /// <summary>Rent 的实例优先归池，无法缓存时销毁。Instantiate 的实例、缓存已退休或服务停止时归还的实例都会销毁。</summary>
         public void Return() => Release(false);
         /// <summary>丢弃损坏或初始化失败的对象，绝不入池。</summary>
         public void Discard() => Release(true);
@@ -77,6 +80,7 @@ namespace YLFramework.Resource
         public void Dispose() => Return();
 
         /// <summary>发起同一归还，每个调用者独立观察；销毁路径只在实际死亡后成功。</summary>
+        /// <returns>归池成功或确认实例已销毁时交付 true，归还发生异常时请求失败。取消等待不会撤回归还。</returns>
         public ResourceRequest<bool> CloseAsync()
         {
             System.CheckThread();

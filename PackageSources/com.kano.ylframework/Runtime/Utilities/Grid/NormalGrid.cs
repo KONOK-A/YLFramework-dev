@@ -3,12 +3,9 @@ using UnityEngine;
 
 namespace YLFramework.Grids
 {
-    /// <summary>
-    /// 固定尺寸的二维网格容器，按 (x, y) 存取数据。
-    /// 合法坐标范围为 0 &lt;= x &lt; Width、0 &lt;= y &lt; Height，不支持负坐标。
-    /// 越界访问不抛异常：索引器记录警告后返回 default(T) 或忽略写入，TryGet / TrySet 静默返回 false。
-    /// </summary>
-    /// <typeparam name="T">网格存储的数据类型</typeparam>
+    /// <summary>用矩形数组存储从零开始的二维坐标，允许按原坐标保留交集并调整尺寸。</summary>
+    /// <typeparam name="T">格子存储的值类型或引用类型。</typeparam>
+    /// <remarks>越界时索引器会记录警告，无需警告时用 TryGet 或 TrySet。覆盖和缩小网格不会自动释放原元素持有的资源。</remarks>
     public class NormalGrid<T>
     {
         private T[,] _grid;
@@ -39,12 +36,10 @@ namespace YLFramework.Grids
         /// </summary>
         public bool IsEmpty => Width == 0 || Height == 0;
 
-        /// <summary>
-        /// 构造指定尺寸的网格，所有格子初始为 default(T)。
-        /// </summary>
-        /// <param name="width">网格宽度，不能为负数</param>
-        /// <param name="height">网格高度，不能为负数</param>
-        /// <exception cref="ArgumentOutOfRangeException">尺寸为负数或总元素数超出支持上限时抛出</exception>
+        /// <summary>创建矩形网格，每个格子初始为 default(T)。</summary>
+        /// <param name="width">非负的列数，允许为 0。</param>
+        /// <param name="height">非负的行数，允许为 0。</param>
+        /// <exception cref="ArgumentOutOfRangeException">任一尺寸为负数，或总格数超过 int.MaxValue。</exception>
         public NormalGrid(int width, int height)
         {
             ValidateSize(width, height);
@@ -53,12 +48,9 @@ namespace YLFramework.Grids
             Height = height;
         }
 
-        /// <summary>
-        /// 按 (x, y) 存取格子数据。
-        /// 越界读取返回 default(T) 并输出警告；越界写入被忽略并输出警告。
-        /// </summary>
-        /// <param name="indexX">x 坐标</param>
-        /// <param name="indexY">y 坐标</param>
+        /// <summary>读写指定格子，越界时记录警告，读取返回默认值，写入被忽略。</summary>
+        /// <param name="indexX">列坐标，从 0 到 Width 减一。</param>
+        /// <param name="indexY">行坐标，从 0 到 Height 减一。</param>
         public T this[int indexX, int indexY]
         {
             get
@@ -84,24 +76,20 @@ namespace YLFramework.Grids
             }
         }
 
-        /// <summary>
-        /// 判断坐标是否落在有效范围内。
-        /// </summary>
-        /// <param name="x">x 坐标</param>
-        /// <param name="y">y 坐标</param>
-        /// <returns>坐标有效返回 true，否则返回 false</returns>
+        /// <summary>检查坐标是否落在当前矩形内。</summary>
+        /// <param name="x">从 0 开始的列坐标。</param>
+        /// <param name="y">从 0 开始的行坐标。</param>
+        /// <returns>两个坐标均非负且分别小于 Width、Height 时为 true。</returns>
         public bool IsInBounds(int x, int y)
         {
             return x >= 0 && x < Width && y >= 0 && y < Height;
         }
 
-        /// <summary>
-        /// 尝试读取指定坐标的值；越界时静默返回 false，且 value 为 default(T)。
-        /// </summary>
-        /// <param name="x">x 坐标</param>
-        /// <param name="y">y 坐标</param>
-        /// <param name="value">读取到的值；越界时为 default(T)</param>
-        /// <returns>读取成功返回 true，越界返回 false</returns>
+        /// <summary>按坐标读取格子，越界时不记录警告。</summary>
+        /// <param name="x">从 0 开始的列坐标。</param>
+        /// <param name="y">从 0 开始的行坐标。</param>
+        /// <param name="value">格子当前的值，越界时为 default(T)。</param>
+        /// <returns>坐标有效时为 true，即使格子仍为默认值。</returns>
         public bool TryGet(int x, int y, out T value)
         {
             if (IsInBounds(x, y))
@@ -114,13 +102,11 @@ namespace YLFramework.Grids
             return false;
         }
 
-        /// <summary>
-        /// 尝试写入指定坐标的值；越界时静默返回 false 且不修改网格。
-        /// </summary>
-        /// <param name="x">x 坐标</param>
-        /// <param name="y">y 坐标</param>
-        /// <param name="value">要写入的值</param>
-        /// <returns>写入成功返回 true，越界返回 false</returns>
+        /// <summary>按坐标写入格子，越界时不记录警告。</summary>
+        /// <param name="x">从 0 开始的列坐标。</param>
+        /// <param name="y">从 0 开始的行坐标。</param>
+        /// <param name="value">要写入的新值。</param>
+        /// <returns>写入成功时为 true，越界时返回 false 且保留原内容。</returns>
         public bool TrySet(int x, int y, T value)
         {
             if (!IsInBounds(x, y))
@@ -132,10 +118,8 @@ namespace YLFramework.Grids
             return true;
         }
 
-        /// <summary>
-        /// 用同一个值填充整个网格，遍历顺序为 x 外层、y 内层。
-        /// </summary>
-        /// <param name="t">填充的值</param>
+        /// <summary>用同一个值覆盖整个网格。</summary>
+        /// <param name="t">写入每个格子的值，引用类型会让所有格子指向同一实例。</param>
         public void Fill(T t)
         {
             for (var x = 0; x < Width; x++)
@@ -147,11 +131,10 @@ namespace YLFramework.Grids
             }
         }
 
-        /// <summary>
-        /// 用委托按坐标生成的值填充整个网格，遍历顺序为 x 外层、y 内层。
-        /// </summary>
-        /// <param name="valueGetter">值获取器，参数依次为 (x, y)</param>
-        /// <exception cref="ArgumentNullException">valueGetter 为 null 时抛出</exception>
+        /// <summary>逐列从小到大填充，每列按 y 递增生成新值。</summary>
+        /// <param name="valueGetter">依次接收 x、y 并返回该格的新值，回调期间请勿调整网格尺寸。</param>
+        /// <remarks>回调抛错会中断填充，之前写入的格子不会回滚。</remarks>
+        /// <exception cref="ArgumentNullException">生成函数为 null。</exception>
         public void Fill(Func<int, int, T> valueGetter)
         {
             if (valueGetter == null)
@@ -168,27 +151,22 @@ namespace YLFramework.Grids
             }
         }
 
-        /// <summary>
-        /// 调整网格尺寸，保留新旧范围交集中的已有数据，新增区域填充 default(T)。
-        /// 缩小尺寸时超范围数据被丢弃；操作失败时原网格保持不变。
-        /// </summary>
-        /// <param name="width">新宽度</param>
-        /// <param name="height">新高度</param>
-        /// <exception cref="ArgumentOutOfRangeException">尺寸为负数或总元素数超出支持上限时抛出</exception>
+        /// <summary>保留相同坐标的交集数据，丢弃越界项，新增格子使用 default(T)。</summary>
+        /// <param name="width">非负的列数，允许为 0。</param>
+        /// <param name="height">非负的行数，允许为 0。</param>
+        /// <exception cref="ArgumentOutOfRangeException">任一尺寸为负数，或总格数超过 int.MaxValue。</exception>
         public void Resize(int width, int height)
         {
             ResizeInternal(width, height, null);
         }
 
-        /// <summary>
-        /// 调整网格尺寸，保留新旧范围交集中的已有数据，新增区域由 addValueGetter 生成。
-        /// 缩小尺寸时丢弃超范围数据。生成初值失败时不提交本次调整，回调自身的修改不会回滚。
-        /// </summary>
-        /// <param name="width">新宽度</param>
-        /// <param name="height">新高度</param>
-        /// <param name="addValueGetter">新增区域的值获取器，参数依次为 (x, y)</param>
-        /// <exception cref="ArgumentNullException">addValueGetter 为 null 时抛出</exception>
-        /// <exception cref="ArgumentOutOfRangeException">尺寸为负数或总元素数超出支持上限时抛出</exception>
+        /// <summary>保留交集数据，仅对新增格子调用初值函数，丢弃新范围外的数据。</summary>
+        /// <param name="width">非负的列数，允许为 0。</param>
+        /// <param name="height">非负的行数，允许为 0。</param>
+        /// <param name="addValueGetter">接收新增格子的 x、y，先按 x 递增，每列按 y 递增。</param>
+        /// <remarks>全部初值生成成功后才替换数组和尺寸。回调自行修改原网格或外部对象的副作用不会回滚。</remarks>
+        /// <exception cref="ArgumentNullException">生成函数为 null，即使没有新增格子也会拒绝。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">任一尺寸为负数，或总格数超过 int.MaxValue。</exception>
         public void Resize(int width, int height, Func<int, int, T> addValueGetter)
         {
             if (addValueGetter == null)
@@ -206,7 +184,6 @@ namespace YLFramework.Grids
 
             var newGrid = new T[width, height];
 
-            // 拷贝重叠区域，缩小尺寸时不会越界；保留数据的新旧坐标保持一致。
             var copyWidth = Math.Min(Width, width);
             var copyHeight = Math.Min(Height, height);
             for (var x = 0; x < copyWidth; x++)
@@ -217,7 +194,6 @@ namespace YLFramework.Grids
                 }
             }
 
-            // 先生成所有新增格子的初值，全部成功后再提交本次调整。
             if (addValueGetter != null)
             {
                 for (var x = 0; x < width; x++)
@@ -232,17 +208,14 @@ namespace YLFramework.Grids
                 }
             }
 
-            // 一次性提交，保证 Width / Height / _grid 始终一致。
             Width = width;
             Height = height;
             _grid = newGrid;
         }
 
-        /// <summary>
-        /// 遍历整个网格，顺序为 x 外层、y 内层递增。
-        /// 遍历使用进入时的数组与尺寸快照，回调中 Resize 不会改变本次遍历范围或造成越界。
-        /// </summary>
-        /// <param name="each">遍历回调，参数依次为 (x, y, value)；为 null 时不执行任何操作</param>
+        /// <summary>逐列访问每个格子的坐标和值，列内按 y 递增。</summary>
+        /// <param name="each">依次接收 x、y 和格子值，传 null 时不调用。</param>
+        /// <remarks>遍历固定使用开始时的数组及尺寸。回调中 Resize 不改变本轮范围，但未复制元素，仍可看到对原数组后续格子的修改。</remarks>
         public void ForEach(Action<int, int, T> each)
         {
             // 快照本次遍历的存储与边界，避免回调中 Resize 后旧索引访问新数组。
@@ -258,11 +231,9 @@ namespace YLFramework.Grids
             }
         }
 
-        /// <summary>
-        /// 遍历整个网格的所有值，顺序为 x 外层、y 内层递增。
-        /// 遍历使用进入时的数组与尺寸快照，回调中 Resize 不会改变本次遍历范围或造成越界。
-        /// </summary>
-        /// <param name="each">遍历回调；为 null 时不执行任何操作</param>
+        /// <summary>逐列访问每个格子的值，列内按 y 递增。</summary>
+        /// <param name="each">接收格子值，传 null 时不调用。</param>
+        /// <remarks>遍历固定使用开始时的数组及尺寸。回调中 Resize 不改变本轮范围，但未复制元素，仍可看到对原数组后续格子的修改。</remarks>
         public void ForEach(Action<T> each)
         {
             var grid = _grid;
@@ -277,13 +248,9 @@ namespace YLFramework.Grids
             }
         }
 
-        /// <summary>
-        /// 清空网格内容：保留 Width / Height，先对每个格子调用 cleanupItem，再写回 default(T)。
-        /// </summary>
-        /// <param name="cleanupItem">
-        /// 可选的清理回调，每个格子调用一次（包括值为 default(T) 的格子）；
-        /// 回调抛异常时清空会被中断，但尺寸与网格后续可用性不受影响。
-        /// </param>
+        /// <summary>逐格清理并写回 default(T)，保留网格尺寸。</summary>
+        /// <param name="cleanupItem">可选的清理函数，写回前接收当前值，包括默认值和重复引用。回调期间请勿调整尺寸。</param>
+        /// <remarks>回调抛错时停止，之前的格子已重置，当前格子尚未写回。</remarks>
         public void Clear(Action<T> cleanupItem = null)
         {
             for (var x = 0; x < Width; x++)

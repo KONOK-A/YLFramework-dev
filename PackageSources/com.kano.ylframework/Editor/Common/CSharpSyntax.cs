@@ -31,6 +31,7 @@ namespace YLFramework.Editor.Common
     /// <summary>为只读 C# 文本提供着色区间，保留原文与 UTF-16 字符索引。</summary>
     internal static class CSharpSyntax
     {
+        // 预览也要能显示尚未写完的代码。限制插值嵌套和泛型前瞻，避免缺失结束符时反复扫描后文。
         private const int MaxInterpolationDepth = 32;
         private const int MaxTypeArgumentLookahead = 256;
 
@@ -316,6 +317,7 @@ namespace YLFramework.Editor.Common
 
         private static int ReadInterpolation(string text, int index, int depth)
         {
+            // 整个插值字符串只生成一个着色区间。跳过表达式内的字符串和注释，避免其中的引号或右花括号提前截断外层。
             int braces = 1;
             int brackets = 0;
             while (index < text.Length)
@@ -352,6 +354,7 @@ namespace YLFramework.Editor.Common
                         {
                             index++;
                         }
+                        // 排除别名限定符和嵌套表达式中的冒号后，最外层的冒号引出格式文本。
                         else if (braces == 1 && brackets == 0)
                         {
                             int close = text.IndexOf('}', index);

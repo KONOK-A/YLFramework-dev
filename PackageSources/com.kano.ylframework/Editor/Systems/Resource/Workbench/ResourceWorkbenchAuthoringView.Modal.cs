@@ -28,6 +28,7 @@ namespace YLFramework.Editor.Resource
                 {
                     return;
                 }
+                // 遮罩可能随视图重挂到新面板。每次挂载都要重新订阅面板事件，入场动画和首次聚焦只执行一次。
                 inputScope = evt.destinationPanel.visualTree;
                 inputScope.RegisterCallback<KeyDownEvent>(OnPanelKeyDown, TrickleDown.TrickleDown);
                 inputScope.RegisterCallback<NavigationSubmitEvent>(OnNavigationSubmit, TrickleDown.TrickleDown);
@@ -153,6 +154,7 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
+            // 同一个确认键还可能被 UI Toolkit 转成导航提交。点击背景后两条输入路径都要拦截。
             void OnNavigationSubmit(NavigationSubmitEvent evt)
             {
                 if (wasBackdropPressed && !IsComposingText() && !IsWithinMenu(evt.target as VisualElement))

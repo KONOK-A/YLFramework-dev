@@ -1,9 +1,6 @@
 namespace YLFramework.Singletons
 {
-    /// <summary>
-    /// 单例标记接口：配合 SingletonProperty / MonoSingletonProperty / MonoSingleton 等入口使用，
-    /// 实例的创建、缓存与释放由对应的入口类型负责，本接口只提供初始化回调。
-    /// </summary>
+    /// <summary>提供单例初始化回调，由对应的单例入口管理实例的创建、缓存和释放。</summary>
     public interface ISingleton
     {
         /// <summary>

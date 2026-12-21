@@ -12,7 +12,7 @@ namespace YLFramework.Buff
     public class BuffsConfig : ScriptableObject
     {
 
-        /// <summary>编辑器生成条目 ID 时使用的起始基数。</summary>
+        /// <summary>编辑器将起始值和表内有效 ID 的最大值加一，作为新条目的 ID。</summary>
         [HideInInspector]
         [global::YLFramework.Excel.ExcelColumnName("start_id")] public int startId;
 
@@ -31,6 +31,8 @@ namespace YLFramework.Buff
         private (BuffConfigData Row, int? Id)[] _snapshot;
 
         /// <summary>按根内 ID 借读共享定义。编辑列表或条目后重新核对，重复 ID 会阻止整个索引发布。</summary>
+        /// <param name="buffId">此配表内的 Buff ID。</param>
+        /// <returns>匹配的源定义，没有有效匹配时返回 null。</returns>
         /// <exception cref="InvalidOperationException">多个有效条目使用同一 ID。</exception>
         public BuffConfigData GetBuffData(int buffId)
         {

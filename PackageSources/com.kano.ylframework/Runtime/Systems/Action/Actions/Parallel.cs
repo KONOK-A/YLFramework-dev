@@ -7,7 +7,7 @@ namespace YLFramework.Actions
     /// <summary>
     /// 在同次执行中逐一推进未完成子动作的组合接口，不使用多线程。
     /// </summary>
-    /// <remarks>非空组合在全部子动作完成后结束；空组合不会自动完成。</remarks>
+    /// <remarks>启动只检查子项，后续每次推进向未完成的子项传入同一时间增量。完成项会交换到前段，不能依赖固定顺序。空组合不会自动完成。</remarks>
     public interface IParallel : ISequence
     {
     }
@@ -116,7 +116,7 @@ namespace YLFramework.Actions
                 }
                 else
                 {
-                    // 将已完成动作移入前段，后续只推进未完成动作。
+                    // 完成区与待执行区共用一个列表。换过来的子项本轮已推进，不需要再次执行。
                     (_actions[i], _actions[_finishedCount - 1]) = (_actions[_finishedCount - 1], _actions[i]);
                 }
             }
@@ -259,6 +259,7 @@ namespace YLFramework.Actions
         /// <param name="self">要追加并行子组合的父组合。</param>
         /// <param name="parallelSetting">追加前立即执行的并行子组合配置回调。</param>
         /// <returns>父组合，可继续追加动作。</returns>
+        /// <exception cref="ArgumentNullException">父组合或配置委托为 null。</exception>
         public static ISequence Parallel(this ISequence self, Action<ISequence> parallelSetting)
         {
             if (parallelSetting == null)

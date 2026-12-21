@@ -85,6 +85,7 @@ namespace YLFramework.DataAssets
         /// <summary>仅归还仍属于当前表项的登记，最后一份归还时移除双索引并通知。</summary>
         private void Release(Entry entry)
         {
+            // 清空后相同名称可能已重新登记。只有同一条记录才允许旧句柄递减计数。
             if (!_names.TryGetValue(entry.Name, out var current) || !ReferenceEquals(current, entry))
             {
                 return;

@@ -9,14 +9,9 @@ using YLFramework.Singletons;
 
 namespace YLFramework.Core
 {
-    /// <summary>
-    /// 加载 View 的参数，只能在主线程使用 New 创建，并在同一线程完成使用和归还。
-    /// 接管前可读写；接管后只有 OnLoaded 回调的借用窗口可读，操作终态立即归还并清引用。
-    /// </summary>
-    /// <remarks>
-    /// 只能通过 New 和加载操作的专用入口管理生命周期，不支持通用池接管。
-    /// 不为每次租用分配 token：原始池对象重新租用后无法识别非法旧别名，禁止保存参数引用。
-    /// </remarks>
+    /// <summary>通过 <see cref="New"/> 在主线程创建的一次性 View 加载参数，交给加载操作后由框架回收。</summary>
+    /// <remarks>各类型分开存储，同名键互不覆盖，键区分大小写。接管前可读写，接管后只在 OnLoaded 期间借读。
+    /// 操作结束时清除引用并归还容器。整个过程使用同一线程，不交给通用池，也不要留存可能被复用的容器引用。</remarks>
     [DisableNew("请使用静态方法 LoadViewArgs.New() 来创建对象!")]
     [MethodLocalOnlyAttribute("该类会在加载操作终态自动回收,请勿保存参数引用!")]
     public class LoadViewArgs
@@ -59,7 +54,12 @@ namespace YLFramework.Core
 
         #region 查询
 
-        /// <summary>在可读窗口按键读取字符串；该类型分区缺失此键时返回空字符串。</summary>
+        /// <summary>读取字符串，保留显式写入的 null。</summary>
+        /// <param name="name">字符串分区的键，区分大小写。</param>
+        /// <returns>曾写入的字符串，缺失时返回空字符串。</returns>
+        /// <exception cref="ArgumentNullException">键为 null。</exception>
+        /// <exception cref="ObjectDisposedException">容器已归还。</exception>
+        /// <exception cref="InvalidOperationException">跨线程访问，或接管后在 OnLoaded 之外读取。</exception>
         public string GetString(string name)
         {
             EnsureReadable();
@@ -71,7 +71,10 @@ namespace YLFramework.Core
             return string.Empty;
         }
 
-        /// <summary>在可读窗口按键读取 int；缺失时返回 0，不向其他数值分区转换。</summary>
+        /// <summary>只查找 SetInt 写入的值，不转换其他数值类型。</summary>
+        /// <param name="name">int 分区的键。</param>
+        /// <returns>对应整数，缺失时为 0。</returns>
+        /// <inheritdoc cref="GetString"/>
         public int GetInt(string name)
         {
             EnsureReadable();
@@ -83,7 +86,10 @@ namespace YLFramework.Core
             return 0;
         }
 
-        /// <summary>在可读窗口按键读取 bool；缺失时返回 false。</summary>
+        /// <summary>查找 SetBool 写入的值。</summary>
+        /// <param name="name">bool 分区的键。</param>
+        /// <returns>写入 true 时返回 true，缺失或写入 false 时返回 false。</returns>
+        /// <inheritdoc cref="GetString"/>
         public bool GetBool(string name)
         {
             EnsureReadable();
@@ -95,7 +101,10 @@ namespace YLFramework.Core
             return false;
         }
 
-        /// <summary>在可读窗口按键读取 float；缺失时返回 0，不向其他数值分区转换。</summary>
+        /// <summary>只查找 SetFloat 写入的值，不从 double 转换。</summary>
+        /// <param name="name">float 分区的键。</param>
+        /// <returns>对应单精度数值，缺失时为 0。</returns>
+        /// <inheritdoc cref="GetString"/>
         public float GetFloat(string name)
         {
             EnsureReadable();
@@ -107,7 +116,10 @@ namespace YLFramework.Core
             return 0.0f;
         }
 
-        /// <summary>在可读窗口按键读取 long；缺失时返回 0，不向其他数值分区转换。</summary>
+        /// <summary>只查找 SetLong 写入的值，不从 int 转换。</summary>
+        /// <param name="name">long 分区的键。</param>
+        /// <returns>对应长整数，缺失时为 0。</returns>
+        /// <inheritdoc cref="GetString"/>
         public long GetLong(string name)
         {
             EnsureReadable();
@@ -119,7 +131,10 @@ namespace YLFramework.Core
             return 0;
         }
 
-        /// <summary>在可读窗口按键读取 double；缺失时返回 0，不向其他数值分区转换。</summary>
+        /// <summary>只查找 SetDouble 写入的值，不从 float 转换。</summary>
+        /// <param name="name">double 分区的键。</param>
+        /// <returns>对应双精度数值，缺失时为 0。</returns>
+        /// <inheritdoc cref="GetString"/>
         public double GetDouble(string name)
         {
             EnsureReadable();
@@ -131,7 +146,10 @@ namespace YLFramework.Core
             return 0.0;
         }
 
-        /// <summary>在可读窗口按键借读对象引用；缺失时返回 null，不转移对象所有权。</summary>
+        /// <summary>借读 SetObject 保存的引用，不转移对象所有权。</summary>
+        /// <param name="name">对象分区的键。</param>
+        /// <returns>原对象引用，未写入或显式写入 null 时返回 null。</returns>
+        /// <inheritdoc cref="GetString"/>
         public object GetObject(string name)
         {
             EnsureReadable();
@@ -148,6 +166,11 @@ namespace YLFramework.Core
         #region 修改
 
         /// <summary>在加载操作接管前写入或覆盖字符串分区的键值。</summary>
+        /// <param name="name">用于 GetString 的键，区分大小写。</param>
+        /// <param name="value">保存的字符串，允许 null。</param>
+        /// <exception cref="ArgumentNullException">键为 null。</exception>
+        /// <exception cref="ObjectDisposedException">容器已归还。</exception>
+        /// <exception cref="InvalidOperationException">跨线程访问或容器已被接管。</exception>
         public void SetString(string name, string value)
         {
             EnsureWritable();
@@ -155,6 +178,9 @@ namespace YLFramework.Core
         }
 
         /// <summary>在加载操作接管前写入或覆盖 int 分区的键值。</summary>
+        /// <param name="name">用于 GetInt 的键。</param>
+        /// <param name="value">保存的整数，不影响同名 long 值。</param>
+        /// <inheritdoc cref="SetString"/>
         public void SetInt(string name, int value)
         {
             EnsureWritable();
@@ -162,6 +188,9 @@ namespace YLFramework.Core
         }
 
         /// <summary>在加载操作接管前写入或覆盖 bool 分区的键值。</summary>
+        /// <param name="name">用于 GetBool 的键。</param>
+        /// <param name="value">保存的开关状态，读回时 false 与缺失结果相同。</param>
+        /// <inheritdoc cref="SetString"/>
         public void SetBool(string name, bool value)
         {
             EnsureWritable();
@@ -169,6 +198,9 @@ namespace YLFramework.Core
         }
 
         /// <summary>在加载操作接管前写入或覆盖 float 分区的键值。</summary>
+        /// <param name="name">用于 GetFloat 的键。</param>
+        /// <param name="value">保存的单精度数值，不影响同名 double 值。</param>
+        /// <inheritdoc cref="SetString"/>
         public void SetFloat(string name, float value)
         {
             EnsureWritable();
@@ -176,6 +208,9 @@ namespace YLFramework.Core
         }
 
         /// <summary>在加载操作接管前写入或覆盖 long 分区的键值。</summary>
+        /// <param name="name">用于 GetLong 的键。</param>
+        /// <param name="value">保存的长整数，不影响同名 int 值。</param>
+        /// <inheritdoc cref="SetString"/>
         public void SetLong(string name, long value)
         {
             EnsureWritable();
@@ -183,6 +218,9 @@ namespace YLFramework.Core
         }
 
         /// <summary>在加载操作接管前写入或覆盖 double 分区的键值。</summary>
+        /// <param name="name">用于 GetDouble 的键。</param>
+        /// <param name="value">保存的双精度数值，不影响同名 float 值。</param>
+        /// <inheritdoc cref="SetString"/>
         public void SetDouble(string name, double value)
         {
             EnsureWritable();
@@ -190,6 +228,9 @@ namespace YLFramework.Core
         }
 
         /// <summary>在加载操作接管前保存对象引用；参数归还只清除引用，不释放对象。</summary>
+        /// <param name="name">用于 GetObject 的键。</param>
+        /// <param name="value">可为 null 的对象引用，覆盖旧值时也不释放原对象。</param>
+        /// <inheritdoc cref="SetString"/>
         public void SetObject(string name, object value)
         {
             EnsureWritable();

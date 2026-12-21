@@ -10,15 +10,15 @@ using Newtonsoft.Json.Linq;
 
 namespace YLFramework.Resource.Encryption
 {
-    /// <summary>Where the initial Player version obtains a protected group's ciphertext.</summary>
+    /// <summary>决定 Player 初始版本从哪里取得该保护组的密文。</summary>
     public enum EncryptedBundleDeliveryMode
     {
-        /// <summary>Fetch from the immutable HTTPS release into the dedicated cache.</summary>
+        /// <summary>从不可变的 HTTPS 发布目录下载到专用缓存。</summary>
 #if UNITY_EDITOR
         [UnityEngine.InspectorName("远端下载（RemoteHttps）")]
 #endif
         RemoteHttps = 0,
-        /// <summary>Read directly from the selected content root, initially the installation.</summary>
+        /// <summary>直接从所选版本的内容根读取，初始版本随 Player 安装。</summary>
 #if UNITY_EDITOR
         [UnityEngine.InspectorName("随包安装（Embedded）")]
 #endif

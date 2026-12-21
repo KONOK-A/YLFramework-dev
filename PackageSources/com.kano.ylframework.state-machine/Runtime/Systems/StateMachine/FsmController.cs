@@ -8,9 +8,7 @@ namespace YLFramework.StateMachine
     [Serializable]
     public class RuntimeFsmControllerLayer
     {
-        /// <summary>
-        /// 状态机层的名称
-        /// </summary>
+        /// <summary>同一宿主内唯一的非空白名称。运行实例保留创建时的层名。</summary>
         public string name;
         /// <summary>
         /// 此层使用的配置引用。
@@ -19,7 +17,12 @@ namespace YLFramework.StateMachine
     }
 
     /// <summary>Unity 状态机宿主，创建和驱动多个配置层，并提供跨层参数广播与状态查询。</summary>
-    /// <remarks>默认在 Start 初始化；禁用时可关闭并复用克隆，销毁或移除层时永久释放所属实例。</remarks>
+    /// <remarks>
+    /// 每层使用独立克隆，与主包轻量 FSM 分开执行。默认禁用时关闭各层，下次 Update 重启，移除或销毁时释放克隆。
+    /// <para>初始化前的参数写入和 Trigger 重置按 <see cref="Initialized"/> 的订阅顺序执行。
+    /// 广播开始后只处理当时已有且仍归此宿主管理的层。回调可以同步改参、切换状态或移除层，抛错会中断本次广播。</para>
+    /// <para>名称重载使用 <see cref="StringToHash"/>，请传入非 null 名称。需要区分零值和未命中时用对应的 TryGet 方法。</para>
+    /// </remarks>
     public class FsmController : MonoBehaviour
     {
 
@@ -29,7 +32,7 @@ namespace YLFramework.StateMachine
         private List<RuntimeFsmControllerLayer> runtimeFsmControllerLayers = new List<RuntimeFsmControllerLayer>();
 
         internal object UserDataValue;
-        /// <summary>在启动前为直接挂载的控制器设置状态脚本共享数据，不必使用静态宿主。</summary>
+        /// <summary>状态脚本共享的数据引用。每层构造脚本时取值，之后赋值不会重新绑定已有脚本。</summary>
         public object UserData
         {
             get => UserDataValue; set => UserDataValue = value;
@@ -53,13 +56,12 @@ namespace YLFramework.StateMachine
         #endregion
 
         #region 事件
-        /// <summary>
-        /// 初始化各层的流程结束后同步通知；不表示每个源配置都成功启动，订阅不会在通知后自动清空。
-        /// </summary>
+        /// <summary>初始层处理完毕并设置 <see cref="IsInitialized"/> 后同步通知，不保证所有层均启动成功。</summary>
+        /// <remarks>处理器抛错会中断后续通知，包括排在其后的参数写入。订阅保留到自行退订或宿主销毁。</remarks>
         public event Action Initialized;
-        /// <summary>
-        /// 节点进入回调后同步通知，参数依次为配置名称、节点名称；子层默认节点进入前也会通知容器。
-        /// </summary>
+        /// <summary>节点完成进入且仍为当前节点时同步通知，参数依次为配置名称、节点名称。</summary>
+        /// <remarks>容器先于默认子节点通知。处理器可同步切走，此时旧流程不会继续进入子节点。
+        /// 通知时本次过渡尚未记入 <see cref="GetCurrentTransition"/>。异常会中断后续通知，订阅保留到自行退订或宿主销毁。</remarks>
         public event Action<string, string> StateChanged;
 
         internal void NotifyStateChanged(RuntimeFsmController controller, FsmStateNode state)
@@ -462,7 +464,7 @@ namespace YLFramework.StateMachine
 
                 return;
             }
-            // 参数回调允许递归广播及增删层；借用独立快照，预热后不逐帧分配。
+            // 广播期间回调可以增删层或再发一次广播。每次独占一份快照，避免内层改写外层的遍历范围。
             var snapshot = _broadcastPool.Count > 0 ? _broadcastPool.Pop() : new List<RuntimeFsmControllerInstance>();
             snapshot.AddRange(_instances);
             try
@@ -517,7 +519,11 @@ namespace YLFramework.StateMachine
         public void ResetTrigger(int nameHash)
             => BroadcastParameter(nameHash, 0, ParameterType.Trigger, true);
 
-        /// <summary>读取指定层的 Bool 参数，返回值表示是否命中该类型的参数，不消费触发器。</summary>
+        /// <summary>读取一个运行层的布尔参数，区分未命中与值为 false。</summary>
+        /// <param name="layerName">实例创建时的层名，区分大小写。</param>
+        /// <param name="name">层内的布尔参数名，空白名称不会命中。</param>
+        /// <param name="value">参数值为一时为 true，未命中时为 false。</param>
+        /// <returns>找到指定层的同名布尔参数时返回 true。</returns>
         public bool TryGetBool(string layerName, string name, out bool value)
         {
             var found = TryGetParameter(layerName, name, ParameterType.Bool, out var raw);
@@ -525,7 +531,11 @@ namespace YLFramework.StateMachine
             return found;
         }
 
-        /// <summary>读取指定层的 Int 参数，返回值表示是否命中该类型的参数，不消费触发器。</summary>
+        /// <summary>读取指定层的整数参数，不跳过零值。</summary>
+        /// <param name="layerName">实例创建时的层名，区分大小写。</param>
+        /// <param name="name">层内的整数参数名，空白名称不会命中。</param>
+        /// <param name="value">从底层浮点值转换的整数，未命中时为零。</param>
+        /// <returns>层名、参数名及整数类型均匹配时返回 true。</returns>
         public bool TryGetInt(string layerName, string name, out int value)
         {
             var found = TryGetParameter(layerName, name, ParameterType.Int, out var raw);
@@ -533,7 +543,11 @@ namespace YLFramework.StateMachine
             return found;
         }
 
-        /// <summary>读取指定层的 Float 参数，返回值表示是否命中该类型的参数，不消费触发器。</summary>
+        /// <summary>读取指定层的浮点参数，不受其他层非零值影响。</summary>
+        /// <param name="layerName">实例创建时的层名，区分大小写。</param>
+        /// <param name="name">层内的浮点参数名，空白名称不会命中。</param>
+        /// <param name="value">匹配参数的当前值，未命中时为零。</param>
+        /// <returns>层名、参数名及浮点类型均匹配时返回 true。</returns>
         public bool TryGetFloat(string layerName, string name, out float value)
         {
             var found = TryGetParameter(layerName, name, ParameterType.Float, out var raw);
@@ -541,7 +555,11 @@ namespace YLFramework.StateMachine
             return found;
         }
 
-        /// <summary>读取指定层的 Trigger 参数，返回值表示是否命中该类型的参数，不消费触发器。</summary>
+        /// <summary>读取指定层 Trigger 的当前值或排队状态，不减少待触发次数。</summary>
+        /// <param name="layerName">实例创建时的层名，区分大小写。</param>
+        /// <param name="name">层内的 Trigger 名称，空白名称不会命中。</param>
+        /// <param name="value">已置位或有排队记录时为 true，未触发或未命中时为 false。</param>
+        /// <returns>找到指定层的同名 Trigger 时返回 true，即使它当前未触发。</returns>
         public bool TryGetTrigger(string layerName, string name, out bool value)
         {
             var found = TryGetParameter(layerName, name, ParameterType.Trigger, out var raw);
@@ -713,10 +731,8 @@ namespace YLFramework.StateMachine
         }
 
 
-        /// <summary>
-        /// 使用源配置对象哈希生成层名并添加配置，已初始化时创建运行时实例。
-        /// </summary>
-        /// <param name="controller">要添加的源配置。</param>
+        /// <summary>以源配置对象的哈希生成层名并添加一层。需要稳定的业务名称时使用带层名的重载。</summary>
+        /// <param name="controller">共享源配置。忽略空引用或已销毁对象，重复添加同一配置会告警。</param>
         public void AddRuntimeFsmController(RuntimeFsmController controller)
         {
             if (!controller || _isDestroying)
@@ -731,8 +747,8 @@ namespace YLFramework.StateMachine
         /// <summary>
         /// 添加命名源层，拒绝空白名称、同名层和重复源配置；初始化中或完成后会创建层，宿主启用时立即启动。
         /// </summary>
-        /// <param name="controller">要添加的源配置。</param>
-        /// <param name="layerName">新层名称，供查询和按名移除使用。</param>
+        /// <param name="controller">由调用方持有的源配置。忽略空引用或已销毁对象，校验失败会记录错误并保留源层。</param>
+        /// <param name="layerName">区分大小写的层名，供查询和移除。若在 Start 前添加，先登记源层，初始化时才创建实例。</param>
         public void AddRuntimeFsmController(RuntimeFsmController controller, string layerName)
         {
             if (controller == null || _isDestroying)
@@ -768,6 +784,8 @@ namespace YLFramework.StateMachine
         }
 
         /// <summary>按实例启动时的名称移除活动层，未命中时可取消同名的待启动配置。</summary>
+        /// <param name="layerName">区分大小写的层名。空白或未找到时不处理。</param>
+        /// <remarks>先移除登记再退出并释放克隆。退出抛错时仍完成释放，然后向调用方传播异常。</remarks>
         public void RemoveRuntimeFsmController(string layerName)
         {
             if (string.IsNullOrWhiteSpace(layerName))
@@ -791,6 +809,8 @@ namespace YLFramework.StateMachine
         }
 
         /// <summary>按当前层列表的下标精确移除一层，不按名称批量删除。</summary>
+        /// <param name="index">当前 <see cref="RuntimeFsmControllerLayers"/> 的零基下标，越界时不处理。</param>
+        /// <remarks>初始化前仅移除源层。移除活动层时一并移除源定义，退出异常在释放克隆后传播。</remarks>
         public void RemoveRuntimeFsmController(int index)
         {
             if (index < 0 || index >= RuntimeFsmControllerLayers.Count)
@@ -821,9 +841,10 @@ namespace YLFramework.StateMachine
         /// <summary>
         /// 按运行时实例下标查询指定父层中的当前节点。
         /// </summary>
-        /// <param name="index">状态配置下标</param>
+        /// <param name="index">运行实例的零基下标，跳过未成功创建实例的源层。</param>
         /// <param name="subStateName">直接父状态机名称，空字符串表示基础层。</param>
         /// <returns>当前节点；下标无效或该父层未进入时为 null。</returns>
+        /// <exception cref="ArgumentNullException">层下标有效但直接父状态机名称为 null。</exception>
         public FsmStateNode GetCurrentStateInfo(int index, string subStateName = "")
         {
             if (index < 0 || index >= _instances.Count)
@@ -838,6 +859,7 @@ namespace YLFramework.StateMachine
         /// <param name="layerName">宿主层名称。</param>
         /// <param name="subStateName">直接父状态机名称，空字符串表示基础层。</param>
         /// <returns>当前节点；层名无效、未命中或父层未进入时为 null。</returns>
+        /// <exception cref="ArgumentNullException">找到运行层但直接父状态机名称为 null。</exception>
         public FsmStateNode GetCurrentStateInfo(string layerName, string subStateName = "")
         {
 
@@ -901,32 +923,19 @@ namespace YLFramework.StateMachine
 
         #region 静态方法
 
-        /// <summary>
-        /// 请求静态入口创建按名登记的跨场景宿主，实际状态进入由宿主 Start 执行。
-        /// </summary>
-        /// <param name="fsmName">状态机名称</param>
-        /// <param name="fsm">状态配置文件</param>
-        /// <param name="userData">自定义参数或数据</param>
-        /// <returns>新建宿主；非运行期、退出中、参数无效或名称已占用时为 null。</returns>
+        /// <inheritdoc cref="FsmControllerExtension.StartupFsm"/>
         public static FsmController StartupFsm(string fsmName, RuntimeFsmController fsm, object userData = null)
         {
             return FsmControllerExtension.StartupFsm(fsmName, fsm, userData);
         }
 
-        /// <summary>
-        /// 查询通过静态启动入口登记的存活宿主，不搜索场景中的直接挂载组件。
-        /// </summary>
-        /// <param name="fsmName">状态机名称</param>
-        /// <returns>对应宿主；名称无效、未登记或对象已销毁时为 null。</returns>
+        /// <inheritdoc cref="FsmControllerExtension.GetFsm"/>
         public static FsmController GetFsm(string fsmName)
         {
             return FsmControllerExtension.GetFsm(fsmName);
         }
 
-        /// <summary>
-        /// 移除静态登记并请求销毁对应宿主，层清理由组件销毁回调执行。
-        /// </summary>
-        /// <param name="fsmName">状态机名称</param>
+        /// <inheritdoc cref="FsmControllerExtension.RemoveFsm"/>
         public static void RemoveFsm(string fsmName)
         {
             FsmControllerExtension.RemoveFsm(fsmName);
@@ -937,9 +946,7 @@ namespace YLFramework.StateMachine
 
         #region StringToHash
 
-        /// <summary>按框架共用缓存取得与 Animator 算法一致的状态或参数名称哈希。</summary>
-        /// <param name="eventName">非 null 的名称。</param>
-        /// <returns>名称对应的整数哈希。</returns>
+        /// <inheritdoc cref="FsmControllerExtension.StringToHash"/>
         public static int StringToHash(string eventName)
         {
             return FsmControllerExtension.StringToHash(eventName);

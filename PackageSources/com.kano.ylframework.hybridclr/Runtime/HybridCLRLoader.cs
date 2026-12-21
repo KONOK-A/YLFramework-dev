@@ -47,6 +47,7 @@ namespace YLFramework.Integrations.HybridCLR
     /// <remarks>
     /// 由 asmdef 的 YL_HYBRIDCLR_9_0_3 门禁启用，不会自行安装运行库或启动资源服务。
     /// Editor 模式不证明目标 Player 可用；非 Editor 的默认调用仅开放 Windows IL2CPP 条件编译路径。
+    /// 请先关闭本入口启动的 Module，再释放加载器，最后停止应用拥有的资源服务。仅关闭加载器不会卸载已进入进程的代码。
     /// </remarks>
     public sealed class HybridCLRLoader : IDisposable
     {
@@ -184,7 +185,11 @@ namespace YLFramework.Integrations.HybridCLR
 
         /// <summary>在主线程创建加载器，借用当前可用的资源服务而不取得其关闭权。</summary>
         /// <param name="resources">已启动、借用官方 Addressables 的 ResourceSystem。</param>
-        /// <param name="appContentCompatibilityId">应用明确提供的基座内容兼容身份。</param>
+        /// <param name="appContentCompatibilityId">与基座清单一致的兼容标识，须符合 ResourceAddress 的项目标识规则。</param>
+        /// <exception cref="ArgumentNullException">资源服务为 null。</exception>
+        /// <exception cref="ArgumentException">兼容标识无效。</exception>
+        /// <exception cref="InvalidOperationException">不在 Unity 主线程、会话正在结束或服务不接受新请求。</exception>
+        /// <exception cref="PlatformNotSupportedException">在非 Windows IL2CPP 的 Player 中创建加载器。</exception>
         public HybridCLRLoader(ResourceSystem resources, string appContentCompatibilityId)
             : this(resources, appContentCompatibilityId, DefaultCalls(), _processState) { }
 
@@ -241,9 +246,13 @@ namespace YLFramework.Integrations.HybridCLR
         /// <param name="manifestAddress">显式项目内的 hybridclr/manifest.json 地址。</param>
         /// <returns>可 yield 的请求；同实例同地址的进行中调用共享请求，成功会话复用结果。</returns>
         /// <remarks>
-        /// 进程内其他加载任务占用时返回 Busy 终态，不排队；成功后只保留 manifest Lease，DLL 租约随读取释放。
-        /// 进程代码登记冲突或不可逆调用失败通过 RequiresRestart 报告，释放加载器不能允许同进程换版。
+        /// 同一实例已持有有效清单时可直接返回结果。需要新加载而进程内已有加载任务时，返回 Stage 为 Busy 的失败请求。
+        /// 成功后只保留清单租约，DLL 租约随读取释放。身份冲突由本次请求的 RequiresRestart 报告。
+        /// 原生调用开始后若加载失败，后续加载器也会要求重启进程。
         /// </remarks>
+        /// <exception cref="ArgumentException">地址未指定项目或路径不是 HybridCLRManifest.ManifestPath。</exception>
+        /// <exception cref="ObjectDisposedException">加载器已释放。</exception>
+        /// <exception cref="InvalidOperationException">不在 Unity 主线程，或加载器所属的执行会话或资源服务不可用。</exception>
         public HybridCLRLoadRequest LoadAsync(ResourceAddress manifestAddress)
         {
             RequireAvailable(manifestAddress);
@@ -501,6 +510,7 @@ namespace YLFramework.Integrations.HybridCLR
                     job.Request.ReportProgress(0.7f + 0.3f * completedCount / job.Payloads.Length);
                     if (!_process.Assemblies.ContainsKey(payload.Name))
                     {
+                        // 调用即可能改变进程状态，抛错或返回失败码也无法确认已回滚，必须在调用前标记。
                         job.IsIrreversible = true;
                         var code = _calls.LoadMetadata(job.Bytes[payload.Name]);
                         if (code != (int)global::HybridCLR.LoadImageErrorCode.OK)
@@ -555,7 +565,7 @@ namespace YLFramework.Integrations.HybridCLR
         private static HybridCLRProcessState.Loaded Record(HybridCLRPayload payload, bool metadata, Assembly assembly) =>
             new HybridCLRProcessState.Loaded { Identity = payload.Identity, Hash = payload.Sha256, Mvid = payload.Mvid, IsMetadata = metadata, Assembly = assembly };
 
-        // 收尾资源与互斥占用；进入不可逆阶段后的错误污染整个进程的后续加载资格。
+        // 完成通知可能重入。先释放本轮等待和互斥占用，若不可逆的原生步骤已经开始且加载失败，则保留重启要求。
         private void Finish(Job job, HybridCLRLoadResult result, Exception error)
         {
             if (job.Request.IsDone)
@@ -588,7 +598,6 @@ namespace YLFramework.Integrations.HybridCLR
             }
 
             UpdatePendingRegistration();
-            // 所有责任和去重记录先提交；完成回调可以同步重入并创建后来请求。
             job.Request.Finish(result, error, job.RequiresRestart || _process.RequiresRestart);
         }
 
@@ -597,7 +606,11 @@ namespace YLFramework.Integrations.HybridCLR
         /// <param name="entryAssemblyName">清单中入口程序集的精确简单名称。</param>
         /// <param name="moduleTypeFullName">入口程序集内具体 Module 类型的完整名称。</param>
         /// <returns>同一地址、程序集及类型的进行中调用共享的启动请求。</returns>
-        /// <remarks>进度将代码加载映射到 0 至 0.8，Core 启动映射到 0.8 至 1；Module 关闭后才能释放入口。</remarks>
+        /// <remarks>代码阶段进度占 0 到 0.8，Core 启动占 0.8 到 1。类型解析和启动错误由请求报告。
+        /// Module 启动失败不会卸载代码，成功时由应用先关闭本轮 Module 再释放加载器。</remarks>
+        /// <exception cref="ArgumentException">清单地址不规范，或入口程序集名、类型名为空白。</exception>
+        /// <exception cref="ObjectDisposedException">加载器已释放。</exception>
+        /// <exception cref="InvalidOperationException">不在 Unity 主线程，或加载器所属的执行会话或资源服务不可用。</exception>
         public HybridCLRModuleRequest StartModuleAsync(ResourceAddress manifestAddress, string entryAssemblyName, string moduleTypeFullName)
         {
             RequireAvailable(manifestAddress);
@@ -612,6 +625,9 @@ namespace YLFramework.Integrations.HybridCLR
         /// <param name="moduleTypeFullName">该程序集内具体 Module 类型的完整名称。</param>
         /// <returns>快路径启动请求；已解析的代码结果使用 EditorFast 模式，CodePackageId 为空。</returns>
         /// <remarks>要求已有 Core 资源绑定，不作加载失败回退；Module 所有权与正式入口相同。</remarks>
+        /// <exception cref="ArgumentException">项目标识无效，或入口程序集名、类型名为空白。</exception>
+        /// <exception cref="ObjectDisposedException">加载器已释放。</exception>
+        /// <exception cref="InvalidOperationException">不在 Unity 主线程、会话不可用或尚未绑定 Core 资源服务。</exception>
         public HybridCLRModuleRequest StartEditorModuleAsync(string projectId, string entryAssemblyName, string moduleTypeFullName)
         {
             AssertThread();
@@ -864,9 +880,9 @@ namespace YLFramework.Integrations.HybridCLR
             }
         }
 
-        /// <summary>在请求结束且本入口 Module 已关闭后释放 manifest 屏障，重复释放无操作。</summary>
+        /// <summary>在请求结束并关闭本入口启动的模块后，释放加载器持有的清单租约。重复释放无影响。</summary>
         /// <remarks>不关闭借用的 ResourceSystem、不卸载程序集、不清除进程代码身份或重启要求。</remarks>
-        /// <exception cref="InvalidOperationException">仍有请求或当前会话内尚未关闭的 Module。</exception>
+        /// <exception cref="InvalidOperationException">不在 Unity 主线程、仍有请求或当前会话内尚有本入口未关闭的 Module。</exception>
         public void Dispose()
         {
             AssertThread();

@@ -3,9 +3,9 @@ using UnityEngine;
 
 namespace YLFramework.StateMachine
 {
-    /// <summary>
-    /// 状态脚本的普通 C# 基类，由节点反射创建并转发生命周期，不是 Unity 组件。
-    /// </summary>
+    /// <summary>由节点反射创建并驱动的普通 C# 状态脚本基类。</summary>
+    /// <remarks>派生类须提供公开无参构造函数，构造时尚未注入宿主和共享数据。基类各回调为空，重写时无需调用基类。
+    /// 节点重新进入会复用脚本实例，应在每次退出时解除本轮订阅。</remarks>
     public abstract class FsmState
     {
 
@@ -30,9 +30,8 @@ namespace YLFramework.StateMachine
         /// </summary>
         public string LastState;
 
-        /// <summary>
-        /// 退出回调使用的目标状态名；关闭实例没有新目标时，不应依赖该值表示本次去向。
-        /// </summary>
+        /// <summary>在 <see cref="OnExit"/> 中读取本次过渡的目标状态名，显式自环时为当前状态名。</summary>
+        /// <remarks>关闭时没有目标，退出脚本收到空字符串。每次进入节点前也会清空此值。</remarks>
         public string NextState;
 
         #endregion
@@ -64,9 +63,8 @@ namespace YLFramework.StateMachine
 
         }
 
-        /// <summary>
-        /// 节点退出时对已调用过 OnCreate 的脚本执行，即使其 OnEnter 尚未执行完成。
-        /// </summary>
+        /// <summary>退出节点时按绑定顺序清理已调用过 OnCreate 的脚本，即使本轮 OnEnter 尚未开始。</summary>
+        /// <remarks>在 OnCreate 或 OnEnter 中同步切换状态时，退出可先于该回调返回。若退出抛错，仍尝试其余脚本的退出，再传播首个异常。</remarks>
         public virtual void OnExit()
         {
         }

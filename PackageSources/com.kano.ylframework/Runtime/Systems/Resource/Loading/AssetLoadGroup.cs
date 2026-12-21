@@ -61,6 +61,7 @@ namespace YLFramework.Resource
             {
                 RequireCurrent(generation);
                 var root = lease.Asset;
+                // 登记回调可能同时结束本轮使用。已接管的租约由登记方清理，旧请求仍不能返回刚失效的对象。
                 accepted = _tryRegister(lease);
                 RequireCurrent(generation);
                 return root;

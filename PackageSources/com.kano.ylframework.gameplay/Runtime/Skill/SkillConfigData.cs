@@ -5,19 +5,17 @@ using YLFramework.Foundation;
 
 namespace YLFramework.Skill
 {
-    /// <summary>技能图标的资源模块与资源名配置，不在此加载图标。</summary>
+    /// <summary>保存技能图标的资源地址，不触发加载。</summary>
     [Serializable]
     public class IconInfo
     {
-        /// <summary>图标所在资源模块名称。</summary>
+        /// <summary>资源地址中首个斜杠之前的项目标识。</summary>
         public string projectName;
-        /// <summary>模块内的图标资源名称。</summary>
+        /// <summary>图标在该项目内的资源路径。</summary>
         public string iconName;
     }
 
-    /// <summary>
-    /// 默认技能配置数据
-    /// </summary>
+    /// <summary>定义技能初始状态、并行规则和运行脚本，作为技能配表中的条目。</summary>
     /// <remarks>资产保存定义；管理器装备时复制本对象，SkillBase 再将计时和取消等设置复制为可变运行状态。</remarks>
     public class SkillConfigData : ScriptableObject
     {
@@ -65,7 +63,6 @@ namespace YLFramework.Skill
         /// <summary>供业务和作者工具显示的技能说明。</summary>
         [Tooltip("技能描述")]
         [Header("技能描述")]
-        //[Multiline(8)]
         [TextArea(3, 8)]
         public string description;
 

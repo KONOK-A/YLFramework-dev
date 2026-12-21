@@ -37,7 +37,7 @@ namespace YLFramework.Core
         void PublishInvalidation();
     }
 
-    /// <summary>主线程表现请求；Abort仅取消Core业务结果，不停止或卸载共享后端加载。</summary>
+    /// <summary>通过 Module.LoadViewAsync 创建的独立请求。在主线程检查 Status，成功后取得 View。</summary>
     /// <typeparam name="T">要求根 View 可赋给的组件类型。</typeparam>
     public sealed class LoadViewRequest<T> : YLFramework.Async.CustomAsyncOperation<LoadViewRequest<T>>, IPendingViewRequest where T : View
     {
@@ -51,7 +51,7 @@ namespace YLFramework.Core
         {
             get; private set;
         }
-        /// <summary>原始失败原因；附加收尾错误保存在Data["YLFramework.Core.CleanupException"]。</summary>
+        /// <summary>失败、取消或失效的原因。清理错误附在 Data["YLFramework.Core.CleanupException"]，成功时为 null。</summary>
         public Exception Exception
         {
             get; private set;
@@ -176,7 +176,9 @@ namespace YLFramework.Core
             }
         }
 
-        /// <summary>等待期立即结束；同步初始化中的重入取消在该事务回滚后通知。</summary>
+        /// <summary>取消本次等待。初始化中请求取消须等回滚后再通知，重复取消或完成后调用无效。</summary>
+        /// <remarks>取消不保证共享后端加载停止。</remarks>
+        /// <exception cref="InvalidOperationException">未在接受请求的线程调用。</exception>
         public void Abort()
         {
             if (Thread.CurrentThread.ManagedThreadId != _threadId)
@@ -204,7 +206,7 @@ namespace YLFramework.Core
             }
         }
 
-        /// <summary>记录所属生命周期失效并释放输入责任，终态通知留待所属模块完成清理后发布。</summary>
+        // 这里只冻结结果，等同批请求全部标记后才允许归还资源，避免后端回调抢先改写结果。
         void IPendingViewRequest.MarkOwnerClosed()
         {
             if (_isTerminal)

@@ -146,4 +146,4 @@ SO 默认只管理 owner 同文件的子资产；`assetFolder` 显式选择独�
 - [公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)与[框架快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)
 - [MiniExcel 许可证](../Editor/Licenses/MiniExcel-LICENSE.txt)、[署名](../Editor/Licenses/MiniExcel-ATTRIBUTION.txt)与[依赖来源声明](../Editor/Dependencies.json)
 
-跨包链接指向源码仓库当前文档。
+跨包资料按包 ID 和包内路径定位。

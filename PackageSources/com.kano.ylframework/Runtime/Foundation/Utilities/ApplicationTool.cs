@@ -23,9 +23,9 @@ namespace YLFramework.Foundation
             get
             {
 #if UNITY_EDITOR
-                return EditorApplication.isPlayingOrWillChangePlaymode;  // 如果是编辑器模式 使用这个数据
+                return EditorApplication.isPlayingOrWillChangePlaymode;
 #else
-                return true; // 如果是非编辑器模式一定是true
+                return true;
 #endif  
             }
 

@@ -1,7 +1,7 @@
 name: com.kano.ylframework
 displayName: YLFramework
 description: YLFramework runtime services, authoring tools and production assets.
-repoUrl: https://github.com/KONOK-A/YLFramework-dev
+repoUrl: https://github.com/KONOK-A/YLFramework
 licenseSpdxId: MIT
 licenseName: MIT License
 topics:
@@ -9,6 +9,6 @@ topics:
 gitTagPrefix: upm/
 gitTagIgnore: ''
 minVersion: 0.1.0-preview.1
-readme: main:PackageSources/com.kano.ylframework/README.md
+readme: main:Packages/com.kano.ylframework/README.md
 trackingMode: githubRelease
 githubReleaseAssetName: com.kano.ylframework-

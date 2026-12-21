@@ -28,7 +28,8 @@ namespace YLFramework.UI
             }
         }
 
-        /// <summary>按矩形短边生成色环及纯色、黑、白三角形，并用 Graphic.color 调制顶点颜色。</summary>
+        /// <summary>按矩形短边生成色环与纯色、黑、白三角形，用 Graphic.color 调制顶点颜色。</summary>
+        /// <param name="mesh">UGUI 借出的网格缓冲区，先清空再写入，半径非正时保持为空。</param>
         protected override void OnPopulateMesh(VertexHelper mesh)
         {
             mesh.Clear();
@@ -69,6 +70,7 @@ namespace YLFramework.UI
             var fromBlack = point - BlackVertex;
             var hueEdge = HueVertex - BlackVertex;
             var whiteEdge = WhiteVertex - BlackVertex;
+            // 黑白两点处于同一高度，纵坐标先确定纯色占比，再从横向位移中扣除它的贡献。
             float hueWeight = fromBlack.y / hueEdge.y;
             float whiteWeight = (fromBlack.x - hueWeight * hueEdge.x) / whiteEdge.x;
             return new Vector3(hueWeight, 1 - hueWeight - whiteWeight, whiteWeight);

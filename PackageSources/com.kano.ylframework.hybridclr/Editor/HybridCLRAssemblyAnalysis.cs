@@ -71,6 +71,9 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         /// <param name="maximumIterations">官方泛型分析的最大迭代次数，范围为 1 至 20。</param>
         /// <returns>按名称排序的所需 AOT 记录；缺少显式输入时失败。</returns>
         /// <remarks>仅反映静态可见需求，不证明任意反射或动态泛型都能在原生基座执行。</remarks>
+        /// <exception cref="ArgumentNullException">未提供程序集集合。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">迭代次数超出允许范围。</exception>
+        /// <exception cref="InvalidDataException">显式输入缺少必需的 AOT 程序集。</exception>
         public static IReadOnlyList<HybridCLRAssemblyRecord> CollectRequiredAotMetadata(HybridCLRAssemblySet assemblies, int maximumIterations = 10)
         {
             if (assemblies == null)
@@ -164,6 +167,9 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         /// <summary>拒绝链接及超预算文件后读取托管 DLL 的身份、MVID、引用和指纹。</summary>
         /// <param name="path">显式 DLL 文件路径，可为相对路径。</param>
         /// <returns>对应读取字节的程序集记录，不代表该 DLL 能在目标基座执行。</returns>
+        /// <exception cref="ArgumentException">路径为空白。</exception>
+        /// <exception cref="FileNotFoundException">指定文件不存在。</exception>
+        /// <exception cref="InvalidDataException">路径含链接，或输入不符合托管程序集和大小要求。</exception>
         public static HybridCLRAssemblyRecord Read(string path)
         {
             if (string.IsNullOrWhiteSpace(path))
@@ -221,6 +227,8 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         /// <param name="hotUpdatePaths">非空的显式热更 DLL 路径集合，不接受 Assembly-CSharp。</param>
         /// <param name="aotPaths">用于解析引用的 AOT DLL 路径集合。</param>
         /// <returns>热更依赖优先、AOT 按名称排序的已分析集合。</returns>
+        /// <exception cref="ArgumentNullException">任一路径集合为 null。</exception>
+        /// <exception cref="InvalidDataException">输入不规范、身份冲突、依赖无法解析或引用方向不受支持。</exception>
         public static HybridCLRAssemblySet Analyze(IEnumerable<string> hotUpdatePaths, IEnumerable<string> aotPaths)
             => Analyze(hotUpdatePaths, aotPaths, null);
 

@@ -153,7 +153,7 @@ Manager 不返回 DataAssets 式的每消费者登记 token。配置登记和移
 
 回调同步执行，异常会中断相应通知链；技能按挂接和施放轮次检查回调结果。释放中断、移除或重新施放后，旧的更新与完成判定不再作用于新一轮。批量添加 / 移除逐项执行，中途失败不承诺回滚已成功项。
 
-Skill 和 Buff 在每次更新开始时确定本次遍历的实例。嵌套更新不会改写外层遍历范围。移除后的实例由对应 Manager 归还，业务侧不要手动回收。调用方持有的查询列表由调用方管理。
+Skill 和 Buff 在每次更新开始时先确定要遍历的宿主。轮到某个宿主时，才记录它当前的技能或 Buff 列表。因此，回调给尚未遍历的已有宿主添加实例，该实例可能在本轮就收到更新。嵌套更新使用独立的列表，不改写外层遍历范围。移除后的实例由对应 Manager 归还，业务侧不要手动回收。调用方持有的查询列表由调用方管理。
 
 ## Buff 与效果
 
@@ -279,4 +279,4 @@ ProjectSettings/YLFramework/Core/YLFramework.Editor.Buff.BuffSystemSettings.asse
 - [独立 Save 手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.save/Documentation~/README.md)：应用自行选择 DTO 和持久化时机，不自动保存领域运行实例。
 - [公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)与[框架快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)
 
-跨包链接指向源码仓库当前文档。
+跨包资料按包 ID 和包内路径定位。

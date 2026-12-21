@@ -13,6 +13,7 @@ namespace YLFramework.Pooling
         /// 创建 T 的新实例。构造函数抛出异常时解包并原样重新抛出（保留原始堆栈），
         /// 避免不同运行时的 TargetInvocationException 包装差异。
         /// </summary>
+        /// <returns>通过公开无参构造函数创建的新实例。</returns>
         public T Create()
         {
             try

@@ -8,7 +8,11 @@ namespace YLFramework.Resource
         private Dictionary<string, Audio.ResourceAudioClipProvider> _audioProviders;
         internal int AudioProviderCount => _audioProviders?.Count ?? 0;
 
-        /// <summary>显式取得本 authority、指定 ProjectId 的 Audio 后端；不初始化资源、不建立额外的资产缓存。</summary>
+        /// <summary>按项目取得当前服务的音频适配器，不触发初始化或创建额外资产缓存。</summary>
+        /// <param name="projectId">区分大小写的项目标识，遵循 ResourceAddress 的项目命名规则。</param>
+        /// <returns>同一服务内相同项目标识复用同一个适配器。</returns>
+        /// <exception cref="ArgumentException">项目标识无效。</exception>
+        /// <exception cref="ResourceException">服务不可用。</exception>
         public Audio.ResourceAudioClipProvider GetAudioClipProvider(string projectId)
         {
             CheckThread();

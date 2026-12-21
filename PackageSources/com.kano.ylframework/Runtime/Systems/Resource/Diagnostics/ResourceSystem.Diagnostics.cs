@@ -6,8 +6,9 @@ namespace YLFramework.Resource
     public sealed partial class ResourceSystem
     {
         private Queue<ResourceDiagnosticsReport> _diagnosticHistory;
-        /// <summary>只复制 YL 当前责任，调用不会初始化、加载或增加任何官方引用。</summary>
+        /// <summary>在 Unity 主线程取得当前资源服务的诊断快照，不会触发初始化或加载，也不会增加资源引用。</summary>
         /// <returns>与运行中对象断开的只读值快照。</returns>
+        /// <remarks>启用诊断历史时，每次调用都会追加一份快照，超出容量后移除最旧的一份。</remarks>
         public ResourceDiagnosticsReport GetDiagnostics()
         {
             CheckThread();
@@ -34,7 +35,7 @@ namespace YLFramework.Resource
         }
 
         /// <summary>取得显式查询产生的有界历史；不会自动采样、加载或增加资源引用。</summary>
-        /// <returns>无 Unity 对象或官方 Handle 的历史值快照。</returns>
+        /// <returns>按采样先后排列的快照副本。未启用历史或尚未采样时为空。</returns>
         public IReadOnlyList<ResourceDiagnosticsReport> GetDiagnosticsHistory()
         {
             CheckThread();

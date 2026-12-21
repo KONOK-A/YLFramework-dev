@@ -8,17 +8,13 @@ namespace YLFramework.Editor.Common
     /// <summary>补充 Scene 视图的二维轮廓绘制，不创建或修改场景对象。</summary>
     public static class HandlesExtensions
     {
-        // Fix编码
-
-        /// <summary>
-        /// 在Scene视图绘制2D胶囊体
-        /// </summary>
-        /// <param name="center">当前 Handles.matrix 坐标系内的中心点。</param>
-        /// <param name="size">该坐标系内的宽高；先取绝对值，再把主轴长度补到至少等于直径。</param>
-        /// <param name="dir">胶囊主轴方向。</param>
-        /// <remarks>沿用当前 Handles 的矩阵与颜色。竖向绘制时，两条直线的第二端点当前未叠加 center。</remarks>
+        /// <summary>沿用当前 Handles 的矩阵与颜色，在 Scene 视图的局部 XY 平面绘制胶囊轮廓。</summary>
+        /// <param name="center">当前绘制坐标系中的中心点。</param>
+        /// <param name="size">轮廓的宽和高。先取绝对值，主轴短于直径时按圆形绘制。</param>
+        /// <param name="dir">决定哪条轴是主轴，另一轴的长度作为直径。</param>
         public static void DrawCapsule2D(Vector3 center, Vector2 size, CapsuleDirection2D dir)
         {
+            // 两端半圆合计占用一个直径，主轴剩余的长度才是中间两段直线的长度。
             size.Set(Mathf.Abs(size.x), Mathf.Abs(size.y));
 
             if (dir == CapsuleDirection2D.Vertical)
@@ -28,12 +24,16 @@ namespace YLFramework.Editor.Common
                     size.Set(size.x, size.x);
                 }
 
-                Handles.DrawWireArc(new Vector3(0, (size.y - size.x) / 2) + center, -Vector3.forward, Vector3.left, 180, size.x / 2);
+                float radius = size.x / 2;
+                float offset = (size.y - size.x) / 2;
+                var top = center + new Vector3(0, offset);
+                var bottom = center + new Vector3(0, -offset);
+                var side = new Vector3(radius, 0);
 
-                Handles.DrawLine(new Vector3(-size.x / 2, -(size.y - size.x) / 2) + center, new Vector3(-size.x / 2, (size.y - size.x) / 2));
-                Handles.DrawLine(new Vector3(size.x / 2, -(size.y - size.x) / 2) + center, new Vector3(size.x / 2, (size.y - size.x) / 2));
-
-                Handles.DrawWireArc(new Vector3(0, -(size.y - size.x) / 2) + center, Vector3.forward, Vector3.left, 180, size.x / 2);
+                Handles.DrawWireArc(top, -Vector3.forward, Vector3.left, 180, radius);
+                Handles.DrawLine(bottom - side, top - side);
+                Handles.DrawLine(bottom + side, top + side);
+                Handles.DrawWireArc(bottom, Vector3.forward, Vector3.left, 180, radius);
             }
             else
             {

@@ -9,8 +9,13 @@ namespace YLFramework.Resource.Encryption
 {
     public sealed partial class EncryptedDeliverySession
     {
-        /// <summary>Inspect the dedicated ciphertext cache with optional evidence from its matching open session.</summary>
-        /// <remarks>The cold query uses no content keys. Cache files that cannot be attributed are reported as undetermined.</remarks>
+        /// <summary>只读盘点固定交付的专用密文缓存，可在启动前查询。</summary>
+        /// <param name="dedicatedCipherCache">Windows 本地专用缓存子目录的绝对路径，不可使用卷根目录。</param>
+        /// <param name="session">可选的同路径开放会话，用于核对版本和在途文件。传 null 可在不取密钥的情况下盘点。</param>
+        /// <param name="cancellation">取消本次盘点，不中断下载或关闭会话。</param>
+        /// <returns>文件明细与逻辑字节数。无法证明归属或盘点期间状态变化时，去留标为未定。</returns>
+        /// <exception cref="ArgumentException">目录无效，或会话已开始关闭或路径不匹配。提交后台任务前直接抛出。</exception>
+        /// <exception cref="PlatformNotSupportedException">不支持本地 Win64 文件访问。</exception>
         public static Task<ResourceCacheUsageReport> InspectCacheAsync(string dedicatedCipherCache,
             EncryptedDeliverySession session = null, CancellationToken cancellation = default)
         {
@@ -97,7 +102,7 @@ namespace YLFramework.Resource.Encryption
                 var reasons = ResourceCacheRetention.DeliveryDescription;
                 try
                 {
-                    // Release the probe before hashing. Use a shared reader alongside AssetBundle opens.
+                    // 先解除独占探测，再以共享只读方式复核内容，避免与正在打开 Bundle 的读取者冲突。
                     using var probe = ResourceContentFileIO.OpenRead(path, exclusive: true);
                 }
                 catch (IOException error) when (ResourceContentFileIO.IsSharingConflict(error))

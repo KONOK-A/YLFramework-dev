@@ -27,7 +27,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
 
         internal HybridCLRBuildProfile Reload()
         {
-            // Native builds can unload SOs; a retained managed wrapper is not an input authority.
+            // 原生构建可能卸载配置资产，不能继续信任保留下来的托管引用。按保存时的身份重读并核对内容。
             var profile = _profile.Reload<HybridCLRBuildProfile>();
             HybridCLRResourcePublisher.ValidateResourceInputs(profile);
             if (HybridCLRBuildFingerprint.SettingsFingerprint(profile) != _settings)
@@ -151,7 +151,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                         }
                         identity = new JObject { ["guid"] = guid, ["localId"] = id };
                     }
-                    // Preserve all reference slots, including native fields omitted by EditorJsonUtility.
+                    // EditorJsonUtility 可能遗漏原生字段。单独记录全部引用槽位，避免资产引用变化被忽略。
                     references[property.propertyPath] = identity;
                     token?.Replace(identity.DeepClone());
                 }

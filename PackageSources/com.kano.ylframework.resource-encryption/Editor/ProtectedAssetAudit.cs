@@ -48,7 +48,7 @@ namespace YLFramework.Resource.Encryption.Editor
                     var closure = new HashSet<string>(StringComparer.Ordinal);
                     foreach (string dependency in AssetDatabase.GetDependencies(path, true).Append(path))
                     {
-                        // Scripts are executable code, not serialized asset payloads.
+                        // 脚本属于可执行代码，不按序列化的项目资产追踪放置位置。
                         if (!IsProjectAsset(dependency) || AssetDatabase.GetMainAssetTypeAtPath(dependency) == typeof(MonoScript))
                             continue;
                         string guid = EncryptedBundleBinding.Hex(AssetDatabase.AssetPathToGUID(dependency), 32, "protected asset GUID");
@@ -102,7 +102,7 @@ namespace YLFramework.Resource.Encryption.Editor
                     bundle.Files == null || bundle.Files.Count == 0 ||
                     (packed.Binding != null && bundle.Compression != "Lz4HC" && bundle.Compression != "Lz4"))
                     throw new InvalidDataException("The official report contains an ambiguous Bundle placement: " + bundle.Name);
-                // Layout looks up catalog entries by BundleName and reports the post-rename route.
+                // Build Layout 按 BundleName 查找目录项，记录的是改名后的实际路由。
                 if (bundle.Provider != packed.ProviderId || FrozenAddressablesRoutes.CanonicalId(bundle.LoadPath ?? "", Addressables.RuntimePath) != packed.ReportSourceId)
                     throw new InvalidDataException("Build Layout Bundle route differs from official packing: " + bundle.Name);
                 CheckLayoutEdges(bundle.Name, bundle.Dependencies, packed.Immediate, byKey);
@@ -163,7 +163,7 @@ namespace YLFramework.Resource.Encryption.Editor
                     throw new InvalidDataException("Cannot prove all authored dependencies in the shipped Bundle closure: " + expected.Path);
             }
 
-            // Follow the verified direct graph, not the set of all remote groups in the project.
+            // 从已核对的直接依赖向下追踪，项目中其他无关的远端组不影响本资产的交付判断。
             foreach (var root in byKey.Values.Where(row => row.Binding?.Mode == EncryptedBundleDeliveryMode.Embedded))
             {
                 foreach (string key in BundleClosure(root, byKey))
@@ -261,7 +261,7 @@ namespace YLFramework.Resource.Encryption.Editor
         {
             if (HasGuid(guid))
                 return false;
-            // These engine-created entries have no project GUID. Do not whitelist generated paths or arbitrary Unity asset types.
+            // 这些引擎生成项没有项目 GUID，只识别已知条目，不能按生成路径或任意 Unity 类型整体放行。
             if (string.IsNullOrEmpty(path) && assetType?.FullName == "UnityEngine.PreloadData")
                 return true;
             return (packedPath == "globalgamemanagers.assets" || packedPath == "globalgamemanagers.assets.resS") &&
@@ -396,7 +396,7 @@ namespace YLFramework.Resource.Encryption.Editor
             return EnumerateTree(root).ToArray();
         }
 
-        // The final candidate root is already held by its rename handle, which must not be reopened without delete sharing.
+        // 候选根已由改名句柄持有，不能再用禁止删除共享的方式打开同一目录。
         internal static IEnumerable<string> EnumerateTree(string root, Func<string, bool> include = null)
         {
             foreach (string path in Directory.EnumerateFileSystemEntries(root))
@@ -416,7 +416,7 @@ namespace YLFramework.Resource.Encryption.Editor
         }
     }
 
-    /// <summary>One project asset has unproven or plaintext placement. The release is not eligible for publication.</summary>
+    /// <summary>项目资产存在明文副本，或无法证明其放置符合保护要求，当前构建不能发布。</summary>
     public sealed class EncryptedBundleAuditException : IOException
     {
         internal EncryptedBundleAuditException(string guid, string path, string[] sites)

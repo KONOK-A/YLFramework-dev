@@ -27,7 +27,7 @@ ActionKit 是 Unity 动作编排模块：把回调、等待、条件、插值等
 
 动作和计时器分别管理句柄与作用域，退出时各自调用 `Shutdown()`。
 
-`EaseUtility.InOutBounce(start, end, pos)` 使用固定的弹跳曲线。
+`EaseUtility.InBounce` 反向播放从终点到起点的 `OutBounce`。`InOutBounce` 使用默认系数，前半程缓入，后半程缓出，进度为 `0.5` 时两段在起点与终点的中值处衔接。单独调用 `InBounce` 或 `OutBounce` 时更改 `bounciness` 可能改变端点和分段连续性。
 
 ## 最小用法
 

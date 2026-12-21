@@ -7,7 +7,7 @@
 - 核心只依赖主包 `com.kano.ylframework`，不要求 Save、Gameplay、Excel 或额外字体/UI 包。
 - 当前从源码使用本地 UPM 包，须为主包和本包提供明确来源；Git 接入不会由版本声明自动取得兄弟包。
 - Runtime namespace 与 asmdef 均为 `YLFramework.RedDots`。安装 Save 后，快照 IO 组合另由条件程序集 `YLFramework.RedDots.Save` 提供。
-- 安装步骤见[主包安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，框架入门见[快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)。这些跨包链接指向源码仓库当前文档。
+- 安装步骤见[主包安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，框架入门见[快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)。这些跨包资料按包 ID 和包内路径定位。
 
 ## 开始使用
 

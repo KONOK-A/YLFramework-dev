@@ -8,71 +8,52 @@ using YLFramework.Foundation;
 namespace YLFramework.Mission
 {
 
-    /// <summary>
-    /// 参数比较类型
-    /// </summary>
+    /// <summary>决定数值参数与目标值的比较方式。布尔参数始终按相等判断。</summary>
     public enum CompareType
     {
-        /// <summary>
-        /// 大于
-        /// </summary>
+        /// <summary>参数值严格大于目标值时满足。</summary>
         [Tooltip("大于")]
         [InspectorName(">")]
         Greater,
-        /// <summary>
-        /// 小于
-        /// </summary>
+        /// <summary>参数值严格小于目标值时满足。</summary>
         [Tooltip("小于")]
         [InspectorName("<")]
         Less,
-        /// <summary>
-        /// 等于
-        /// </summary>
+        /// <summary>两值相等时满足。浮点参数使用精确比较。</summary>
         [Tooltip("等于")]
         [InspectorName("==")]
         Equals,
-        /// <summary>
-        /// 不等于
-        /// </summary>
+        /// <summary>两值不等时满足。浮点参数不使用近似容差。</summary>
         [Tooltip("不等于")]
         [InspectorName("!=")]
         NotEquals,
-        /// <summary>
-        /// 大于等于
-        /// </summary>
+        /// <summary>参数值达到或超过目标值时满足。</summary>
         [Tooltip("大于等于")]
         [InspectorName(">=")]
         GreaterEqual,
-        /// <summary>
-        /// 小于等于
-        /// </summary>
+        /// <summary>参数值不超过目标值时满足。</summary>
         [Tooltip("小于等于")]
         [InspectorName("<=")]
         LessEqual
     }
 
-    /// <summary>
-    /// 任务条件
-    /// </summary>
-    /// <remarks>由管理器在任务配置副本中绑定运行参数；修改目标或比较方式本身不会自动重新计算。</remarks>
+    /// <summary>将同表的运行参数与目标值比较，为任务提供进度和满足通知。</summary>
+    /// <remarks>
+    /// 登记配表时绑定参数并计算初始状态。修改目标或比较方式不会主动重算。
+    /// 事件同步执行，异常会阻断后续通知。订阅方退出时用 -= 解除监听，重置或移除配表会清空订阅。
+    /// </remarks>
     [Serializable]
     public class MissionCondition
     {
 
         #region 字段
-        /// <summary>
-        /// 参数名称
-        /// </summary>
+        /// <summary>要绑定的同表参数名称，须与参数定义完全一致。</summary>
         [Tooltip("参数名称")]
         [JsonProperty("param_name"), global::YLFramework.Excel.ExcelColumnName("param_name")] public string paramName;
-        /// <summary>
-        /// 比较方式
-        /// </summary>
+        /// <summary>数值条件的比较运算符，布尔条件忽略此字段。</summary>
         [Tooltip("比较方式")]
         public CompareType compareType;
-        /// <summary>
-        /// 目标值
-        /// </summary>
+        /// <summary>比较目标。整数与布尔条件对两侧调用 Mathf.RoundToInt 后判断，布尔目标使用 0 或 1。</summary>
         [Tooltip("目标值")]
         public float target;
 
@@ -88,15 +69,11 @@ namespace YLFramework.Mission
 
         #region 属性
 
-        /// <summary>
-        /// 参数对象
-        /// </summary>
+        /// <summary>条件绑定的运行参数，尚未绑定或已释放时为 null。</summary>
         [JsonIgnoreAttribute]
         public MissionParameter Param => _parameter;
 
-        /// <summary>
-        /// 条件是否已经满足
-        /// </summary>
+        /// <summary>最近一次计算或手动设置的满足标记。</summary>
         /// <remarks>直接设为 true 仅在标记变化时调用 Met，不触发进度通知，也不重新比较参数。</remarks>
         [JsonIgnoreAttribute]
         public bool IsMet
@@ -120,10 +97,11 @@ namespace YLFramework.Mission
             }
         }
 
-        /// <summary>
-        /// 条件进度；未绑定为 0，已满足为 1。
-        /// </summary>
-        /// <remarks>未满足的数值条件仅对大于及大于等于计算受限比例；布尔条件比较整数转换后的值。</remarks>
+        /// <summary>条件进度。未绑定为 0，已绑定且满足时为 1。</summary>
+        /// <remarks>
+        /// 数值条件未满足时，只有 Greater 和 GreaterEqual 按当前值与非零目标的比值计算，并限制在 0 到 1。
+        /// 其余未满足的数值条件返回 0。布尔条件未满足时，按两值截断为整数后是否相等返回 1 或 0。
+        /// </remarks>
         [JsonIgnoreAttribute]
         public float Progress
         {
@@ -134,7 +112,7 @@ namespace YLFramework.Mission
                     return 0;
                 }
 
-                if (IsMet) // 条件已经满足 进度为1
+                if (IsMet)
                 {
                     return 1;
                 }
@@ -166,9 +144,7 @@ namespace YLFramework.Mission
             }
         }
 
-        /// <summary>
-        /// 参数名称的hash值
-        /// </summary>
+        /// <summary>初始化时按参数名称计算的查询键。未初始化时不用于查询。</summary>
         [JsonIgnoreAttribute]
         public int ParamNameHash => _paramNameHash;
 
@@ -178,16 +154,12 @@ namespace YLFramework.Mission
 
         #region 事件
 
-        /// <summary>
-        /// 当条件满足时触发
-        /// </summary>
-        /// <remarks>先通知进度，再在未满足转为满足且版本仍有效时发布本事件。</remarks>
+        /// <summary>条件由未满足变为满足时同步通知。</summary>
+        /// <remarks>由参数更新触发时，先通知进度，再确认条件和参数版本仍有效。直接将 IsMet 从 false 改为 true 则立即通知。</remarks>
         [field: NonSerialized]
         public event Action Met;
 
-        /// <summary>
-        /// 参数更新并完成条件计算后同步触发，不要求进度数值确实变化。
-        /// </summary>
+        /// <summary>参数变化并重算后，传入当前条件同步通知。此时已可读取新满足状态，进度数值可能未变。</summary>
         [field: NonSerialized]
         public event Action<MissionCondition> ProgressValueChanged;
 
@@ -226,7 +198,7 @@ namespace YLFramework.Mission
         }
 
 
-        /// <summary>按参数类型重算满足状态，先发进度通知，再按版本检查决定是否发出首次满足通知。</summary>
+        /// <summary>按参数类型重算满足状态。先通知进度，仅在条件由未满足变为满足且本次更新仍有效时通知 Met。</summary>
         internal void UpdateState(MissionParameter p)
         {
             var version = _version;

@@ -313,7 +313,8 @@ try {
         'Tools/Testing/Common/FrozenPlayerEvidence.ps1', 'Tools/Testing/Common/FrozenEncryptionInputs.ps1', 'Tools/Testing/Common/FrozenPerformanceEvidence.ps1', 'Tools/Testing/Common/IntegrationPackageContent.ps1',
         'Tools/Testing/Common/Packages.ps1', 'Tools/Testing/Common/Process.ps1', 'Tools/Testing/Common/Workspace.ps1', 'Tools/Testing/Common/Results.ps1',
         'Tools/Testing/UnityHost.ps1', 'Tools/Testing/TestSuites.json', 'Tools/Testing/PackageCatalogContract.cs', 'Tools/Testing/Invoke-YLResourceAddressablesPlayer.ps1',
-        'Tools/Testing/Common/ResourceAddressablesPlayer.ps1', 'Tools/Packaging/PackageCatalog.json', 'Tools/Packaging/Build-YLRegistryPackages.ps1') + $pins
+        'Tools/Testing/Common/ResourceAddressablesPlayer.ps1', 'Tools/Packaging/PackageCatalog.json', 'Tools/Packaging/Build-YLRegistryPackages.ps1',
+        'Tools/Packaging/Product/Links.ps1') + $pins
     $identity = Get-YLTestInputIdentity -Repository $repo -Paths $files -Toolchain $binaries -Profile "Frozen-$Profile-$Backend-$Mode-$DeliveryLayout-$packageSource-$Experiment"
     $identityPath = Join-Path $run.path 'input-identity.json'
     Write-YLTestJson -Path $identityPath -Value $identity

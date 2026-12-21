@@ -16,10 +16,12 @@ namespace YLFramework.Resource.Encryption.Editor
     /// <summary>向资源工作台报告当前 Addressables 设置中的加密交付配置。</summary>
     public sealed class EncryptedDeliveryWorkbenchExtension : IResourceWorkbenchExtension
     {
-        /// <inheritdoc/>
+        /// <summary>在交付页标识加密配置概览的标题。</summary>
         public string Title => "加密交付概览";
 
-        /// <inheritdoc/>
+        /// <summary>只读检查保护组配置与提供者配对，向工作台报告状态及普通构建提醒，不执行制品审计。</summary>
+        /// <param name="context">所选官方设置及已确认的默认分组路径，无有效设置时不报告。</param>
+        /// <param name="report">工作台提供的报告接收方。没有保护组或加密提供者时不追加条目。</param>
         public void InspectDelivery(ResourceWorkbenchDeliveryContext context, IResourceWorkbenchReport report)
         {
             if (string.IsNullOrEmpty(context.SettingsAssetPath))

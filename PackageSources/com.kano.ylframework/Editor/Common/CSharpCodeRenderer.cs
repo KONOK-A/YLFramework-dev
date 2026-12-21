@@ -210,6 +210,7 @@ namespace YLFramework.Editor.Common
                 _cache.Add(text, cached);
             }
 
+            // 窗口移到不同缩放的屏幕后，要按新像素密度重新定位字形。词法区间仍指向同一份原文。
             if (cached.Scale != scale)
             {
                 cached.Scale = scale;
@@ -361,7 +362,7 @@ namespace YLFramework.Editor.Common
             _rect = rect;
             _positions = cachePositions ? new Dictionary<int, Vector2>() : null;
 #if UNITY_6000_2_OR_NEWER
-            // CRLF 和有效 surrogate pair 各占一个元素，语法和搜索的区间继续使用原文索引。
+            // TextCore 把 CRLF 和有效的 UTF-16 代理对各算作一个元素，搜索和着色仍按原文索引定位。
             _indices = new int[text.Length + 1];
             var cursor = 0;
             for (var i = 0; i < text.Length; i++)

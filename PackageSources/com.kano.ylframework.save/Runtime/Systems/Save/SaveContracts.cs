@@ -177,6 +177,7 @@ namespace YLFramework.Save
         }
         /// <summary>更新本条目的内存保存时间并返回自身，不单独写入索引。</summary>
         /// <param name="lastSaveTime">要记录的保存时间。</param>
+        /// <returns>已更新的当前快照，不修改存储中的时间。</returns>
         public SaveItem UpdateSaveTime(DateTime lastSaveTime)
         {
             _lastSaveTime = lastSaveTime;
@@ -184,6 +185,7 @@ namespace YLFramework.Save
         }
         /// <summary>更新本条目的内存显示名称并返回自身，不单独写入索引。</summary>
         /// <param name="displayName">新的显示名称，允许为 null。</param>
+        /// <returns>当前快照。需要持久化时调用 <see cref="SaveStore.RenameSaveItem"/>。</returns>
         public SaveItem Rename(string displayName)
         {
             DisplayName = displayName;
@@ -191,6 +193,7 @@ namespace YLFramework.Save
         }
         /// <summary>更新本条目的内存备注并返回自身，不单独写入索引。</summary>
         /// <param name="note">新的备注，允许为 null。</param>
+        /// <returns>当前快照。需要持久化时调用 <see cref="SaveStore.SetSaveItemNote"/>。</returns>
         public SaveItem SetNote(string note)
         {
             Note = note;

@@ -98,6 +98,7 @@ namespace YLFramework.Audio
                 Current.SuppressCompletion();
             }
 
+            // 连续换曲时，当前曲目可能只淡入了一部分。尾轨从这一刻的增益开始衰减，避免音量突然跳回满值。
             _outgoingGain = Current.TransitionGain;
             Current = ReferenceEquals(Current, _first) ? _second : _first;
             _elapsed = 0d;

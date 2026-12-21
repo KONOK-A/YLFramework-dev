@@ -23,6 +23,7 @@ namespace YLFramework.RedDots.Editor
                 new GUIContent("红点路径", "使用 / 分段，例如 Mail/Gift。路径区分大小写，空路径不显示红点。"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty("indicator"),
                 new GUIContent("显示对象", "组件切换此 GameObject 的激活状态。它不能是监听组件所在物体或其祖先。"));
+            // Inspector 直接写入序列化字段，不会经过 Path 和 Indicator 的 setter。逐个刷新播放中的实例。
             if (serializedObject.ApplyModifiedProperties())
             {
                 foreach (var edited in targets)

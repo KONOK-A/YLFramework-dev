@@ -5,21 +5,13 @@ namespace YLFramework.FSM
     /// </summary>
     public enum MachineState
     {
-        /// <summary>
-        /// 已分配或已回收，尚未调用 SetUp 启动；此时不能驱动，也不能切换状态。
-        /// </summary>
+        /// <summary>尚未成功启动，不能驱动或切换状态。清理后也会回到该值，不表示旧引用仍可用。</summary>
         NotStart,
 
-        /// <summary>
-        /// 运行中：可以驱动 Update 系列方法，也可以切换状态。
-        /// </summary>
+        /// <summary>运行中，可驱动当前状态，初始化或切换回调内仍会拒绝嵌套切换。</summary>
         Running,
 
-        /// <summary>
-        /// 已暂停：当前状态已执行 Exit，驱动方法不再生效；
-        /// 可通过 Continue() 恢复当前状态，或 Continue(stateId) 切换到其他状态。
-        /// 暂停不是终止状态，回收后仍可重新使用。
-        /// </summary>
+        /// <summary>已暂停并退出当前状态，保留当前引用，可恢复原状态或指定目标。</summary>
         Stop
     }
 }

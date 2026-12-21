@@ -6,7 +6,9 @@ using YLFramework.Core;
 
 namespace YLFramework.Localization
 {
-    /// <summary>只协调本地内容的就绪和布局，不接管 Panel 可见意图、根 CanvasGroup 或全局语言。</summary>
+    /// <summary>在主线程协调一组本地化内容，等待必要资产和文本就绪后更新布局并恢复显示。</summary>
+    /// <remarks>管理专属子 CanvasGroup，不改变 Panel 的显示意图。按最近的组收集内容下的启用成员，嵌套组独立协调。
+    /// 临时停用释放当前会话，重新启用时按保留的配置重建。需要结束这一轮请调用 <see cref="EndSession"/>。</remarks>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(-900)]
     [AddComponentMenu("YLFramework/本地化/Localization Group")]
@@ -35,7 +37,8 @@ namespace YLFramework.Localization
         private bool _interactable;
         private bool _blocksRaycasts;
 
-        /// <summary>专属内容子节点，不能使用 Panel 根 CanvasGroup。</summary>
+        /// <summary>用于控制内容显隐和交互的独立子 CanvasGroup，不可指向组自身或 Panel 根。</summary>
+        /// <exception cref="InvalidOperationException">仍持有会话时更换内容节点。</exception>
         public CanvasGroup Content
         {
             get => _content;
@@ -50,12 +53,12 @@ namespace YLFramework.Localization
                 _captured = false;
             }
         }
-        /// <summary>内容门控之外的可选局部加载节点。</summary>
+        /// <summary>加载期间启用的可选子对象，应与业务内容和失败提示各自独立、互不包含。</summary>
         public GameObject LoadingRoot
         {
             get => _loadingRoot; set => _loadingRoot = value;
         }
-        /// <summary>内容门控之外的可选局部错误节点。</summary>
+        /// <summary>失败时启用的可选子对象，应与业务内容和加载提示各自独立、互不包含。</summary>
         public GameObject FailureRoot
         {
             get => _failureRoot; set => _failureRoot = value;
@@ -70,12 +73,13 @@ namespace YLFramework.Localization
         {
             get; private set;
         }
-        /// <summary>当前轮次错误。</summary>
+        /// <summary>当前轮次的失败原因。开始新一轮或正常切换状态后为 null。</summary>
         public Exception Error
         {
             get; private set;
         }
-        /// <summary>状态变化通知；监听器异常会明确记录，不打断其他监听器或官方语言事件。</summary>
+        /// <summary>状态实际改变后同步通知新状态，监听器抛错会记录日志并尝试继续通知。</summary>
+        /// <remarks>回调可结束或重开会话，旧轮次的剩余通知随即停止。订阅跨轮次保留，订阅方应主动退订。</remarks>
         public event Action<LocalizationGroupState> StateChanged;
 
         private void Awake()
@@ -96,8 +100,13 @@ namespace YLFramework.Localization
                 TryBegin(null, null);
         }
 
-        /// <summary>每次打开创建新的绑定轮次；同步配置变量后才激活加载，不保存 LoadViewArgs。</summary>
+        /// <summary>每次调用建立新一轮会话，先绑定成员并同步配置变量，再激活加载。</summary>
+        /// <param name="owner">可选的所属 View。收到该轮的 ViewRemoved 时结束会话，Hide 和 Show 不会结束它。</param>
+        /// <param name="configure">可选的同步配置回调，成员绑定后执行。重试和重新启用可能再次调用，只捕获仍有效的业务数据。</param>
         /// <returns>本次调用创建的会话。同步回调已关闭或替换本轮时，返回的会话已释放。</returns>
+        /// <remarks>会话由组持有。配置时多次替换同一成员的模板只处理最终值。同步配置失败会清理本轮并重抛，异步错误通过 State 和 Error 观察。</remarks>
+        /// <exception cref="ArgumentException">传入已销毁的 View 或成员引用不符合绑定要求。</exception>
+        /// <exception cref="InvalidOperationException">内容或状态节点不符合层级要求、无法创建会话，或配置重绑时再次变更模板。</exception>
         public LocalizationSession BeginSession(View owner = null, Action<LocalizationSession> configure = null)
         {
             if (!ReferenceEquals(owner, null) && !owner)
@@ -215,7 +224,8 @@ namespace YLFramework.Localization
             return true;
         }
 
-        /// <summary>显式重试本轮定义；不重置官方全局设置或其他面板。</summary>
+        /// <summary>沿用当前所有者和配置回调启动新一轮。旧会话由组释放，不重置官方全局设置。</summary>
+        /// <exception cref="InvalidOperationException">尚未请求会话或已显式结束。重试也会传播新一轮的配置异常。</exception>
         public void Retry()
         {
             if (!_wantsSession)
@@ -223,7 +233,8 @@ namespace YLFramework.Localization
             BeginSession(_owner, _configure);
         }
 
-        /// <summary>结束本轮并忘记业务配置，不改变业务 GameObject 的活动状态。</summary>
+        /// <summary>结束当前轮次，解除 View 移除监听并忘记配置。恢复内容原有显示设置，不停用业务内容。</summary>
+        /// <exception cref="AggregateException">已尝试释放成员和会话，但至少一项清理失败。</exception>
         public void EndSession()
         {
             _wantsSession = false;
@@ -293,6 +304,7 @@ namespace YLFramework.Localization
             {
                 return;
             }
+            // 绑定回调可关闭或替换会话。提交前、刷新布局前和揭示内容前都必须核对仍是同一轮。
             session.Commit();
             if (!CanDeliver(session, epoch))
             {
@@ -422,6 +434,7 @@ namespace YLFramework.Localization
             {
                 session.Changed -= HandleChanged;
             }
+            // 先移交当前成员列表的清理责任，再恢复显示。恢复回调若开启新一轮，旧列表中的同一组件也可能已经换绑。
             var members = _members.ToArray();
             _members.Clear();
             List<Exception> errors = null;

@@ -1,7 +1,7 @@
 name: com.kano.ylframework.excel
 displayName: YLFramework Excel Authoring
 description: Excel authoring and data import tools for YLFramework.
-repoUrl: https://github.com/KONOK-A/YLFramework-dev
+repoUrl: https://github.com/KONOK-A/YLFramework
 licenseSpdxId: MIT
 licenseName: MIT License
 topics:
@@ -9,6 +9,6 @@ topics:
 gitTagPrefix: upm/
 gitTagIgnore: ''
 minVersion: 0.1.0-preview.1
-readme: main:PackageSources/com.kano.ylframework.excel/README.md
+readme: main:Packages/com.kano.ylframework.excel/README.md
 trackingMode: githubRelease
 githubReleaseAssetName: com.kano.ylframework.excel-

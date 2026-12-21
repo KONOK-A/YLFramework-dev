@@ -30,7 +30,7 @@ namespace YLFramework.Resource
         private long _idleImageBytes;
         private bool _imagesRetired;
 
-        /// <summary>本方明确持有官方 Handle 的 idle 图片数，不包含活跃业务 Lease。</summary>
+        /// <summary>当前由缓存保活的闲置图片数，不含仍有业务租约的图片。</summary>
         public int CachedImageCount
         {
             get
@@ -40,7 +40,7 @@ namespace YLFramework.Resource
             }
         }
 
-        /// <summary>idle Handle 保活的无 mip RGBA 估算字节数，不代表 native memory。</summary>
+        /// <summary>按无 mip 的 RGBA 像素估算的闲置图片字节数，不代表原生内存实测值。</summary>
         public long CachedImageEstimatedBytes
         {
             get
@@ -80,7 +80,11 @@ namespace YLFramework.Resource
             _imageContext = new AddressablesImageProvider.Context(Configuration.Images, routine => Run(routine));
         }
 
-        /// <summary>按精确 URL 或绝对本地 PNG/JPEG 路径取得统一 Lease；取消只结束本消费者等待。</summary>
+        /// <summary>按完整 URL 或本地 PNG、JPEG 文件的绝对路径取得图片租约。取消仅结束本次等待。</summary>
+        /// <param name="location">PNG 或 JPEG 的绝对路径或 HTTP(S) URL。URL 不得含用户信息或片段，WebGL Player 不支持本地路径。</param>
+        /// <param name="cancellation">取消本次等待，默认不主动取消。</param>
+        /// <returns>成功时交付须独立归还的纹理租约。输入不受支持、超出预算或解码失败时请求失败。</returns>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         /// <remarks>冷加载始终异步。等待 IO 槽时取消不启动加载；已交给 Addressables 的操作继续排空。</remarks>
         public ResourceRequest<AssetLease<Texture2D>> AcquireImageAsync(string location, CancellationToken cancellation = default)
         {
@@ -188,7 +192,8 @@ namespace YLFramework.Resource
             TrimImageCache();
         }
 
-        /// <summary>只归还本方 idle Handle；不会撤销活跃 Lease 或销毁外部 Texture。</summary>
+        /// <summary>释放本服务为闲置图片保留的引用。活跃租约和外部纹理不受影响。</summary>
+        /// <exception cref="InvalidOperationException">调用时不在 Unity 主线程。</exception>
         public void ClearIdleImageCache()
         {
             CheckThread();

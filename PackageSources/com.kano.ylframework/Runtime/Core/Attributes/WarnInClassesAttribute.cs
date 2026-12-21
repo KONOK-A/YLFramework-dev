@@ -7,14 +7,11 @@ using UnityEngine;
 namespace YLFramework.Core.RoslynAnalyzers
 {
 
-    // Fixed 编码
 
-    /// <summary>
-    /// 方法在指定类型、其派生类型或接口实现类型中被直接调用时，YL0003 默认报告 Warning。
-    /// 支持开放泛型类型族和精确闭合泛型；多标记原因合并为同一调用点的一条诊断。
-    /// 仅当前词法类型参与匹配，不把外层声明归给普通嵌套 helper；null 类型/名单不匹配。
-    /// </summary>
-    /// <remarks>类型与原因由分析器从 Attribute 实参读取；标记本身不执行运行时检查。</remarks>
+    /// <summary>指定类型、其派生类或接口实现直接调用被标记方法时，YL0003 默认发出警告。</summary>
+    /// <remarks>支持开放泛型类型族和精确闭合泛型。多条标记的原因合并为同一调用点的一条诊断。
+    /// 只检查调用所在类型，普通嵌套类不自动沿用外层类的身份。null 类型或名单不匹配。
+    /// 分析器从特性实参读取类型与原因，标记本身不执行运行时检查。</remarks>
     [AttributeUsage(AttributeTargets.All, AllowMultiple = true)]
     public class WarnInClassesAttribute : Attribute
     {

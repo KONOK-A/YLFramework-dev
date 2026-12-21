@@ -10,7 +10,8 @@ namespace YLFramework.Core
         private RectTransform _rect;
         private string _lastError;
 
-        /// <summary>重新计算 cover；依赖或尺寸无效时保留原缩放、报告一次错误并返回 false。</summary>
+        /// <summary>按父 Canvas 的四角重新计算等比缩放，使背景至少覆盖整个画布。</summary>
+        /// <returns>成功时返回 true。依赖缺失、尺寸无效或绕当前轴心无法覆盖时保留原缩放并返回 false。</returns>
         public bool Refresh()
         {
             if (!_rect)
@@ -90,6 +91,7 @@ namespace YLFramework.Core
 
         private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
+        // 轴心可能不居中，正负两侧要分别计算。某侧没有可用宽度时，任意有限倍率都无法覆盖该侧。
         private static float RequiredScale(float coordinate, float min, float max)
         {
             if (!IsFinite(coordinate))
@@ -105,11 +107,9 @@ namespace YLFramework.Core
             return coordinate == 0 ? 0 : max > 0 ? coordinate / max : float.PositiveInfinity;
         }
 
-        /// <summary>启用时按当前父 Canvas 更新背景覆盖。</summary>
         private void OnEnable() => Refresh();
         /// <summary>在 LateUpdate 重新读取当前尺寸并应用覆盖倍率。</summary>
         private void LateUpdate() => Refresh();
-        /// <summary>启用期间换父级后改用新的 Canvas 计算背景覆盖。</summary>
         private void OnTransformParentChanged()
         {
             if (isActiveAndEnabled)

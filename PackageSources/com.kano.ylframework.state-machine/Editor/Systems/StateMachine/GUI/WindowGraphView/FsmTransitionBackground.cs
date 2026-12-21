@@ -61,12 +61,14 @@ namespace YLFramework.Editor.StateMachine
         private float _exitStateTimer = 0;
         #endregion
 
+        /// <summary>为状态图创建绘制层。应直接挂在 <see cref="FsmStateGraphView"/> 下，脱离面板时取消延迟选择。</summary>
         public FsmTransitionBackground()
         {
             RegisterCallback<DetachFromPanelEvent>(_ => EditorApplication.delayCall -= DelayCallSelection);
         }
 
         /// <summary>在叠加层局部坐标内重绘配置边、合成入口边和连线预览。</summary>
+        /// <exception cref="InvalidOperationException">重绘时父元素不是状态图视图。</exception>
         protected override void ImmediateRepaint()
         {
             if (Event.current.type != EventType.Repaint)
@@ -255,7 +257,7 @@ namespace YLFramework.Editor.StateMachine
         }
 
         /// <summary>用最近一次图输入事件的位置重新命中当前显示层的配置边。</summary>
-        /// <returns>最近的过渡；没有命中时为 null。</returns>
+        /// <returns>与指针距离小于 10 个局部单位的最近配置边。没有有效指针位置或未命中时返回 null，不包含合成入口边。</returns>
         public FsmTransitionData FindClosestTransition()
         {
             return _pointerPanelPosition.HasValue ? FindClosestTransition(_pointerPanelPosition.Value) : null;
@@ -425,7 +427,6 @@ namespace YLFramework.Editor.StateMachine
             FsmTransition currentTransition = Context.Instance.FsmController.GetCurrentTransition(index);
             if (currentTransition == null)
             {
-                //lastRealTime = Time.realtimeSinceStartup;
                 return;
             }
             if (!transition.Key.Equals(currentTransition.Data.Key))
@@ -441,7 +442,6 @@ namespace YLFramework.Editor.StateMachine
 
             if (_currentChangeTransition.Key.Equals(currentTransition.Data.Key) && _currentChangeTransitionTimer >= 1)
             {
-                //lastRealTime = Time.realtimeSinceStartup;
                 return;
             }
 
@@ -450,7 +450,6 @@ namespace YLFramework.Editor.StateMachine
             if (from == null || from.Parent != Context.Instance.LayerParent)
             {
                 _currentChangeTransitionTimer = 1;
-                //lastRealTime = Time.realtimeSinceStartup;
                 return;
             }
 

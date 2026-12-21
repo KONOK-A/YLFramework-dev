@@ -3,8 +3,8 @@ using System;
 namespace YLFramework.Events
 {
     /// <summary>
-    /// 引用类型的一次性注销句柄：调用（含重入调用）时先消费回调再执行，
-    /// 回调抛异常后也不会再次执行；<see cref="Dispose"/> 等价于 <see cref="Unregister"/>。
+    /// 只执行一次的注销句柄。先清空回调引用再执行，因此重入或抛错后都不会重复执行。
+    /// <see cref="Dispose"/> 与 <see cref="Unregister"/> 使用同一回调。
     /// </summary>
     public class SingleUseUnregister : IUnregister, IDisposable
     {
@@ -19,10 +19,10 @@ namespace YLFramework.Events
             _state = new CallbackState(callback, CallbackReleaseMode.BeforeInvoke);
         }
 
-        /// <inheritdoc />
+        /// <summary>先清空回调再执行。即使调用失败，后续注销也不会重试。</summary>
         public void Unregister() => _state.Unregister();
 
-        /// <inheritdoc />
+        /// <summary>执行一次性注销，与 <see cref="Unregister"/> 共用同一回调。</summary>
         public void Dispose() => Unregister();
     }
 }

@@ -5,74 +5,91 @@ using UnityEngine.SceneManagement;
 
 namespace YLFramework.Overlap
 {
-    /// <summary>
-    /// Main-thread, caller-owned private physics world. Dispose queues destruction and asynchronous scene unload.
-    /// Targets are borrowed only while copying primitive geometry; no target object or mesh is moved or retained.
-    /// </summary>
+    /// <summary>在播放模式的主线程为扇区和圆锥创建私有三维物理场景，用凸部件近似曲面。</summary>
+    /// <remarks>由创建者独占，结束后调用 <see cref="Dispose"/> 发起卸载。工作区只复制候选几何及变换，不接管目标对象。
+    /// <para>曲面查询只支持盒、球和胶囊碰撞体，附属刚体须关闭插值。精度预算仅约束生成的近似边界，不保证精确相切。</para></remarks>
     public sealed class OverlapQueryWorkspace3D : IDisposable
     {
+        /// <summary>请求的曲面细分误差上限，单位为世界单位，不包括原生烘焙和接触计算的误差。</summary>
         public float RequestedBoundaryError
         {
             get;
         }
+        /// <summary>单个曲面允许的最大角度分段数。精度要求不能满足时查询失效。</summary>
         public int MaxSegments
         {
             get;
         }
+        /// <summary>工作区可保留的凸部件总数上限，检测器的两组几何缓存共用此预算。</summary>
         public int MaxParts
         {
             get;
         }
+        /// <summary>可复制的目标 Transform 层数上限，包括碰撞体自身和全部祖先。</summary>
         public int MaxHierarchyDepth
         {
             get;
         }
+        /// <summary>工作区自建的局部物理场景，供诊断使用。卸载由工作区负责。</summary>
         public Scene OwnedScene
         {
             get;
         }
+        /// <summary>释放时发起的场景卸载操作。尚未发起时为 null，调用方可等待此操作确认卸载完成。</summary>
         public AsyncOperation ReleaseOperation
         {
             get; private set;
         }
+        /// <summary>工作区累计创建的 GameObject 数量，包含已经请求销毁的对象。</summary>
         public int CreatedObjectCount
         {
             get; private set;
         }
+        /// <summary>是否已开始永久释放。为 true 时拒绝新查询，私有场景可能还在卸载。</summary>
         public bool IsDisposed => _disposed;
+        /// <summary>当前几何最近一次选出的分段数，尚未选出时为零。</summary>
         public int SegmentCount
         {
             get => _geometry.SegmentCount;
             private set => _geometry.SegmentCount = value;
         }
+        /// <summary>当前细分方案需要的凸部件数，可超过预算。实际已保留的数量见 <see cref="PartCount"/>。</summary>
         public int RequiredPartCount
         {
             get => _geometry.RequiredPartCount;
             private set => _geometry.RequiredPartCount = value;
         }
+        /// <summary>当前几何持有的凸部件数，不含检测器缓存的另一组几何。</summary>
         public int PartCount => _geometry.Parts.Count;
+        /// <summary>自创建以来尝试调用 BakeMesh 的次数，包含失败尝试。</summary>
         public int CookCount
         {
             get; private set;
         }
+        /// <summary>通过预算检查后开始构建几何的累计次数。复用相同尺寸的部件不计入。</summary>
         public int GeometryBuildCount
         {
             get; private set;
         }
+        /// <summary>候选几何与层级成功复制到代理的累计次数，同一目标可重复计入。</summary>
         public int TargetCopyCount
         {
             get; private set;
         }
+        /// <summary>当前细分方案的边界误差估计，单位为世界单位。尚未选出方案时为零。</summary>
         public float GeneratedBoundaryError
         {
             get => _geometry.GeneratedBoundaryError;
             private set => _geometry.GeneratedBoundaryError = value;
         }
+        /// <summary>最近一次曲面准备的失效原因。候选复制等后续步骤的错误需查看本次查询结果。</summary>
         public OverlapQueryInvalidationReason GeometryReason
         {
             get; private set;
         }
+        /// <summary>烘焙失败时的部件编号和错误详情。查询报告 CookingFailed 后应在下次准备曲面前读取。</summary>
         public string CookingError { get; private set; } = string.Empty;
+        /// <summary>曲面准备成功后用于收集候选的世界包围盒。准备失败时不能将该值当作本次包围盒。</summary>
         public OverlapShape3D BroadShape
         {
             get; private set;
@@ -90,7 +107,7 @@ namespace YLFramework.Overlap
         private Geometry _alternate;
         private bool _canAlternate;
 
-        // 只有凸部件和局部几何参数随尺寸变化。场景、目标代理、烘焙探针与位姿相关的 broad phase 共用。
+        // 两组尺寸各自保存凸部件。私有场景、目标代理和烘焙探针可以共用，候选包围盒则按当前位姿更新。
         private sealed class Geometry
         {
             internal readonly List<Mesh> Meshes = new();
@@ -163,6 +180,13 @@ namespace YLFramework.Overlap
             }
         }
 
+        /// <summary>创建并持有私有物理场景与目标代理，首次处理曲面时再生成凸部件。</summary>
+        /// <param name="requestedBoundaryError">细分边界误差上限，默认 0.01 个世界单位。</param>
+        /// <param name="maxSegments">每个曲面的分段上限，默认 128。</param>
+        /// <param name="maxParts">缓存凸部件总数上限，默认 128。</param>
+        /// <param name="maxHierarchyDepth">目标自身及祖先的层数上限，默认 64。</param>
+        /// <exception cref="ArgumentOutOfRangeException">误差非有限，或任一参数不为正。</exception>
+        /// <exception cref="InvalidOperationException">当前不在播放模式。</exception>
         public OverlapQueryWorkspace3D(float requestedBoundaryError = 0.01f, int maxSegments = 128,
             int maxParts = 128, int maxHierarchyDepth = 64)
         {
@@ -256,6 +280,7 @@ namespace YLFramework.Overlap
             int depth = 0;
             try
             {
+                // 逐层复制局部变换，才能保留旋转叠加非均匀缩放的效果。代理的世界矩阵仍须与源对象一致。
                 for (var node = source.transform; node; node = node.parent)
                 {
                     if (depth == _ancestors.Length)
@@ -361,6 +386,7 @@ namespace YLFramework.Overlap
                 SegmentCount = RequiredPartCount = 0;
                 GeneratedBoundaryError = 0;
                 double total = shape.Kind == OverlapShapeKind3D.Cone ? Math.PI * 2 : shape.AngleDegrees * (Math.PI / 180);
+                // 外弧用外切边覆盖，内弧用弦连接。两侧都可能偏离理想圆弧，先求分段下界，再用向外舍入后的半径复核。
                 double maxHalf = Math.Min(Math.PI / 4, Math.Acos(shape.Radius / ((double)shape.Radius + RequestedBoundaryError)));
                 if (shape.InnerRadius > RequestedBoundaryError)
                     maxHalf = Math.Min(maxHalf, Math.Acos(1 - (double)RequestedBoundaryError / shape.InnerRadius));
@@ -387,6 +413,7 @@ namespace YLFramework.Overlap
                 }
                 if (!selected)
                     return GeometryReason = OverlapQueryInvalidationReason.GeometryBudgetExceeded;
+                // 圆锥用 n 个侧面和 n−2 个底面三角形。超过单部件 255 个三角形的限制时改用逐段四面体。
                 RequiredPartCount = shape.Kind == OverlapShapeKind3D.Cone && SegmentCount <= 128 ? 1 : SegmentCount;
                 if (RequiredPartCount > MaxParts)
                     return GeometryReason = OverlapQueryInvalidationReason.GeometryBudgetExceeded;
@@ -407,6 +434,7 @@ namespace YLFramework.Overlap
                 }
                 if (shape.Kind == OverlapShapeKind3D.Sector)
                 {
+                    // 分段生成三棱柱或四棱柱，避免整个扇区一起取凸包时填平内孔或凹角。
                     double start = -total * 0.5;
                     for (int i = 0; i < SegmentCount; i++)
                     {
@@ -474,8 +502,7 @@ namespace YLFramework.Overlap
 
         private bool TryConeBroad(in OverlapShape3D shape)
         {
-            // Keep the exact apex, avoiding a rounded world midpoint. The symmetric local
-            // box [-R,R] x [-R,R] x [-H,H] contains every generated cone part.
+            // 以顶点为中心，避免世界坐标中点舍入导致包围盒偏移。局部半尺寸取半径、半径、高度，旋转后再求世界轴对齐范围。
             double x = shape.Orientation.x, y = shape.Orientation.y, z = shape.Orientation.z, w = shape.Orientation.w;
             double xx = 2 * x * x, yy = 2 * y * y, zz = 2 * z * z;
             double xy = 2 * x * y, xz = 2 * x * z, yz = 2 * y * z;
@@ -485,7 +512,7 @@ namespace YLFramework.Overlap
             double boundY = (Math.Abs(xy + wz) + Math.Abs(1 - xx - zz)) * radius + Math.Abs(yz - wx) * height;
             double boundZ = (Math.Abs(xz - wy) + Math.Abs(yz + wx)) * radius + Math.Abs(1 - xx - yy) * height;
             var size = new Vector3(RoundUp(2 * boundX), RoundUp(2 * boundY), RoundUp(2 * boundZ));
-            // Certify the actual float halves QueryRaw will pass, not an unrounded size.
+            // 验证原生查询实际接收的 float 半尺寸仍覆盖各轴范围，防止尺寸减半时向内舍入。
             if (!Finite(size) || size.x * 0.5f < boundX || size.y * 0.5f < boundY || size.z * 0.5f < boundZ ||
                 !Positive(size.x) || !Positive(size.y) || !Positive(size.z))
                 return false;
@@ -543,7 +570,7 @@ namespace YLFramework.Overlap
             _geometry.Parts.Add(collider);
             collider.convex = true;
             collider.gameObject.SetActive(true);
-            // BakeMesh is void: verify the cooked part against an interior, same-world positive control.
+            // BakeMesh 没有成功返回值。用同一物理场景中位于部件内部的小盒验证确实能检测到穿透。
             try
             {
                 CookCount++;
@@ -596,6 +623,9 @@ namespace YLFramework.Overlap
             return OverlapQueryInvalidationReason.None;
         }
 
+        /// <summary>停用代理，销毁自有网格和对象，并为仍加载的私有场景请求异步卸载。重复释放无操作。</summary>
+        /// <remarks>返回时场景可能尚未卸载，可通过 <see cref="ReleaseOperation"/> 观察进度。</remarks>
+        /// <exception cref="InvalidOperationException">工作区正在执行查询。</exception>
         public void Dispose()
         {
             if (_inUse)

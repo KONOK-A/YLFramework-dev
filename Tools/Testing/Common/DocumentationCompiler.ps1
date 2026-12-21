@@ -52,6 +52,10 @@ function New-YLDocCompiler($Repository, $Unity, $Assemblies, $Files) {
         }
     }
 
+    $hybrid = @($resolution.outputs.Values | Where-Object {
+        $_.name -ceq 'com.code-philosophy.hybridclr' -and $_.version -ceq '9.0.3'
+    })
+    $hybridRoot = if ($hybrid.Count -eq 1) { $hybrid[0].resolvedPath }
     $sources = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
     foreach ($definition in $Assemblies.definitions.Values) {
         $directory = $definition.path.Substring(0, $definition.path.LastIndexOf('/'))
@@ -82,7 +86,7 @@ function New-YLDocCompiler($Repository, $Unity, $Assemblies, $Files) {
         root = $Repository; editor = $editor; upm = $upm; definitions = $Assemblies.definitions; sources = $sources
         cache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
         pending = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        base = $base; engine = $engine
+        base = $base; engine = $engine; editorData = $data; hybridRoot = $hybridRoot
         parse = $docParseOptions.WithPreprocessorSymbols([string[]]$symbols)
         editorParse = $docParseOptions.WithPreprocessorSymbols([string[]]($symbols + @('UNITY_EDITOR', 'UNITY_EDITOR_WIN')))
         options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary)
@@ -96,8 +100,11 @@ function Get-YLDocMetadata($Context, [string] $Name) {
         }
         'MiniExcel.dll' { Join-Path $Context.root 'PackageSources/com.kano.ylframework.excel/Editor/Plugins/MiniExcel.dll' }
         'DOTween.dll' { Join-Path $Context.root 'Assets/Plugins/Demigiant/DOTween/DOTween.dll' }
+        'dnlib.dll' { Join-Path $Context.hybridRoot 'Plugins/dnlib.dll' }
+        'UnityEditor.WindowsStandalone.Extensions' { Join-Path $Context.editorData 'PlaybackEngines/WindowsStandaloneSupport/UnityEditor.WindowsStandalone.Extensions.dll' }
+        'Microsoft.Win32.Registry' { Join-Path $Context.editorData 'NetStandard/EditorExtensions/Microsoft.Win32.Registry.dll' }
         default {
-            if ($Name -cnotmatch '^Unity(?:Engine)?\.[A-Za-z0-9_.]+$') { throw "Unsupported external reference: $Name" }
+            if ($Name -cnotmatch '^(Unity(?:Engine)?\.[A-Za-z0-9_.]+|HybridCLR\.(Editor|Runtime))$') { throw "Unsupported external reference: $Name" }
             Join-Path $Context.root "Library/ScriptAssemblies/$Name.dll"
         }
     }
@@ -131,7 +138,13 @@ function Resolve-YLDocReference($Context, [string] $Name, [bool] $EditorOnly) {
         $references.AddRange($Context.engine)
         $parse = $Context.parse
     }
-    foreach ($dep in @($asm['references']) + @($asm['precompiledReferences'])) {
+    # 仅为使用这些类型的产品程序集补齐 Unity 平台和基类元数据，不扩大业务示例的直接引用。
+    $extra = switch -CaseSensitive ($Name) {
+        'YLFramework.Localization.TMP' { 'UnityEngine.UI' }
+        'YLFramework.Resource.Encryption.Editor' { 'UnityEditor.WindowsStandalone.Extensions' }
+        'YLFramework.HybridCLR.Editor' { 'UnityEditor.WindowsStandalone.Extensions'; 'Microsoft.Win32.Registry' }
+    }
+    foreach ($dep in @($asm['references']) + @($asm['precompiledReferences']) + @($extra)) {
         if ($dep) { $references.Add((Resolve-YLDocReference $Context $dep $EditorOnly)) }
     }
 
@@ -139,6 +152,8 @@ function Resolve-YLDocReference($Context, [string] $Name, [bool] $EditorOnly) {
     $symbols = @($parse.PreprocessorSymbolNames)
     foreach ($condition in $asm['versionDefines']) {
         if ($condition.name -ceq 'com.unity.addressables' -and $Context.upm['com.unity.addressables'].StartsWith('5.')) {
+            $symbols += $condition.define
+        } elseif ($condition.name -ceq 'com.code-philosophy.hybridclr' -and $condition.expression -ceq '[9.0.3,9.0.4)' -and $Context.hybridRoot) {
             $symbols += $condition.define
         } elseif ($condition.name -clike 'com.kano.ylframework.*' -and $condition.expression -ceq '0.0.0' -and
             [IO.File]::Exists((Join-Path $Context.root "PackageSources/$($condition.name)/package.json"))) {

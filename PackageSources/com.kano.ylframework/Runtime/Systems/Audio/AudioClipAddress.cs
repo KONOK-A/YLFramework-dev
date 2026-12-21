@@ -3,26 +3,27 @@ using UnityEngine;
 
 namespace YLFramework.Audio
 {
-    /// <summary>Audio 专用资源后端。所有调用、完成和进度投递均须在 Unity 主线程；不提供物理取消承诺。</summary>
+    /// <summary>为音频系统按键加载 AudioClip。请在 Unity 主线程调用并报告进度和完成结果，取消等待不要求中断加载。</summary>
     public interface IAudioClipProvider
     {
-        /// <summary>是否具有可用于闲置缓存的真实保活责任。共享借用后端应返回 false。</summary>
+        /// <summary>提供方交出的租约能否在闲置缓存期间保持 Clip 有效。只提供临时借用的实现应返回 false。</summary>
         bool CanCache
         {
             get;
         }
-        /// <summary>同步取得独立资源责任；失败抛异常，不返回未持有的资产。</summary>
+        /// <summary>同步加载并返回独立租约。无法取得有效资产时抛出异常。</summary>
         /// <param name="key">此 Provider 内的完整资源键。</param>
+        /// <returns>由调用方持有的独立租约。用毕调用 Dispose 交还这一次取得的资源。</returns>
         AudioClipLease Load(string key);
-        /// <summary>取得资产后投递租约或错误。允许同步完成；即使所有等待者取消，后端仍须完成自己的收尾。</summary>
-        /// <remarks>完成只应投递一次，每个成功租约必须独立；Audio 只逻辑取消等待者，不中止共享 producer。</remarks>
+        /// <summary>加载音频并用回调返回租约或错误。即使所有等待者都已取消，仍需完成回调和清理。</summary>
+        /// <remarks>只投递一次完成通知。成功时交付独立租约。Audio 取消等待不会停止后端的共享加载。</remarks>
         /// <param name="key">此 Provider 内的完整资源键。</param>
         /// <param name="completed">在主线程交付租约或错误的完成回调，可在方法返回前调用。</param>
         /// <param name="progress">可选的主线程资产加载进度回调，不代表全部音频数据已解码。</param>
         void LoadAsync(string key, Action<AudioClipLease, Exception> completed, Action<float> progress);
     }
 
-    /// <summary>完整资源身份为 Provider 实例与该实例内的完整 key；不以 Clip 名称或对象合并所有权。</summary>
+    /// <summary>由资源提供方实例和完整资源键共同确定的地址。即使返回同一个 Clip，不同地址的租约仍需分别归还。</summary>
     public readonly struct AudioClipAddress
     {
         /// <summary>明确指定的资源后端，不隐式查 Module 或全局注册。</summary>
@@ -38,6 +39,8 @@ namespace YLFramework.Audio
         /// <summary>组合显式后端与完整键并立即校验，不加载资源。</summary>
         /// <param name="provider">负责取得和归还此资源的非空后端实例。</param>
         /// <param name="key">后端内非空白的完整定位键。</param>
+        /// <exception cref="ArgumentNullException">后端为 null。</exception>
+        /// <exception cref="ArgumentException">资源键为 null、空字符串或纯空白。</exception>
         public AudioClipAddress(IAudioClipProvider provider, string key)
         {
             Provider = provider ?? throw new ArgumentNullException(nameof(provider));
@@ -58,7 +61,7 @@ namespace YLFramework.Audio
         }
     }
 
-    /// <summary>后端或 Audio 缓存交付的单次 Clip 保活责任。Dispose 恰一次归还 owner，不自行卸载或 Destroy 资产。</summary>
+    /// <summary>在使用期间保持 AudioClip 有效的租约。用毕调用 Dispose 归还，租约本身不销毁或卸载资产。</summary>
     public sealed class AudioClipLease : IDisposable
     {
         private IDisposable _owner;
@@ -68,14 +71,15 @@ namespace YLFramework.Audio
         {
             get; private set;
         }
-        /// <summary>责任是否已归还。</summary>
+        /// <summary>是否已进入归还流程。即使持有者的释放操作抛错，此值也保持为 true。</summary>
         public bool IsReleased
         {
             get; private set;
         }
-        /// <summary>将有效 Clip 与一份明确的归还责任封装为租约，不复制资源。</summary>
+        /// <summary>用有效的音频和负责维持它的持有者创建一份租约，不复制音频数据。</summary>
         /// <param name="clip">租约期间由 owner 保活的有效 Clip。</param>
-        /// <param name="owner">归还本租约时释放的非空责任对象。</param>
+        /// <param name="owner">负责维持 Clip 有效的对象，不能为空。归还时调用它的 Dispose。</param>
+        /// <exception cref="ArgumentNullException">Clip 为空或已销毁，或没有提供归还对象。</exception>
         public AudioClipLease(AudioClip clip, IDisposable owner)
             : this(clip, owner, null) { }
 
@@ -101,7 +105,7 @@ namespace YLFramework.Audio
 
             _validateAcquisition?.Invoke();
         }
-        /// <summary>清空本租约的 Clip 引用并恰一次归还 owner；不自行销毁或卸载 Clip。</summary>
+        /// <summary>清空 Clip 引用并调用持有者的 Dispose。重复调用不会再次释放。</summary>
         /// <remarks>先标记已归还再调用 owner；owner 抛错时异常向外传播，重复调用不会重试释放。</remarks>
         public void Dispose()
         {

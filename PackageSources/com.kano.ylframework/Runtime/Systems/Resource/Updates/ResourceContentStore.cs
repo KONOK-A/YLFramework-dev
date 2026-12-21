@@ -379,6 +379,7 @@ namespace YLFramework.Resource
                 return next.Previous == null && next.Active.Equals(next.Highest);
             }
 
+            // 新版本提交把旧活动版留作回滚点。回滚只能消费这个点，不能降低最高成功序号或恢复更早的回滚链。
             if (next.Active.Sequence > current.Highest.Sequence)
             {
                 return next.Active.Equals(next.Highest) && current.Active.Equals(next.Previous);

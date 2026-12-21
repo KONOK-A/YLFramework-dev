@@ -8,7 +8,7 @@
 
 业务 asmdef 引用 `YLFramework.DataAssets`。按地址加载配置时还要直接引用 `YLFramework.Runtime`，并在脚本中引入 `YLFramework.Resource` 命名空间。作者脚本另引用 Editor-only 的 `YLFramework.DataAssets.Editor`。
 
-安装步骤见[公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，框架入门见[快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)。这些链接指向源码仓库当前文档。
+安装步骤见[公共安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md)，框架入门见[快速开始](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/QuickStart.md)。
 
 ## 开始使用
 

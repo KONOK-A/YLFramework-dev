@@ -4,10 +4,7 @@ namespace YLFramework.Save
 {
     using UnityEngine;
 
-    /// <summary>
-    /// <see cref="Color"/> 的可序列化替身：以四个 float 分量存储，便于存档 JSON 或 Unity 序列化读写颜色。
-    /// 支持与 <see cref="Color"/> 的隐式互转。
-    /// </summary>
+    /// <summary>用四个 float 分量保存 Unity 颜色，支持隐式互转，保留超出 0 到 1 的分量。</summary>
     [Serializable]
     public struct SerializedColor
     {
@@ -41,6 +38,7 @@ namespace YLFramework.Save
         /// <summary>
         /// 返回 <c>(r, g, b, a)</c> 形式的字符串，便于调试输出。
         /// </summary>
+        /// <returns>按当前区域格式输出的四个分量，不作为存档格式。</returns>
         public override string ToString()
         {
             return $"({r}, {g}, {b}, {a})";
@@ -49,6 +47,7 @@ namespace YLFramework.Save
         /// <summary>
         /// 哈希值委托给等值 <see cref="Color"/> 的 <see cref="Color.GetHashCode"/>。
         /// </summary>
+        /// <returns>由对应 Unity 颜色计算的哈希值。</returns>
         public override int GetHashCode()
         {
             return this.ConvertToColor().GetHashCode();
@@ -57,6 +56,7 @@ namespace YLFramework.Save
 
         /// <summary>从 <see cref="Color"/> 隐式转换（逐分量复制）。</summary>
         /// <param name="color">要复制各分量的 Unity 颜色。</param>
+        /// <returns>保留原始 RGBA 分量的序列化值。</returns>
         public static implicit operator SerializedColor(Color color)
         {
             return new SerializedColor(color.r, color.g, color.b, color.a);
@@ -64,6 +64,7 @@ namespace YLFramework.Save
 
         /// <summary>隐式转换回 <see cref="Color"/>（逐分量复制）。</summary>
         /// <param name="color">保存颜色分量的序列化值。</param>
+        /// <returns>由四个存档分量还原的 Unity 颜色。</returns>
         public static implicit operator Color(SerializedColor color)
         {
             return new Color(color.r, color.g, color.b, color.a);

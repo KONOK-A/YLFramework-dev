@@ -46,7 +46,6 @@ namespace YLFramework.Editor.StateMachine
             get; set;
         }
 
-        //private FSMNodeView selectNode = null;
 
         /// <summary>建立网格及过渡背景，注册删除和鼠标输入，并安装平移、拖动、框选和缩放操纵器。</summary>
         public FsmStateGraphView()
@@ -235,7 +234,6 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            //selectNode = null;
 
             foreach (var item in datas)
             {
@@ -355,6 +353,7 @@ namespace YLFramework.Editor.StateMachine
         }
 
         /// <summary>节点选择会结束过渡选择，涵盖框选和键盘导航。</summary>
+        /// <param name="selectable">交给基类选中的图元素。若为状态节点，先取消已选过渡。</param>
         public override void AddToSelection(ISelectable selectable)
         {
             if (selectable is FsmNodeView)
@@ -367,9 +366,10 @@ namespace YLFramework.Editor.StateMachine
         /// <summary>仅更新图索引的名称键；节点数据与关联引用须先由节点工厂完成改名。</summary>
         /// <param name="oldName">图中既有名称。</param>
         /// <param name="newName">图中尚未占用的新名称。</param>
+        /// <remarks>旧名称不存在或新名称已占用时保持索引不变。</remarks>
+        /// <exception cref="System.ArgumentNullException">查询索引时使用了 null 名称。</exception>
         public void RenameState(string oldName, string newName)
         {
-            //Debug.LogFormat("重命名:old:{0} new:{1} cn:{2} co:{3}",oldName,newName, StateNodes.ContainsKey(newName), StateNodes.ContainsKey(oldName));
             if (StateNodes.ContainsKey(newName))
             {
                 return;
@@ -627,7 +627,6 @@ namespace YLFramework.Editor.StateMachine
             if (node == null)
             {
 
-                //Debug.LogFormat("鼠标位置:{0}",Event.current.mousePosition);
 
                 evt.menu.AppendAction("创建状态", CreateState, (d) => status, evt.mousePosition);
                 evt.menu.AppendAction("创建子状态机", CreateSubStateMachine, (d) => status, evt.mousePosition);
@@ -637,13 +636,12 @@ namespace YLFramework.Editor.StateMachine
                 node.ShowMenu(evt);
             }
 
-            //base.BuildContextualMenu
 
         }
 
 
         /// <summary>将菜单携带的鼠标位置转换到内容坐标，创建普通状态节点。</summary>
-        /// <param name="action">userData 为鼠标位置的菜单动作。</param>
+        /// <param name="action">菜单动作，userData 需携带面板坐标系下的 Vector2 鼠标位置。</param>
         public void CreateState(DropdownMenuAction action)
         {
             Vector2 mousePosition = (Vector2)(action.userData);
@@ -652,7 +650,7 @@ namespace YLFramework.Editor.StateMachine
         }
 
         /// <summary>将菜单鼠标位置转换到内容坐标，创建子状态机容器及内部导航节点。</summary>
-        /// <param name="action">userData 为鼠标位置的菜单动作。</param>
+        /// <param name="action">菜单动作，userData 需携带面板坐标系下的 Vector2 鼠标位置。</param>
         public void CreateSubStateMachine(DropdownMenuAction action)
         {
             Vector2 mousePosition = (Vector2)(action.userData);
@@ -773,7 +771,7 @@ namespace YLFramework.Editor.StateMachine
 
 
         /// <summary>登记连线来源并进入预览模式，不立即创建过渡数据。</summary>
-        /// <param name="node">连线来源节点。</param>
+        /// <param name="node">当前浏览层内的有效来源视图，允许 Any State。忽略 Entry、Up、失效节点和播放期间的请求。</param>
         public void StartMakeTransition(FsmNodeView node)
         {
             var controller = Context.Instance.RuntimeFsmController;
@@ -794,7 +792,7 @@ namespace YLFramework.Editor.StateMachine
         }
 
         /// <summary>非来源节点点击时结束预览，有效端点交由工厂创建过渡；再次点击来源则保持预览。</summary>
-        /// <param name="node">目标节点；null 表示取消，正常预览中不创建过渡。</param>
+        /// <param name="node">当前层的普通目标或容器。传入 null 取消预览，传入来源本身时继续预览。</param>
         public void StopMakeTransition(FsmNodeView node)
         {
             _transitionClickTarget = null;

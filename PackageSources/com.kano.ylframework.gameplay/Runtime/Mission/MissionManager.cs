@@ -10,8 +10,14 @@ using YLFramework.Resource;
 
 namespace YLFramework.Mission
 {
-    /// <summary>保留多配表、参数约束、任务状态与奖励配置；不拥有存档权威。</summary>
-    /// <remarks>登记时复制任务定义和参数配置，运行值不回写源资产；奖励仅供业务读取，不在此发放。</remarks>
+    /// <summary>在 Unity 主线程按配表管理运行任务、共享参数和条件订阅。</summary>
+    /// <remarks>
+    /// 配表全部构建成功后才可查询。运行值不回写源资产，奖励和存档由业务处理。
+    /// 首次通过加载接口登记时接管独立根租约，重复加载不改变原登记的保活责任。
+    /// 移除配表后不可再使用借出的任务和参数。
+    /// <para>名称入口会核对原文，整数入口直接按哈希查找。Set 和 Add 方法受参数配置限制，
+    /// 不满足执行状态或增大值要求时忽略写入。值改变后同步更新条件，可能在返回前完成任务。</para>
+    /// </remarks>
     public static class MissionManager
     {
         /// <summary>一张配表的源资产、运行实例、参数引用关系及可选资源租约。</summary>
@@ -38,7 +44,7 @@ namespace YLFramework.Mission
         private static readonly AssetLoadGroup<MissionsConfig> _configLoads = new(TryRegisterConfig,
             "Mission config loading was cancelled by manager closure.");
         private static bool _isStopping;
-        /// <summary>当前已登记的任务配表数量。</summary>
+        /// <summary>已完成登记的任务配表数，不含仍在构造中的配表。</summary>
         public static int ConfigCount => _configs.Values.Count(state => state.IsReady);
         /// <summary>登记执行会话重置与应用退出时的统一清理入口。</summary>
         static MissionManager()
@@ -47,7 +53,10 @@ namespace YLFramework.Mission
             Application.quitting += Shutdown;
         }
 
-        /// <summary>确定性的Ordinal FNV-1a；不是旧Animator hash/存档ID。注册时显式拒绝碰撞。</summary>
+        /// <summary>计算任务配表名或参数名的查询键，不登记名称。</summary>
+        /// <param name="text">按原始 UTF-16 代码单元处理的名称，区分大小写。</param>
+        /// <returns>32 位 FNV-1a 变体的有符号结果。不同名称可能同值，登记时会检查冲突。</returns>
+        /// <exception cref="ArgumentNullException">名称为 null。</exception>
         public static int StringToHash(string text)
         {
             if (text == null)
@@ -101,8 +110,13 @@ namespace YLFramework.Mission
             _configs.TryGetValue(hash, out var state) && state.IsReady ? state : null;
 
         /// <summary>校验并登记源配表，为参数和任务配置创建独立运行副本，并从类型池取得任务实例。</summary>
+        /// <param name="source">由调用方保活的配表根。任务 ID 和参数名各自在表内唯一。</param>
         /// <remarks>不接管调用方的资源租约；失败会尝试释放已创建的运行内容，不保证撤销构造器等业务副作用。</remarks>
-        /// <returns>首次登记返回 true，由本次登记者负责移除。重复登记返回 false。</returns>
+        /// <returns>首次登记返回 true，由本次登记者负责移除。同一根已就绪时返回 false。</returns>
+        /// <exception cref="ArgumentNullException">根为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">配表或参数名称为空或全为空白。</exception>
+        /// <exception cref="InvalidOperationException">正在关闭、重入登记、名称或哈希冲突，或任务、参数、条件和运行类型未通过校验。</exception>
+        /// <exception cref="OperationCanceledException">构建期间登记被移除、替换或会话被关闭。</exception>
         public static bool AddConfig(MissionsConfig source) => AddConfigCore(source) != null;
 
         private static RuntimeConfig AddConfigCore(MissionsConfig source)
@@ -188,6 +202,7 @@ namespace YLFramework.Mission
                         _pools.Add(type, pool);
                     }
                     var mission = pool.Allocate();
+                    // 加入 Missions 前失败，由本轮单独归还候选实例。加入后改由整表的 Release 收尾，避免同一对象归还两次。
                     bool recorded = false;
                     try
                     {
@@ -260,15 +275,30 @@ namespace YLFramework.Mission
             }
         }
 
-        /// <summary>只同步登记已加载配表，冷资源明确抛 InProgress；失败只释放本次租约。</summary>
+        /// <summary>登记已就绪的任务配表并构建运行任务，不等待冷资源。</summary>
+        /// <param name="resources">应用启动并持有的资源系统。</param>
+        /// <param name="address">已有有效 MissionsConfig 单项租约的精确地址。</param>
+        /// <returns>登记完成后的源配表，已有登记时借读原根。</returns>
+        /// <exception cref="ArgumentNullException">资源系统为空。</exception>
+        /// <exception cref="ResourceException">地址或会话无效。未就绪报 InProgress，可改用 <see cref="LoadConfigAsync"/>。</exception>
+        /// <exception cref="InvalidOperationException">不在主线程或登记未通过 <see cref="AddConfig"/> 的校验。</exception>
+        /// <exception cref="ArgumentException">配表或参数名称为空白。</exception>
+        /// <exception cref="OperationCanceledException">构建任务时登记已被撤销或替换。</exception>
         public static MissionsConfig LoadConfig(ResourceSystem resources, ResourceAddress address)
         {
             return _configLoads.Load(resources, address,
                 "The Mission config is not loaded. Use LoadConfigAsync: ");
         }
 
-        /// <summary>异步取得并登记配表；管理器持有独立根租约，Shutdown 仅取消本管理器的等待。</summary>
-        /// <returns>实际登记的配表根。重复取得同一根时不增加登记或移除责任。</returns>
+        /// <summary>异步加载配表并等待全部任务和条件绑定完成。</summary>
+        /// <param name="resources">由应用保活到配表移除之后的资源系统。</param>
+        /// <param name="address">任务配表根的精确项目地址。</param>
+        /// <returns>已登记的源配表。失败时等待任务会抛出异常，本次未接管的租约由加载请求归还。</returns>
+        /// <exception cref="ArgumentNullException">传入的资源系统为空，等待任务时抛出。</exception>
+        /// <exception cref="InvalidOperationException">调用线程无效、管理器正在关闭或配表登记被拒绝。</exception>
+        /// <exception cref="ResourceException">地址、资源会话或配表加载失败。</exception>
+        /// <exception cref="OperationCanceledException">等待或登记期间登记被撤销、替换或本域会话已结束。</exception>
+        /// <exception cref="ArgumentException">配表或参数名称为空白。</exception>
         public static async Task<MissionsConfig> LoadConfigAsync(ResourceSystem resources, ResourceAddress address)
         {
             if (resources == null)
@@ -294,11 +324,16 @@ namespace YLFramework.Mission
             return true;
         }
 
-        /// <summary>按登记名称取得源配表资产；未登记时为 null，不返回运行副本。</summary>
+        /// <summary>按登记名称借读已就绪的任务配表。</summary>
+        /// <param name="name">登记时的资产名，区分大小写。</param>
+        /// <returns>源根。名称为 null、未登记或仍在构建时为 null。</returns>
         public static MissionsConfig GetConfig(string name) => GetRuntime(name)?.Source;
-        /// <summary>按名称哈希取得源配表资产；未登记时为 null。</summary>
+        /// <summary>按配表名哈希借读已就绪的任务配表。</summary>
+        /// <param name="hash">由 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <returns>源根。未登记或仍在构建时为 null。</returns>
         public static MissionsConfig GetConfig(int hash) => GetRuntime(hash)?.Source;
         /// <summary>移除指定名称的配表，清理运行实例、参数订阅与管理器持有的租约。</summary>
+        /// <param name="name">登记时的资产名。未找到时无操作，也可撤销正在构建的配表。</param>
         public static void RemoveConfig(string name)
         {
             var state = FindRegistration(name);
@@ -308,6 +343,7 @@ namespace YLFramework.Mission
             }
         }
         /// <summary>按名称哈希先取消配表登记，再释放其运行内容并重建名称索引。</summary>
+        /// <param name="hash">登记名称的哈希。可撤销尚未就绪的登记，未找到时无操作。</param>
         public static void RemoveConfig(int hash)
         {
             if (_configs.TryGetValue(hash, out var state))
@@ -373,17 +409,29 @@ namespace YLFramework.Mission
             state.Lease = null;
         }
 
-        /// <summary>按配表名称和任务 ID 取得运行实例；未找到时为 null，移除配表后不可继续持有使用。</summary>
+        /// <summary>按资产名称和表内 ID 借用任务。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <param name="id">当前配表中的任务 ID。</param>
+        /// <returns>已就绪的运行实例。配表未就绪或任务不存在时返回 null。</returns>
         public static MissionBase GetMission(string config, int id) => GetMission(GetRuntime(config), id);
-        /// <summary>按配表名称哈希和任务 ID 取得运行实例；未找到时为 null。</summary>
+        /// <summary>按配表名哈希和表内 ID 借用任务。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <param name="id">当前配表中的任务 ID。</param>
+        /// <returns>已就绪的运行实例。配表未就绪或任务不存在时返回 null。</returns>
         public static MissionBase GetMission(int config, int id) => GetMission(GetRuntime(config), id);
         /// <summary>从运行配表中查找任务，不存在时返回 null。</summary>
         private static MissionBase GetMission(RuntimeConfig state, int id) => state != null && state.Missions.TryGetValue(id, out var mission) ? mission : null;
-        /// <summary>按配表名称复制任务引用列表；列表独立，内部任务仍是管理器持有的实例。</summary>
+        /// <summary>按配表名取得运行任务列表。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <returns>仅复制列表，任务仍归管理器所有。配表未就绪时返回空列表。</returns>
         public static List<MissionBase> GetAllMissions(string config) => GetRuntime(config) is RuntimeConfig state ? new List<MissionBase>(state.Missions.Values) : new List<MissionBase>();
-        /// <summary>按配表名称哈希复制任务引用列表；未登记时返回空列表。</summary>
+        /// <summary>按配表名哈希取得运行任务列表。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <returns>指向现有任务的新列表。配表未就绪时返回空列表。</returns>
         public static List<MissionBase> GetAllMissions(int config) => GetRuntime(config) is RuntimeConfig state ? new List<MissionBase>(state.Missions.Values) : new List<MissionBase>();
         /// <summary>清空调用方列表，再按配表名称填入任务引用；不复制任务实例。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <param name="results">调用方提供的非 null 列表。配表未就绪时结果为空。</param>
         public static void GetAllMissionsNonAlloc(string config, List<MissionBase> results)
         {
             results.Clear();
@@ -393,6 +441,8 @@ namespace YLFramework.Mission
             }
         }
         /// <summary>清空调用方列表，再按配表名称哈希填入任务引用。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <param name="results">调用方提供的非 null 列表。配表未就绪时结果为空。</param>
         public static void GetAllMissionsNonAlloc(int config, List<MissionBase> results)
         {
             results.Clear();
@@ -402,10 +452,16 @@ namespace YLFramework.Mission
             }
         }
         /// <summary>按配表名称复制运行参数引用列表；直接改写其中参数会绕过管理器的写入约束。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <returns>运行参数引用的新列表。配表未就绪时返回空列表。</returns>
         public static List<MissionParameter> GetAllParameters(string config) => GetRuntime(config) is RuntimeConfig state ? new List<MissionParameter>(state.Parameters.Values) : new List<MissionParameter>();
-        /// <summary>按配表名称哈希复制运行参数引用列表；未登记时返回空列表。</summary>
+        /// <summary>按配表名哈希取得运行参数，不复制参数本身。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <returns>运行参数引用的新列表。配表未就绪时返回空列表。</returns>
         public static List<MissionParameter> GetAllParameters(int config) => GetRuntime(config) is RuntimeConfig state ? new List<MissionParameter>(state.Parameters.Values) : new List<MissionParameter>();
         /// <summary>清空调用方列表，再按配表名称填入运行参数引用。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <param name="results">调用方提供的非 null 列表。配表未就绪时结果为空。</param>
         public static void GetAllParametersNonAlloc(string config, List<MissionParameter> results)
         {
             results.Clear();
@@ -415,6 +471,8 @@ namespace YLFramework.Mission
             }
         }
         /// <summary>清空调用方列表，再按配表名称哈希填入运行参数引用。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <param name="results">调用方提供的非 null 列表。配表未就绪时结果为空。</param>
         public static void GetAllParametersNonAlloc(int config, List<MissionParameter> results)
         {
             results.Clear();
@@ -462,42 +520,101 @@ namespace YLFramework.Mission
                 parameter.Value = value;
             }
         }
-        /// <summary>按名称将布尔参数写为 0 或 1；缺项或类型不符时抛错，写入仍受参数配置限制。</summary>
+        /// <summary>按名称设置布尔参数，不符合参数写入限制时忽略。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <param name="parameter">同一配表中的参数名，区分大小写。</param>
+        /// <param name="value">true 写入 1，false 写入 0。</param>
+        /// <exception cref="InvalidOperationException">配表未就绪、参数不存在或类型不符。</exception>
         public static void SetBool(string config, string parameter, bool value) => Set(GetMissionParam(config, parameter), GetRuntime(config), MissionParamType.Bool, value ? 1 : 0);
         /// <summary>按名称写入整数参数，应用参数配置的写入限制并同步更新条件。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <param name="parameter">同一配表中的参数名，区分大小写。</param>
+        /// <param name="value">目标整数，底层以单精度浮点数保存。</param>
+        /// <exception cref="InvalidOperationException">配表未就绪、参数不存在或类型不符。</exception>
         public static void SetInt(string config, string parameter, int value) => Set(GetMissionParam(config, parameter), GetRuntime(config), MissionParamType.Int, value);
         /// <summary>按名称写入浮点参数，应用参数配置的写入限制并同步更新条件。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <param name="parameter">同一配表中的参数名，区分大小写。</param>
+        /// <param name="value">目标浮点值。</param>
+        /// <exception cref="InvalidOperationException">配表未就绪、参数不存在或类型不符。</exception>
         public static void SetFloat(string config, string parameter, float value) => Set(GetMissionParam(config, parameter), GetRuntime(config), MissionParamType.Float, value);
         /// <summary>按名称哈希写入布尔参数，遵循与名称入口相同的校验和写入限制。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <param name="parameter">由参数名称计算的哈希。</param>
+        /// <param name="value">true 写入 1，false 写入 0。</param>
+        /// <exception cref="InvalidOperationException">配表未就绪、参数不存在或类型不符。</exception>
         public static void SetBool(int config, int parameter, bool value) => Set(GetMissionParam(config, parameter), GetRuntime(config), MissionParamType.Bool, value ? 1 : 0);
         /// <summary>按名称哈希写入整数参数，遵循参数配置的写入限制。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <param name="parameter">由参数名称计算的哈希。</param>
+        /// <param name="value">目标整数，底层以单精度浮点数保存。</param>
+        /// <exception cref="InvalidOperationException">配表未就绪、参数不存在或类型不符。</exception>
         public static void SetInt(int config, int parameter, int value) => Set(GetMissionParam(config, parameter), GetRuntime(config), MissionParamType.Int, value);
         /// <summary>按名称哈希写入浮点参数，遵循参数配置的写入限制。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <param name="parameter">由参数名称计算的哈希。</param>
+        /// <param name="value">目标浮点值。</param>
+        /// <exception cref="InvalidOperationException">配表未就绪、参数不存在或类型不符。</exception>
         public static void SetFloat(int config, int parameter, float value) => Set(GetMissionParam(config, parameter), GetRuntime(config), MissionParamType.Float, value);
         /// <summary>仅在参数存在且类型匹配时读取值，否则返回 0。</summary>
         private static float Read(MissionParameter parameter, MissionParamType type) => parameter != null && parameter.type == type ? parameter.Value : 0;
-        /// <summary>按名称读取布尔参数，仅值恰为 1 时返回 true；缺项或类型不符时为 false。</summary>
+        /// <summary>按名称读取布尔参数。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <param name="parameter">同一配表中的参数名，区分大小写。</param>
+        /// <returns>仅 Bool 参数的值恰好为 1 时返回 true。缺项或类型不符时返回 false。</returns>
         public static bool GetBool(string config, string parameter) => Read(GetMissionParam(config, parameter), MissionParamType.Bool) == 1;
-        /// <summary>按名称读取整数参数，使用 Math.Round 后转换；缺项或类型不符时为 0。</summary>
+        /// <summary>按名称读取整数参数。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <param name="parameter">同一配表中的参数名，区分大小写。</param>
+        /// <returns>对 Int 参数的运行值取最近整数，中点取偶数。缺项或类型不符时返回 0。</returns>
         public static int GetInt(string config, string parameter) => (int)Math.Round(Read(GetMissionParam(config, parameter), MissionParamType.Int));
-        /// <summary>按名称读取浮点参数；缺项或类型不符时为 0。</summary>
+        /// <summary>按名称读取浮点参数。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <param name="parameter">同一配表中的参数名，区分大小写。</param>
+        /// <returns>Float 参数的运行值。缺项或类型不符时返回 0。</returns>
         public static float GetFloat(string config, string parameter) => Read(GetMissionParam(config, parameter), MissionParamType.Float);
-        /// <summary>按名称哈希读取布尔参数，仅值恰为 1 时返回 true。</summary>
+        /// <summary>按名称哈希读取布尔参数。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <param name="parameter">由参数名称计算的哈希。</param>
+        /// <returns>仅 Bool 参数的值恰好为 1 时返回 true。缺项或类型不符时返回 false。</returns>
         public static bool GetBool(int config, int parameter) => Read(GetMissionParam(config, parameter), MissionParamType.Bool) == 1;
-        /// <summary>按名称哈希读取整数参数，使用 Math.Round 后转换；缺项或类型不符时为 0。</summary>
+        /// <summary>按名称哈希读取整数参数。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <param name="parameter">由参数名称计算的哈希。</param>
+        /// <returns>对 Int 参数的运行值取最近整数，中点取偶数。缺项或类型不符时返回 0。</returns>
         public static int GetInt(int config, int parameter) => (int)Math.Round(Read(GetMissionParam(config, parameter), MissionParamType.Int));
-        /// <summary>按名称哈希读取浮点参数；缺项或类型不符时为 0。</summary>
+        /// <summary>按名称哈希读取浮点参数。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <param name="parameter">由参数名称计算的哈希。</param>
+        /// <returns>Float 参数的运行值。缺项或类型不符时返回 0。</returns>
         public static float GetFloat(int config, int parameter) => Read(GetMissionParam(config, parameter), MissionParamType.Float);
         /// <summary>按名称读取整数参数后加上增量，再通过受配置约束的写入入口保存。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <param name="parameter">同一配表中的参数名，区分大小写。</param>
+        /// <param name="value">加到取整后当前值上的整数增量。只允许增大时忽略未增长的结果。</param>
+        /// <exception cref="InvalidOperationException">配表未就绪、参数不存在或类型不符。</exception>
         public static void AddInt(string config, string parameter, int value) => SetInt(config, parameter, GetInt(config, parameter) + value);
         /// <summary>按名称读取浮点参数后加上增量，再通过受配置约束的写入入口保存。</summary>
+        /// <param name="config">登记时的配表资产名，区分大小写。</param>
+        /// <param name="parameter">同一配表中的参数名，区分大小写。</param>
+        /// <param name="value">加到当前值上的浮点增量。只允许增大时忽略未增长的结果。</param>
+        /// <exception cref="InvalidOperationException">配表未就绪、参数不存在或类型不符。</exception>
         public static void AddFloat(string config, string parameter, float value) => SetFloat(config, parameter, GetFloat(config, parameter) + value);
         /// <summary>按名称哈希累加整数参数，写回时仍受执行中和增大值限制。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <param name="parameter">由参数名称计算的哈希。</param>
+        /// <param name="value">加到取整后当前值上的整数增量。</param>
+        /// <exception cref="InvalidOperationException">配表未就绪、参数不存在或类型不符。</exception>
         public static void AddInt(int config, int parameter, int value) => SetInt(config, parameter, GetInt(config, parameter) + value);
         /// <summary>按名称哈希累加浮点参数，写回时仍受执行中和增大值限制。</summary>
+        /// <param name="config">用 <see cref="StringToHash"/> 计算的配表名哈希。</param>
+        /// <param name="parameter">由参数名称计算的哈希。</param>
+        /// <param name="value">加到当前值上的浮点增量。</param>
+        /// <exception cref="InvalidOperationException">配表未就绪、参数不存在或类型不符。</exception>
         public static void AddFloat(int config, int parameter, float value) => SetFloat(config, parameter, GetFloat(config, parameter) + value);
 
         /// <summary>重置全部已登记配表的运行状态，不移除配表或释放其资源租约。</summary>
+        /// <remarks>任务恢复未开始状态，参数归零。清除业务数据引用和订阅后重绑条件，业务需重新订阅。</remarks>
         public static void Reset()
         {
             foreach (var key in new List<int>(_configs.Keys))
@@ -506,6 +623,7 @@ namespace YLFramework.Mission
             }
         }
         /// <summary>按名称重置任务状态、运行参数及全部订阅，随后重新绑定条件。</summary>
+        /// <param name="name">登记时的配表名称。未就绪时无操作。</param>
         public static void Reset(string name)
         {
             if (GetRuntime(name) is RuntimeConfig state)
@@ -514,6 +632,7 @@ namespace YLFramework.Mission
             }
         }
         /// <summary>按名称哈希重置任务和参数并重绑条件；业务订阅和任务自定义数据不会保留。</summary>
+        /// <param name="hash">配表名称的哈希。未就绪时无操作。</param>
         public static void Reset(int hash)
         {
             var state = GetRuntime(hash);
@@ -522,6 +641,7 @@ namespace YLFramework.Mission
                 return;
             }
 
+            // 任务和参数两端都持有订阅。先全部解绑并重置参数，再让每个条件按归零后的值重新计算。
             foreach (var mission in state.Missions.Values)
             {
                 mission.Reset();
@@ -538,6 +658,8 @@ namespace YLFramework.Mission
             }
         }
         /// <summary>移除所有任务配表并释放类型池和名称索引，作为执行会话与应用退出的清理入口。</summary>
+        /// <remarks>取消本域的待加载请求，其他领域的资源等待不受影响。</remarks>
+        /// <exception cref="AggregateException">取消配表加载时收集到错误。</exception>
         public static void Shutdown()
         {
             if (_isStopping)

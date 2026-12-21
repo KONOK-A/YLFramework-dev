@@ -10,7 +10,8 @@ using YLFramework.Excel;
 
 namespace YLFramework.Localization
 {
-    /// <summary>在 Json 列中交换官方表项引用，不读取、复制或修改翻译正文。</summary>
+    /// <summary>通过工作簿的 Json 列导入和导出本地化表项引用。更新已有引用时保留回退策略和局部变量。</summary>
+    /// <remarks>将特性标在具体的本地化引用字段上。读取时只解析表和条目的标识，表项存在性与资产类型由编辑器导入流程核对。</remarks>
     [AttributeUsage(AttributeTargets.Field)]
     public sealed class LocalizedExcelReferenceAttribute : CustomExcelFieldImportAndExport
     {
@@ -20,7 +21,13 @@ namespace YLFramework.Localization
             get; set;
         }
 
-        /// <inheritdoc/>
+        /// <summary>读取一对可读名称或一对稳定标识，不修改业务对象。</summary>
+        /// <param name="scriptableObject">工作簿提供的上下文对象，此步骤不访问。</param>
+        /// <param name="value">JSON 文本，使用 table/entry 或 tableGuid/entryId。GUID 用 N 格式，非零 Int64 ID 用十进制字符串。</param>
+        /// <param name="type">列类型，必须为 Json。</param>
+        /// <returns>交给 <see cref="SetValue"/> 的解析结果。允许留空时，空白、null 或 JSON null 返回 null。</returns>
+        /// <exception cref="FormatException">列类型、字段组合或标识格式不符，或必填项为空。</exception>
+        /// <exception cref="JsonException">JSON 文本无效或有重复属性。</exception>
         public override object Import(object scriptableObject, object value, ExcelFieldsType type)
         {
             RequireJson(type);
@@ -45,13 +52,19 @@ namespace YLFramework.Localization
                 throw new FormatException("Do not mix readable and stable localization reference fields.");
             if (!Guid.TryParseExact(Text(json, "tableGuid"), "N", out var guid) || guid == Guid.Empty)
                 throw new FormatException("tableGuid must be a non-empty 32-character collection GUID.");
+            // 条目 ID 可能超过浮点数能精确表示的整数范围。只接受十进制文本，避免导入时悄悄指向另一条记录。
             var idText = Text(json, "entryId");
             if (!long.TryParse(idText, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var id) || id == 0)
                 throw new FormatException("entryId must be a non-zero Int64 encoded as decimal text.");
             return new ReferenceValue((TableReference)guid, (TableEntryReference)id);
         }
 
-        /// <inheritdoc/>
+        /// <summary>导出稳定的集合 GUID 与条目 ID。可读名称应先由编辑器工作簿流程解析。</summary>
+        /// <param name="scriptableObject">工作簿提供的上下文对象，导出时不修改。</param>
+        /// <param name="value">含稳定标识的官方本地化引用。</param>
+        /// <param name="type">列类型，必须为 Json。</param>
+        /// <returns>使用字符串保存 tableGuid 和 entryId 的 JSON 文本。允许留空且未取得有效引用时返回空字符串。</returns>
+        /// <exception cref="FormatException">列类型不符、必填引用缺失或引用尚未具备稳定身份。</exception>
         public override object Export(object scriptableObject, object value, ExcelFieldsType type)
         {
             RequireJson(type);
@@ -72,7 +85,12 @@ namespace YLFramework.Localization
             }.ToString(Formatting.None);
         }
 
-        /// <inheritdoc/>
+        /// <summary>将解析出的表和条目写入目标字段，优先复用该字段已有的官方引用实例。</summary>
+        /// <param name="scriptableObject">接收导入值的暂存行对象。</param>
+        /// <param name="fieldInfo">具体的官方本地化引用字段。原值为空时需能通过公开无参构造函数创建。</param>
+        /// <param name="value">由 <see cref="Import"/> 返回的结果。null 会清除引用的表项身份，字段仍保留引用对象。</param>
+        /// <exception cref="ArgumentException">字段缺失、类型为抽象类或非官方引用，或传入了不匹配的解析结果。</exception>
+        /// <exception cref="MissingMethodException">需要创建引用，但字段类型缺少公开无参构造函数。</exception>
         public override void SetValue(object scriptableObject, FieldInfo fieldInfo, object value)
         {
             if (fieldInfo == null || !typeof(LocalizedReference).IsAssignableFrom(fieldInfo.FieldType) || fieldInfo.FieldType.IsAbstract)

@@ -129,7 +129,7 @@ namespace YLFramework.Actions
                 self.OnExecute(dt);
             }
 
-            // 同一使用周期先完成再取消仍返回终止结果，由执行器抑制正常完成通知。
+            // 同一轮中既取消又标记完成时仍返回终止结果。是否允许调用结束钩子由 NotifyFinish 另行判断。
             return Matches && self.Status == ActionStatus.Finished;
         }
 
@@ -146,11 +146,9 @@ namespace YLFramework.Actions
     // 记录子动作加入组合时的使用周期；池对象被重新分配后 Matches 为 false，组合据此取消而不是误操作新动作。
     internal readonly struct ActionLease
     {
-        // 池对象可能被再次分配，组合动作只持有加入时的那次使用周期。
         internal readonly IAction Action;
         private readonly ulong _actionId;
 
-        // 快照加入组合时的动作标识，后续只操作这一使用周期。
         internal ActionLease(IAction action)
         {
             Action = action;
@@ -195,7 +193,7 @@ namespace YLFramework.Actions
     /// 带对象池和延迟回收的动作基类，派生类通过生命周期钩子实现行为。
     /// </summary>
     /// <typeparam name="T">派生动作自身的类型，必须提供公开无参构造函数。</typeparam>
-    /// <remarks>完成或取消后的对象会被复用，不应将其作为长期有效的句柄保存。</remarks>
+    /// <remarks>请通过 Allocate 取得动作，完成或取消后不要继续使用旧引用。各虚拟钩子的基类实现为空，派生类可按需重写。</remarks>
     public abstract class AbstractAction<T> : IAction, IActionExecutionVersion where T : AbstractAction<T>, new()
     {
         private ulong _executionVersion;
@@ -280,12 +278,12 @@ namespace YLFramework.Actions
         {
         }
 
-        /// <summary>重置派生类的执行进度；不应清除仍需重复执行的配置。</summary>
+        /// <summary>在阶段恢复为未启动且暂停标记清除后重置进度。分配时也会调用，应保留重复执行所需的配置。</summary>
         protected virtual void OnReset()
         {
         }
 
-        /// <summary>在回收前释放派生类持有的资源、数据和回调。</summary>
+        /// <summary>标记已清理后释放派生类持有的资源和回调。抛错时该实例将被丢弃，不会重试本钩子。</summary>
         protected virtual void OnDeinit()
         {
         }
@@ -337,12 +335,14 @@ namespace YLFramework.Actions
         }
 
         /// <summary>
-        /// 推进动作一次，按当前阶段调用对应钩子；取消后再标记 Finished 也可能返回 true。
+        /// 推进动作一次。若在本轮启动或执行钩子中取消后再标记 Finished，仍可能返回 true。
         /// </summary>
         /// <param name="self">仍属于当前使用周期的动作。</param>
         /// <param name="dt">本次时间增量，单位为秒；首次启动不调用 OnExecute，但可同步完成并调用 OnFinish。</param>
-        /// <returns>本次已到达完成分支且使用周期仍匹配时为 true，否则为 false；true 不一定表示成功，仍须检查 IsDeinitialized。</returns>
-        /// <remarks>已清理的同代动作不调用结束钩子；手动调用不负责回收，未清理的 Finished 动作再次调用会再次执行 OnFinish。ActionKit 关停期间调用一律返回 false，且不再触发任何钩子。</remarks>
+        /// <returns>到达完成分支且仍属同一使用周期时为 true，否则为 false。true 不一定表示成功，还需检查 IsDeinitialized。</returns>
+        /// <remarks>调用前已清理的动作直接返回 false。本次推进中已清理的动作不调用结束钩子。
+        /// 手动推进不负责回收。再次推进未清理的 Finished 动作会再次执行 OnFinish。
+        /// ActionKit 关停期间返回 false，且不触发任何钩子。</remarks>
         public static bool Execute(this IAction self, float dt)
         {
             var execution = new ActionExecution(self);

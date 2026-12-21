@@ -15,7 +15,7 @@ using YLFramework.Editor.Resource;
 
 namespace YLFramework.Samples.Resource.Editor
 {
-    /// <summary>只做官方作者配置、引用核验和正式内容构建；不在 Editor 初始化或运行资源服务。</summary>
+    /// <summary>编辑样例引用，检查 Addressables 配置并提供内容构建入口。浏览 Inspector 不会启动资源服务。</summary>
     [CustomEditor(typeof(ResourceStartupExample))]
     public sealed class ResourceStartupExampleEditor : UnityEditor.Editor
     {
@@ -26,6 +26,7 @@ namespace YLFramework.Samples.Resource.Editor
 
         private void OnEnable() => _settings = AddressableAssetSettingsDefaultObject.GetSettings(false);
 
+        /// <summary>展示运行结果和关闭诊断。编辑模式下可显式校验配置，选择归档后构建内容或更新。</summary>
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
@@ -122,7 +123,12 @@ namespace YLFramework.Samples.Resource.Editor
             }
         }
 
-        /// <summary>按样例实际使用的 GUID、命名地址和预热 Label 只读检查官方配置。</summary>
+        /// <summary>检查样例引用是否实际参与构建，并核对本次使用的 GUID、命名地址和音频预热标签。</summary>
+        /// <param name="example">位于独立启动场景的样例组件。</param>
+        /// <param name="settings">提供资源条目与发布配置的 Addressables 设置。</param>
+        /// <exception cref="ArgumentNullException">组件为 null 或已销毁。</exception>
+        /// <exception cref="ArgumentException">样例组件上的资源引用或命名输入格式无效。</exception>
+        /// <exception cref="InvalidOperationException">资源发布设置、条目类型、定位键或业务场景不符合样例要求。</exception>
         public static void Validate(ResourceStartupExample example, AddressableAssetSettings settings)
         {
             if (!example)
@@ -158,6 +164,7 @@ namespace YLFramework.Samples.Resource.Editor
             }
             if (example.audioCue != null && !string.IsNullOrEmpty(example.audioCue.AssetGUID))
             {
+                // 音频引用用于在编辑器核对素材，运行时按项目名和 cue 地址加载，所以这里不要求发布该条目的 GUID。
                 var cue = Check(example.audioCue, typeof(AudioClip), requiresGuid: false);
                 CheckNamed(cue, example.contentProjectId + "/cue");
                 if (!string.IsNullOrEmpty(example.audioPreloadLabel))
@@ -227,8 +234,12 @@ namespace YLFramework.Samples.Resource.Editor
             Debug.Log($"已在 {folder} 创建资源启动示例。运行或构建 Player 前，请先打开该目录下的 Bootstrap 场景。");
         }
 
-        /// <summary>显式创建独立样例内容与官方 Group；只保存本次新建场景，不接管现有资产、配置或场景。</summary>
-        /// <remarks>要求已保存的官方默认 Settings、分组及场景；不会修改启动策略、Profile 或 Player 场景列表。</remarks>
+        /// <summary>新建并保存样例资源与场景，在项目默认 Addressables 设置中创建分组、标签和对应条目。</summary>
+        /// <param name="settings">通过内容构建预检的默认设置。须先保存已修改的设置、分组、Schema 和场景。</param>
+        /// <returns>新建的 Assets 相对目录。成功时 Bootstrap 场景已打开，启动组件处于选中状态。</returns>
+        /// <remarks>不会把场景加入 Player 构建列表。创建分步写入，失败时可能已经留下资产或登记，重试前请先核对。</remarks>
+        /// <exception cref="InvalidOperationException">构建预检或样例资源校验失败。</exception>
+        /// <exception cref="IOException">输出被占用或样例资源、场景写入失败。</exception>
         public static string Create(AddressableAssetSettings settings)
         {
             ResourceEditorOperations.ValidateBuild(settings);
@@ -260,6 +271,7 @@ namespace YLFramework.Samples.Resource.Editor
             var previous = SceneManager.GetActiveScene();
             var businessPath = content + "/Business.unity";
             var prefabPath = content + "/ScopedPrefab.prefab";
+            // 用附加场景隔离新对象，生成后关闭业务场景并恢复原活动场景。最后新开的 Bootstrap 用作样例入口。
             var business = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             try
             {
@@ -387,7 +399,8 @@ namespace YLFramework.Samples.Resource.Editor
             writer.Write(36 + SampleCount * sizeof(short));
             writer.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
             writer.Write(16);
-            writer.Write((short)1); // PCM mono.
+            // 前两个字段分别指定 PCM 编码和单声道，样本以 16 位有符号整数写入。
+            writer.Write((short)1);
             writer.Write((short)1);
             writer.Write(SampleRate);
             writer.Write(SampleRate * sizeof(short));
@@ -397,6 +410,7 @@ namespace YLFramework.Samples.Resource.Editor
             writer.Write(SampleCount * sizeof(short));
             for (var index = 0; index < SampleCount; index++)
             {
+                // 在开头和结尾各用约 10 毫秒渐变，避免短音在边界处突然截断。
                 var fade = Math.Min(1.0, (double)Math.Min(index, SampleCount - index - 1) / (SampleRate / 100));
                 writer.Write((short)(Math.Sin(2 * Math.PI * 440 * index / SampleRate) * fade * (short.MaxValue / 10)));
             }

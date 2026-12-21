@@ -17,11 +17,15 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <summary>记录 ScriptableObject 具体 CLR 类型全名的保留列名。</summary>
         public const string DataTypeColumn = "DATA_TYPE_FULL_CLASS_NAME";
 
-        /// <summary>按声明行类型的字段导出工作簿，替换目标文件原有的全部工作表和格式。</summary>
-        /// <typeparam name="T">用于确定导出字段的声明行类型。</typeparam>
-        /// <param name="values">非空行集合，不允许包含 null 行。</param>
+        /// <summary>按声明行类型的字段导出单工作表，替换已有工作簿及其格式。</summary>
+        /// <typeparam name="T">决定列集合的声明类型，派生类独有字段不会新增列。</typeparam>
+        /// <param name="values">允许为空集合，不得包含 null 行。</param>
         /// <param name="path">父目录已存在的 .xlsx 输出路径。</param>
-        /// <param name="sheetName">生成的工作表名。</param>
+        /// <param name="sheetName">要写入的工作表名，默认为 Sheet1。</param>
+        /// <exception cref="ArgumentNullException">行集合为 null。</exception>
+        /// <exception cref="InvalidOperationException">存在空行对象、列类型冲突或没有可导出的字段。</exception>
+        /// <exception cref="FormatException">输出扩展名不符或引用字段无法表示为稳定资产标识。</exception>
+        /// <exception cref="DirectoryNotFoundException">目标目录不存在。</exception>
         public static void ListToExcel<T>(IEnumerable<T> values, string path, string sheetName = "Sheet1")
         {
             if (values == null)
@@ -32,15 +36,15 @@ namespace YLFramework.Integrations.Excel.Editor
             Export(values.Cast<object>().ToList(), typeof(T), path, sheetName, false);
         }
 
-        /// <summary>将工作表转换为新行对象并生成整表替换预览，预览不修改原列表。</summary>
+        /// <summary>将工作表转换为新行对象，预览确认后整体替换列表内容。</summary>
         /// <typeparam name="T">可通过公开无参构造创建的引用类型。</typeparam>
         /// <param name="path">待读取的 .xlsx 工作簿路径。</param>
-        /// <param name="values">确认时被新行对象替换内容的目标列表，不在原行对象上合并字段。</param>
-        /// <param name="sheetName">工作表名；null 使用后端默认的首张工作表。</param>
+        /// <param name="values">待替换内容的列表，提交时保留容器，行对象全部换新。</param>
+        /// <param name="sheetName">指定工作表，null 读取首张表。</param>
         /// <returns>包含错误和差异的一次性计划，调用方须确认、取消或释放。</returns>
         /// <remarks>
-        /// 有 ID 字段时使用其文本键，否则使用行位置键；重复键拒绝提交。
-        /// 提交前复核源文件、原列表及暂存字段状态，不为自定义转换的外部副作用提供回滚。
+        /// <para>有 ID 字段时按 ID 匹配，否则按位置匹配。重复键或缺少所需 ID 列会阻止提交。合法空表可清空列表。</para>
+        /// <para>提交前复核源文件、原列表和暂存数据。自定义转换器不应改写外部状态，这些副作用无法回滚。</para>
         /// </remarks>
         public static ExcelImportPlan PreviewList<T>(string path, List<T> values, string sheetName = null) where T : class, new() =>
             PreviewList(path, values, sheetName, null);
@@ -110,6 +114,7 @@ namespace YLFramework.Integrations.Excel.Editor
                         return;
                     }
 
+                    // 预先扩容，让容量不足导致的分配失败发生在清空调用方列表之前。
                     if (values.Capacity < staged.Count)
                     {
                         values.Capacity = staged.Count;
@@ -126,15 +131,15 @@ namespace YLFramework.Integrations.Excel.Editor
             return plan;
         }
 
-        /// <summary>按列型生成 JSON 数组预览，确认后通过临时文件替换目标 JSON。</summary>
+        /// <summary>按列型预览 JSON 数组，确认后通过临时文件替换目标 JSON。</summary>
         /// <param name="path">待读取的 .xlsx 工作簿路径。</param>
-        /// <param name="jsonPath">与输入路径不同、父目录已存在的 .json 输出路径。</param>
-        /// <param name="excludePrefix">忽略以此前缀开头的列，按大小写精确匹配；空值不排除列。</param>
-        /// <param name="sheetName">工作表名；null 使用后端默认的首张工作表。</param>
-        /// <returns>以输出路径为差异键的一次性计划，预检异常记录在计划中。</returns>
+        /// <param name="jsonPath">与输入不同且父目录已存在的 .json 输出路径，实际写入时检查目录。</param>
+        /// <param name="excludePrefix">按区分大小写的前缀排除列，null 或空串不排除。</param>
+        /// <param name="sheetName">指定工作表，null 读取首张表。</param>
+        /// <returns>以输出路径为差异键的一次性计划，预检异常记录在 Errors 中，调用方须提交、取消或释放。</returns>
         /// <remarks>
-        /// 枚举保留文本，资产引用仅校验 GUID[:localFileID] 格式而不解析资产。
-        /// 提交前比较输入与目标文件哈希；这不是持续文件锁或跨文件事务。
+        /// <para>枚举保留文本，资产引用只校验格式，不加载资产。提交前复核输入与输出文件哈希，不持续锁定文件。</para>
+        /// <para>即使预览文本与目标相同，直接确认仍会写入 UTF-8 无 BOM 的 JSON 文件。</para>
         /// </remarks>
         public static ExcelImportPlan PreviewJson(string path, string jsonPath, string excludePrefix = "", string sheetName = null)
         {
@@ -204,7 +209,7 @@ namespace YLFramework.Integrations.Excel.Editor
             }
         }
 
-        // 空表同样可能产生删除差异。普通列表未定义 ID 时仍按行号匹配。
+        // 空表也能删除全部已有行，所以读取任何数据行之前就要核对 ID 列。无 ID 的普通列表才按位置匹配。
         private static (FieldInfo Field, ExcelColumn Column) ImportIdentity(ExcelTable table, Type type, bool requireId)
         {
             var id = ExcelValues.Id(type);

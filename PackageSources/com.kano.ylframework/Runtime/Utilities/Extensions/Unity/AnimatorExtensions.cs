@@ -10,15 +10,13 @@ namespace YLFramework.Extensions
     /// </summary>
     public static class AnimatorExtensions
     {
-        /// <summary>
-        /// 复制 Float、Int、Bool 参数，以及目标每层对应的当前状态、权重和归一化时间，再以 Time.deltaTime 推进目标。
-        /// 不复制 Trigger 或过渡进度；调用方须保证双方的参数、层索引和状态兼容。
-        /// </summary>
+        /// <summary>将源 Animator 的参数和各层当前状态同步到目标，再用 Time.deltaTime 推进目标一次。</summary>
         /// <param name="animator">接收参数和状态并立即执行一次 Update 的目标 Animator。</param>
         /// <param name="other">提供参数和状态的源 Animator。</param>
+        /// <remarks>复制 Float、Int、Bool 参数，按目标层索引复制权重、当前状态和归一化时间。
+        /// 双方的参数、层和状态需兼容。Trigger 和过渡进度不会复制。</remarks>
         public static void Sync(this Animator animator, Animator other)
         {
-            // 同步参数
             foreach (var parameter in other.parameters)
             {
                 int hash = parameter.nameHash;
@@ -35,7 +33,6 @@ namespace YLFramework.Extensions
                         break;
                 }
             }
-            // 同步正在播放的动画
             int layerCount = animator.layerCount;
             for (int i = 0; i < layerCount; i++)
             {
@@ -43,7 +40,6 @@ namespace YLFramework.Extensions
                 AnimatorStateInfo info = other.GetCurrentAnimatorStateInfo(i);
                 animator.Play(info.fullPathHash, i, info.normalizedTime);
             }
-            // 更新
             animator.Update(Time.deltaTime);
         }
     }

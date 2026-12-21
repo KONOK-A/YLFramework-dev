@@ -4,20 +4,20 @@ using System.IO;
 
 namespace YLFramework.RedDots
 {
-    /// <summary>Plain snapshot DTO containing only explicitly confirmed string key/version sets.</summary>
-    /// <remarks>Missing fields remain invalid. This DTO has no dependency on a JSON library or the Manager.</remarks>
+    /// <summary>可序列化的已读快照，只保存命名空间及已确认的键和版本，不含来源绑定。</summary>
+    /// <remarks>通过 <see cref="ReddotReadState.Export"/> 获取独立副本。修改快照不会自动更新运行状态。</remarks>
     [Serializable]
     public sealed class ReddotReadSnapshot
     {
-        /// <summary>Supported schema is 1; default 0 deliberately rejects a missing schema field.</summary>
+        /// <summary>当前支持版本 1。缺失字段时默认值 0 不能通过校验。</summary>
         public int schemaVersion;
-        /// <summary>Explicit account/slot namespace, compared with Ordinal semantics on Import.</summary>
+        /// <summary>账号或槽位的非空白标识，导入时须与目标状态命名空间逐字符一致。</summary>
         public string readNamespace;
-        /// <summary>One record per confirmed key; an empty array represents an empty confirmed set.</summary>
+        /// <summary>每个键至多一条记录。空数组表示清空确认集合，null 无效。</summary>
         public ReddotReadRecord[] records;
 
-        /// <summary>Pure validation of the complete DTO; never imports state, accesses Unity or repairs data.</summary>
-        /// <exception cref="InvalidDataException">Unsupported schema, missing fields or duplicate records.</exception>
+        /// <summary>完整检查快照，不访问 Unity、不导入状态，也不补齐缺失字段。</summary>
+        /// <exception cref="InvalidDataException">版本不受支持、命名空间或记录无效、键重复，或同一键下有重复版本。</exception>
         public void Validate() => CopyRecords();
 
         internal Dictionary<string, HashSet<string>> CopyRecords()
@@ -52,13 +52,13 @@ namespace YLFramework.RedDots
         }
     }
 
-    /// <summary>One stable item key and its independent, unordered confirmed content versions.</summary>
+    /// <summary>单个内容键的已读记录。各版本独立确认，无先后顺序。</summary>
     [Serializable]
     public sealed class ReddotReadRecord
     {
-        /// <summary>Required nonblank key; case and surrounding nonblank whitespace are significant.</summary>
+        /// <summary>非空白的内容键。区分大小写，保留首尾空白。</summary>
         public string key;
-        /// <summary>Nonempty set of required nonblank versions; no numeric or latest-version ordering.</summary>
+        /// <summary>至少包含一个非空白版本，同一记录中不得重复，也不按数值推断较早版本已读。</summary>
         public string[] versions;
     }
 }

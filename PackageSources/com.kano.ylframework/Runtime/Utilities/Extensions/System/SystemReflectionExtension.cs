@@ -11,13 +11,12 @@ namespace YLFramework.Extensions
     public static class SystemReflectionExtension
     {
 
-        /// <summary>
-        /// 通过 Type 创建实例，仅使用公共无参构造函数。
-        /// 接口、只有有参构造等找不到公共无参构造时返回 null；
-        /// abstract 类型即使声明了公共无参构造，反射调用也会抛 <see cref="MemberAccessException"/>。
-        /// 实例无法转换为 T 时也返回 null，但构造过程已经执行。
-        /// </summary>
-        /// <typeparam name="T">期望返回的类型，可为接口。</typeparam>
+        /// <summary>调用公共无参构造函数，再尝试将新实例转为指定引用类型。</summary>
+        /// <typeparam name="T">期望的引用类型，可以是接口。</typeparam>
+        /// <param name="self">要实例化的类型。</param>
+        /// <returns>转换后的新实例，找不到构造函数或构造后类型不兼容时为 null。</returns>
+        /// <exception cref="MemberAccessException">尝试调用抽象类的构造函数。</exception>
+        /// <exception cref="TargetInvocationException">构造函数抛出异常。</exception>
         public static T CreateInstance<T>(this Type self) where T : class
         {
             var constructorInfos = self.GetConstructors(BindingFlags.Instance | BindingFlags.Public);
@@ -25,12 +24,16 @@ namespace YLFramework.Extensions
             return ctor != null ? ctor.Invoke(null) as T : null;
         }
 
-        /// <summary>
-        /// 调用 <c>typeof(T)</c> 上的非公共实例方法。查找范围：当前类型声明的非公共方法，以及继承的 protected / internal 方法；
-        /// 不查找公共方法、不查找基类 private 方法、不支持泛型方法定义。
-        /// 方法不存在返回 null；存在重载歧义时由反射抛 <see cref="AmbiguousMatchException"/>；参数不匹配时由反射抛异常。
-        /// </summary>
-        /// <typeparam name="T">用于查找方法的编译期类型，不使用 self 的运行时类型。</typeparam>
+        /// <summary>通过编译期类型查找并调用非公共实例方法。</summary>
+        /// <typeparam name="T">查找方法所用的编译期类型，不改用运行时类型。</typeparam>
+        /// <param name="self">执行方法的实例。</param>
+        /// <param name="methodName">区分大小写的方法名，仅按名称查找非公共实例方法。</param>
+        /// <param name="args">按形参顺序传入的实参，无参时可省略。</param>
+        /// <returns>方法返回的对象，未找到方法、无返回值或返回空引用时均为 null。</returns>
+        /// <remarks>可以查找继承的受保护方法，不查找基类私有方法。此入口不负责构造泛型方法。</remarks>
+        /// <exception cref="AmbiguousMatchException">按名称找到多个候选方法。</exception>
+        /// <exception cref="TargetParameterCountException">实参数量与形参不符。</exception>
+        /// <exception cref="TargetInvocationException">被调用的方法抛出异常。</exception>
         public static object ReflectionCallPrivateMethod<T>(this T self, string methodName, params object[] args)
         {
             var type = typeof(T);
@@ -38,140 +41,178 @@ namespace YLFramework.Extensions
             return methodInfo?.Invoke(self, args);
         }
 
-        /// <summary>
-        /// 调用私有实例方法并转换返回值。方法不存在时结果为 null；
-        /// TReturnType 为非可空值类型且结果为 null 时抛 <see cref="NullReferenceException"/>。
-        /// </summary>
-        /// <typeparam name="T">用于查找方法的编译期类型，不使用 self 的运行时类型。</typeparam>
-        /// <typeparam name="TReturnType">方法返回值的类型。</typeparam>
+        /// <summary>调用非公共实例方法并将结果强制转换为目标类型。</summary>
+        /// <typeparam name="T">查找方法所用的编译期类型，不改用运行时类型。</typeparam>
+        /// <typeparam name="TReturnType">强制转换或拆箱的目标类型。</typeparam>
+        /// <param name="self">执行方法的实例。</param>
+        /// <param name="methodName">区分大小写的方法名，仅按名称查找非公共实例方法。</param>
+        /// <param name="args">按形参顺序传入的实参，无参时可省略。</param>
+        /// <returns>转换后的结果，未找到方法或方法无返回值时按 null 转换。</returns>
+        /// <exception cref="AmbiguousMatchException">按名称找到多个候选方法。</exception>
+        /// <exception cref="TargetParameterCountException">实参数量与形参不符。</exception>
+        /// <exception cref="TargetInvocationException">被调用的方法抛出异常。</exception>
+        /// <exception cref="NullReferenceException">将 null 转为不可空值类型。</exception>
+        /// <exception cref="InvalidCastException">返回值不能直接转换为目标类型。</exception>
         public static TReturnType ReflectionCallPrivateMethod<T, TReturnType>(this T self, string methodName,
             params object[] args)
         {
             return (TReturnType)self.ReflectionCallPrivateMethod(methodName, args);
         }
 
-        /// <summary>
-        /// 检查 Type 上是否有指定 Attribute。
-        /// </summary>
+        /// <summary>检查类型上是否定义了指定特性。</summary>
+        /// <typeparam name="T">待查找的特性类型。</typeparam>
+        /// <param name="type">要检查的类型。</param>
+        /// <param name="inherit">默认只查当前类型，传 true 时按特性继承规则查找基类。</param>
+        /// <returns>查到匹配的特性时为 true。</returns>
         public static bool HasAttribute<T>(this Type type, bool inherit = false) where T : Attribute
         {
             return type.IsDefined(typeof(T), inherit);
         }
 
-        /// <summary>
-        /// 检查 Type 上是否有指定 Attribute。
-        /// </summary>
+        /// <summary>按运行时特性类型检查类型声明。</summary>
+        /// <param name="type">要检查的类型。</param>
+        /// <param name="attributeType">运行时指定的特性类型。</param>
+        /// <param name="inherit">默认只查当前类型，传 true 时按特性继承规则查找基类。</param>
+        /// <returns>查到匹配的特性时为 true。</returns>
         public static bool HasAttribute(this Type type, Type attributeType, bool inherit = false)
         {
             return type.IsDefined(attributeType, inherit);
         }
-        /// <summary>
-        /// 检查 PropertyInfo 上是否有指定 Attribute。
-        /// </summary>
+        /// <summary>检查属性声明上是否定义了指定特性。</summary>
+        /// <typeparam name="T">待查找的特性类型。</typeparam>
+        /// <param name="prop">要检查的属性。</param>
+        /// <param name="inherit">传给 PropertyInfo 的查找选项，该实例查询忽略此标志。</param>
+        /// <returns>查到匹配的特性时为 true。</returns>
         public static bool HasAttribute<T>(this PropertyInfo prop, bool inherit = false) where T : Attribute
         {
             return prop.IsDefined(typeof(T), inherit);
         }
 
-        /// <summary>
-        /// 检查 PropertyInfo 上是否有指定 Attribute。
-        /// </summary>
+        /// <summary>按运行时特性类型检查属性声明。</summary>
+        /// <param name="prop">要检查的属性。</param>
+        /// <param name="attributeType">运行时指定的特性类型。</param>
+        /// <param name="inherit">传给 PropertyInfo 的查找选项，该实例查询忽略此标志。</param>
+        /// <returns>查到匹配的特性时为 true。</returns>
         public static bool HasAttribute(this PropertyInfo prop, Type attributeType, bool inherit = false)
         {
             return prop.IsDefined(attributeType, inherit);
         }
-        /// <summary>
-        /// 检查 FieldInfo 上是否有指定 Attribute。
-        /// </summary>
+        /// <summary>检查字段上是否定义了指定特性。</summary>
+        /// <typeparam name="T">待查找的特性类型。</typeparam>
+        /// <param name="field">要检查的字段。</param>
+        /// <param name="inherit">传给 FieldInfo 的查找选项，不会改查基类中的同名字段。</param>
+        /// <returns>查到匹配的特性时为 true。</returns>
         public static bool HasAttribute<T>(this FieldInfo field, bool inherit = false) where T : Attribute
         {
             return field.IsDefined(typeof(T), inherit);
         }
 
-        /// <summary>
-        /// 检查 FieldInfo 上是否有指定 Attribute。
-        /// </summary>
+        /// <summary>按运行时特性类型检查字段声明。</summary>
+        /// <param name="field">要检查的字段。</param>
+        /// <param name="attributeType">运行时指定的特性类型。</param>
+        /// <param name="inherit">传给 FieldInfo 的查找选项，不会改查基类中的同名字段。</param>
+        /// <returns>查到匹配的特性时为 true。</returns>
         public static bool HasAttribute(this FieldInfo field, Type attributeType, bool inherit = false)
         {
             return field.IsDefined(attributeType, inherit);
         }
 
-        /// <summary>
-        /// 检查 MethodInfo 上是否有指定 Attribute。
-        /// </summary>
+        /// <summary>检查方法上是否定义了指定特性。</summary>
+        /// <typeparam name="T">待查找的特性类型。</typeparam>
+        /// <param name="method">要检查的方法。</param>
+        /// <param name="inherit">默认只查当前方法，传 true 时按特性继承规则查找被重写的方法。</param>
+        /// <returns>查到匹配的特性时为 true。</returns>
         public static bool HasAttribute<T>(this MethodInfo method, bool inherit = false) where T : Attribute
         {
             return method.IsDefined(typeof(T), inherit);
         }
 
-        /// <summary>
-        /// 检查 MethodInfo 上是否有指定 Attribute。
-        /// </summary>
+        /// <summary>按运行时特性类型检查方法声明。</summary>
+        /// <param name="method">要检查的方法。</param>
+        /// <param name="attributeType">运行时指定的特性类型。</param>
+        /// <param name="inherit">默认只查当前方法，传 true 时按特性继承规则查找被重写的方法。</param>
+        /// <returns>查到匹配的特性时为 true。</returns>
         public static bool HasAttribute(this MethodInfo method, Type attributeType, bool inherit = false)
         {
             return method.IsDefined(attributeType, inherit);
         }
 
 
-        /// <summary>
-        /// 获取 Type 上第一个指定 Attribute；不存在返回 null。
-        /// </summary>
+        /// <summary>从类型上取得指定特性的首个实例。</summary>
+        /// <typeparam name="T">待查找的特性类型。</typeparam>
+        /// <param name="type">要检查的类型。</param>
+        /// <param name="inherit">默认只查当前类型，传 true 时按特性继承规则查找基类。</param>
+        /// <returns>反射返回的首个匹配特性实例，没有匹配项时为 null。</returns>
         public static T GetAttribute<T>(this Type type, bool inherit = false) where T : Attribute
         {
             return type.GetCustomAttributes<T>(inherit).FirstOrDefault();
         }
 
-        /// <summary>
-        /// 获取 Type 上第一个指定 Attribute；不存在返回 null。
-        /// </summary>
+        /// <summary>按运行时特性类型读取类型声明上的首个匹配项。</summary>
+        /// <param name="type">要检查的类型。</param>
+        /// <param name="attributeType">运行时指定的特性类型。</param>
+        /// <param name="inherit">默认只查当前类型，传 true 时按特性继承规则查找基类。</param>
+        /// <returns>反射返回的首个匹配特性实例，没有匹配项时为 null。</returns>
         public static object GetAttribute(this Type type, Type attributeType, bool inherit = false)
         {
             return type.GetCustomAttributes(attributeType, inherit).FirstOrDefault();
         }
 
-        /// <summary>
-        /// 获取 MethodInfo 上第一个指定 Attribute；不存在返回 null。
-        /// </summary>
+        /// <summary>从方法上取得指定特性的首个实例。</summary>
+        /// <typeparam name="T">待查找的特性类型。</typeparam>
+        /// <param name="method">要检查的方法。</param>
+        /// <param name="inherit">默认只查当前方法，传 true 时按特性继承规则查找被重写的方法。</param>
+        /// <returns>反射返回的首个匹配特性实例，没有匹配项时为 null。</returns>
         public static T GetAttribute<T>(this MethodInfo method, bool inherit = false) where T : Attribute
         {
             return method.GetCustomAttributes<T>(inherit).FirstOrDefault();
         }
 
-        /// <summary>
-        /// 获取 MethodInfo 上第一个指定 Attribute；不存在返回 null。
-        /// </summary>
+        /// <summary>按运行时特性类型读取方法声明上的首个匹配项。</summary>
+        /// <param name="method">要检查的方法。</param>
+        /// <param name="attributeType">运行时指定的特性类型。</param>
+        /// <param name="inherit">默认只查当前方法，传 true 时按特性继承规则查找被重写的方法。</param>
+        /// <returns>反射返回的首个匹配特性实例，没有匹配项时为 null。</returns>
         public static object GetAttribute(this MethodInfo method, Type attributeType, bool inherit = false)
         {
             return method.GetCustomAttributes(attributeType, inherit).FirstOrDefault();
         }
 
-        /// <summary>
-        /// 获取 FieldInfo 上第一个指定 Attribute；不存在返回 null。
-        /// </summary>
+        /// <summary>从字段上取得指定特性的首个实例。</summary>
+        /// <typeparam name="T">待查找的特性类型。</typeparam>
+        /// <param name="field">要检查的字段。</param>
+        /// <param name="inherit">传给 FieldInfo 的查找选项，不会改查基类中的同名字段。</param>
+        /// <returns>反射返回的首个匹配特性实例，没有匹配项时为 null。</returns>
         public static T GetAttribute<T>(this FieldInfo field, bool inherit = false) where T : Attribute
         {
             return field.GetCustomAttributes<T>(inherit).FirstOrDefault();
         }
 
-        /// <summary>
-        /// 获取 FieldInfo 上第一个指定 Attribute；不存在返回 null。
-        /// </summary>
+        /// <summary>按运行时特性类型读取字段声明上的首个匹配项。</summary>
+        /// <param name="field">要检查的字段。</param>
+        /// <param name="attributeType">运行时指定的特性类型。</param>
+        /// <param name="inherit">传给 FieldInfo 的查找选项，不会改查基类中的同名字段。</param>
+        /// <returns>反射返回的首个匹配特性实例，没有匹配项时为 null。</returns>
         public static object GetAttribute(this FieldInfo field, Type attributeType, bool inherit = false)
         {
             return field.GetCustomAttributes(attributeType, inherit).FirstOrDefault();
         }
 
-        /// <summary>
-        /// 获取 PropertyInfo 上第一个指定 Attribute；不存在返回 null。
-        /// </summary>
+        /// <summary>通过泛型反射扩展读取属性上的首个匹配特性。</summary>
+        /// <typeparam name="T">待查找的特性类型。</typeparam>
+        /// <param name="prop">要检查的属性。</param>
+        /// <param name="inherit">默认只查当前属性，传 true 时按特性继承规则查找被重写的属性。</param>
+        /// <returns>反射返回的首个匹配特性实例，没有匹配项时为 null。</returns>
         public static T GetAttribute<T>(this PropertyInfo prop, bool inherit = false) where T : Attribute
         {
             return prop.GetCustomAttributes<T>(inherit).FirstOrDefault();
         }
 
-        /// <summary>
-        /// 获取 PropertyInfo 上第一个指定 Attribute；不存在返回 null。
-        /// </summary>
+        /// <summary>按运行时特性类型直接读取属性声明上的首个匹配项。</summary>
+        /// <param name="prop">要检查的属性。</param>
+        /// <param name="attributeType">运行时指定的特性类型。</param>
+        /// <param name="inherit">传给 PropertyInfo 的查找选项，该实例查询忽略此标志。</param>
+        /// <returns>反射返回的首个匹配特性实例，没有匹配项时为 null。</returns>
         public static object GetAttribute(this PropertyInfo prop, Type attributeType, bool inherit = false)
         {
             return prop.GetCustomAttributes(attributeType, inherit).FirstOrDefault();

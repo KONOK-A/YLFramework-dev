@@ -945,7 +945,7 @@ namespace YLFramework.Testing
                 }
                 var locator = Text((JObject)hostManifest["dependencies"], name);
                 var requestedLocator = local ? "file:" + Text(expected, "root").Replace('\\', '/') :
-                    Text(request, "gitRepository") + "?path=/PackageSources/" + name + "#" + Text(request, "gitRevision");
+                    Text(request, "gitRepository") + "?path=/Packages/" + name + "#" + Text(request, "gitRevision");
                 if (locator != requestedLocator || (local && !string.Equals(root, Text(expected, "root"), StringComparison.OrdinalIgnoreCase)))
                 {
                     throw new InvalidOperationException("The actual installed package locator differs from the owned request.");

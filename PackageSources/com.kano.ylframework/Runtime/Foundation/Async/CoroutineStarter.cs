@@ -38,6 +38,9 @@ namespace YLFramework.Async
         /// 启动跨场景协程。非 Play、退出或宿主不可运行时返回 null；正常启动保持 Unity 的同步首步行为。
         /// </summary>
         /// <remarks>返回 null 表示没有可用句柄，不保证迭代器从未执行；同步执行可能已完成或使宿主失效。</remarks>
+        /// <param name="enumerator">交给 Unity 推进的非空迭代器。首步可能在本方法返回前执行。</param>
+        /// <returns>可交给 Stop 的原生协程句柄。未取得有效句柄时返回 null。</returns>
+        /// <exception cref="NullReferenceException">在可运行的宿主上尝试启动 null 迭代器。</exception>
         public static Coroutine Start(IEnumerator enumerator)
         {
             if (!SingletonSessionState.CanRunExecution)
@@ -95,6 +98,7 @@ namespace YLFramework.Async
         /// 幂等停止静态 Start 返回的协程，仅路由到有效的原宿主；无记录、旧会话或已销毁句柄为空操作。
         /// </summary>
         /// <remarks>不创建、查找或借用替代宿主；不停止其他 MonoBehaviour 或实例 StartCoroutine 拥有的工作。</remarks>
+        /// <param name="coroutine">由本类 Start 返回的句柄。传入 null 或无法找到原宿主时忽略。</param>
         public static void Stop(Coroutine coroutine)
         {
             if (coroutine == null || !_owners.TryGetValue(coroutine, out var host))

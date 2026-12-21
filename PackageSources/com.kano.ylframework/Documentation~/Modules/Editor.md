@@ -42,7 +42,8 @@
 - 区分只读查询和显式修改；只修改明确选择或拥有的资产，按操作使用 `SerializedObject` / `SerializedProperty`、Undo 与 Prefab 保存机制。方法名或 getter 形式不是无副作用保证。
 - 配置定义与运行实例分开。外部引用只解除关联，不因其出现在列表里就删除外部文件。
 - 使用工程的配置数据位于 `Assets/YLFrameworkData` 等明确所有者根，不是 UPM 包输入。安装、更新或移除包不覆盖或删除这些数据。
-- `EditorAssetTool` 提供资源预览桥，解析器由 Resource Editor 安装；公共 Editor 层不主动初始化 Runtime 或硬编码 Resource 实现。
+- 配置图标时，填写 Project ID 和项目内路径，例如 `inventory` 和 `icons/star`。`EditorAssetTool` 默认在工程已有的 Addressables 设置中按 `inventory/icons/star` 精确匹配主资产，区分大小写。设置缺失、地址未找到或对应多个资产时，控件显示替代图标，悬停可查看原因。预览不启动资源服务，也不代表资产已发布到 Catalog。
+- 默认解析器由 Resource 编辑器安装，不覆盖已有的 `EditorAssetTool.PreviewResolver`。临时替换时保存并恢复原委托，显式清空会停用预览解析。
 - 剪贴板与序列化属性扩展的限制见 [Attributes](Attributes.md#编辑器剪贴板)，不要直接覆盖共享资源来实现预览。
 
 `ProjectSettingsScriptableObject<T>.Instance` 在设置缺失时会创建默认实例并保存。Gameplay 的 `BuffSystemSettings.AllEffectDatas` 读取也可能清理失效项、扫描 EffectData 并保存。因此做只读统计前应先核实调用的真实副作用和资产路径。

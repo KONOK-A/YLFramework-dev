@@ -51,6 +51,7 @@ namespace YLFramework.Editor.Mission
             }
         }
 
+        /// <summary>在普通资产 Inspector 中只读显示任务定义。请在任务配置窗口编辑。</summary>
         public override void OnInspectorGUI() => DomainInspectorFields.DrawReadOnly(serializedObject);
 
         internal void OnInspectorGUI(MissionConfigData data, ConfigsWindow window, MissionsConfig missionsConfig)

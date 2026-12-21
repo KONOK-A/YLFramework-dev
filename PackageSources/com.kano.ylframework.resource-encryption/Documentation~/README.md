@@ -1,6 +1,6 @@
 # 资源加密使用手册
 
-> [包入口](../README.md) · 源码仓库：[主包安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md#选装远端资源加密) · [主包资源交付](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/Resource/Delivery.md)
+> [包入口](../README.md) · [主包安装指南](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Installation.md#选装远端资源加密) · [主包资源交付](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/Resource/Delivery.md)
 
 本包为多个 Addressables 组交付加密 Bundle。密文可以随 Player 安装，也可以放到不可变 HTTPS 发布目录。应用可使用固定交付，也可接入主包的签名内容更新与重启回滚。Catalog 保持可读，普通组使用官方 Provider。能控制客户端的人仍可取得解密能力。
 
@@ -150,4 +150,4 @@ foreach (var issue in report.Issues)
 
 ## 原生后端与来源
 
-只使用本包提供的 Win64 原生后端；同名替换文件并不等同于受验证制品。后端身份见 [NativeBackend.json](NativeBackend.json)，第三方许可见 [Tink](Tink-LICENSE.txt)、[BoringSSL](BoringSSL-LICENSE.txt) 和 [Abseil](Abseil-LICENSE.txt)。上方跨包链接指向源码仓库当前文档，不要求 UPM 包目录相邻。
+只使用本包提供的 Win64 原生后端；同名替换文件并不等同于受验证制品。后端身份见 [NativeBackend.json](NativeBackend.json)，第三方许可见 [Tink](Tink-LICENSE.txt)、[BoringSSL](BoringSSL-LICENSE.txt) 和 [Abseil](Abseil-LICENSE.txt)。上方跨包链接指向其他包的对应手册，不要求 UPM 包目录相邻。

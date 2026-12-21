@@ -5,14 +5,11 @@ using YLFramework.Events;
 
 namespace YLFramework.Update
 {
-    /// <summary>
-    /// 公共 Unity 三相位消息桥。仅主线程使用，有效 Play 注册惰性创建独立 DDOL 宿主。
-    /// 各相位按注册顺序通知，异常继续并统一报告；不承诺与其他 MonoBehaviour 的执行全序。
-    /// </summary>
+    /// <summary>在 Unity 主线程订阅 Update、FixedUpdate 和 LateUpdate，首次有效注册时创建常驻宿主。</summary>
     /// <remarks>
-    /// 每次注册均为独立身份。普通退订保留在途快照，领域结束仍需自己的存活/轮次检查。
-    /// 空闲宿主保留到会话结束；外部销毁会结束全部旧订阅，后续新注册不会恢复旧工作。
-    /// 不应由业务停用或销毁宿主，不提供公共 Tick、Clear 或 Shutdown。
+    /// 每次注册都返回独立句柄。同一阶段按注册顺序通知，有异常时继续执行并统一记录。与其他 MonoBehaviour 的执行顺序未指定。
+    /// <para>普通退订不会撤销已经进入本轮分发快照的回调。业务对象若能在回调期间退出，应在使用前确认它仍然有效。</para>
+    /// <para>没有订阅时宿主仍会保留到会话结束。请勿停用或销毁它，宿主被销毁后重新注册也不会恢复旧订阅。</para>
     /// </remarks>
     public sealed class UpdateManager : MonoBehaviour
     {
@@ -43,16 +40,24 @@ namespace YLFramework.Update
             phase == Phase.FixedUpdate ? _fixedUpdate : _lateUpdate;
 
         /// <summary>注册 Update，无效输入或退出期间返回空句柄，不创建宿主。</summary>
+        /// <param name="action">每帧在该相位同步调用的监听。传入 null 不创建宿主。</param>
+        /// <returns>只注销本次注册的句柄，由订阅者在退出时注销。空回调或执行会话不可用时返回空句柄。</returns>
         public static IUnregister AddUpdateEvent(Action action) => Register(action, Phase.Update);
-        /// <summary>注册 FixedUpdate，每次调用返回独立的精确注销身份。</summary>
+        /// <summary>订阅 FixedUpdate。重复注册同一委托时，每次都可单独注销。</summary>
+        /// <param name="action">每个固定时间步同步调用的监听，同一渲染帧内可能执行多次。</param>
+        /// <returns>只注销本次注册的句柄。空回调或执行会话不可用时返回可安全注销的空句柄。</returns>
         public static IUnregister AddFixedUpdateEvent(Action action) => Register(action, Phase.FixedUpdate);
         /// <summary>注册 LateUpdate，保持相位内注册顺序。</summary>
+        /// <inheritdoc cref="AddUpdateEvent"/>
         public static IUnregister AddLateUpdateEvent(Action action) => Register(action, Phase.LateUpdate);
-        /// <summary>移除最后相等的普通委托子序列；仅访问既有宿主。</summary>
+        /// <summary>移除最后一组与指定委托连续匹配的 Update 回调，不创建宿主。</summary>
+        /// <param name="action">要移除的回调。传入 null、没有有效宿主或未匹配时忽略。</param>
         public static void RemoveUpdateEvent(Action action) => Unregister(action, Phase.Update);
-        /// <summary>移除最后相等的 FixedUpdate 委托子序列，不创建宿主。</summary>
+        /// <summary>移除最后一组与指定委托连续匹配的 FixedUpdate 回调，不创建宿主。</summary>
+        /// <inheritdoc cref="RemoveUpdateEvent"/>
         public static void RemoveFixedUpdateEvent(Action action) => Unregister(action, Phase.FixedUpdate);
-        /// <summary>移除最后相等的 LateUpdate 委托子序列，不创建宿主。</summary>
+        /// <summary>移除最后一组与指定委托连续匹配的 LateUpdate 回调，不创建宿主。</summary>
+        /// <inheritdoc cref="RemoveUpdateEvent"/>
         public static void RemoveLateUpdateEvent(Action action) => Unregister(action, Phase.LateUpdate);
 
         /// <summary>通过执行门禁后按需创建宿主并注册；首次注册失败时回收本次新建的宿主。</summary>
@@ -127,11 +132,8 @@ namespace YLFramework.Update
             }
         }
 
-        /// <summary>将 Unity 的 Update 消息交给对应通道。</summary>
         private void Update() => Dispatch(_update);
-        /// <summary>将 Unity 的 FixedUpdate 消息交给对应通道。</summary>
         private void FixedUpdate() => Dispatch(_fixedUpdate);
-        /// <summary>将 Unity 的 LateUpdate 消息交给对应通道。</summary>
         private void LateUpdate() => Dispatch(_lateUpdate);
         /// <summary>在宿主身份与门禁有效时同步派发当前相位，采用继续通知策略并在边界统一记录异常。</summary>
         private void Dispatch(EventChannel channel)

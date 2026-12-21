@@ -63,6 +63,7 @@ namespace YLFramework.Editor.Resource
             AddBuiltInKeys(settings, beforeLabels, beforeKeys);
             AddBuiltInKeys(settings, afterLabels, afterKeys);
 #endif
+            // 只阻止本批新引入的冲突。用键和双方归属比较，避免同名键换了冲突对象却被当作旧问题。
             var existing = new HashSet<(string Key, string First, string Second, bool BuiltIn)>();
             foreach (var conflict in FindConflicts(beforeKeys))
             {
@@ -117,6 +118,7 @@ namespace YLFramework.Editor.Resource
                         Publish(entry, home);
                     }
                 }
+                // 显式条目优先。其余文件按最近的已登记父文件夹推导地址，删除显式登记也可能重新暴露继承来的键。
                 foreach (var asset in folderAssets.Values)
                 {
                     if (!explicitEntries.ContainsKey(asset.Guid) && FindFolder(asset.Path, folders) is EntryState folder)
@@ -229,6 +231,7 @@ namespace YLFramework.Editor.Resource
                 {
                     continue;
                 }
+                // 标签和文件夹键允许共享。只从独占键出发检查冲突，两个独占键之间只需比较一次。
                 for (var i = 0; i < matches.Count; i++)
                 {
                     var single = matches[i];

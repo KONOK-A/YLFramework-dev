@@ -20,9 +20,7 @@ namespace YLFramework.Buff
     /// <summary>决定同一宿主再次添加相同 Buff ID 时如何处理已有实例。</summary>
     public enum BuffMode
     {
-        /// <summary>
-        /// 添加新实例前移除该宿主已有的同 ID 实例，不在旧实例上刷新时间。
-        /// </summary>
+        /// <summary>宿主与候选实例都允许添加后，先移除已有的同 ID 实例，再挂接新实例。后续失败不恢复旧实例。</summary>
         [Tooltip("先移除该宿主已有的同 ID 实例，再添加新实例。")]
         [InspectorName("Single（替换已有实例）")]
         Single,
@@ -71,7 +69,7 @@ namespace YLFramework.Buff
         [Tooltip("持续时间(如果小于等于0,认为该Buff长期存在!)")]
         [Header("持续时间(如果小于等于0,认为该Buff长期存在!)")]
         public float duration;
-        /// <summary>同宿主、同 ID Buff 的实例共存策略。</summary>
+        /// <summary>同宿主、同 ID Buff 的实例共存策略。新定义默认允许叠加。</summary>
         [Tooltip("再次为同一宿主添加相同 ID 的 Buff 时，Single 替换已有实例，Additive 保留各自独立计时的实例。")]
         [Header("同 ID Buff 处理")]
         public BuffMode mode = BuffMode.Additive;

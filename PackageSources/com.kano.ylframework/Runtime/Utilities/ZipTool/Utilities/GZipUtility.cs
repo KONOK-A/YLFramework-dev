@@ -4,20 +4,16 @@ using YLFramework.Utilities.ZipTool.GZip;
 
 namespace YLFramework.Compression
 {
-    /// <summary>
-    /// GZip 压缩/解压工具（无 Unity 依赖），基于模块内置的 SharpZipLib GZip 流实现。
-    /// 支持 0 字节数据（空输入压缩为合法 gzip，解压回 0 字节）；永不 Dispose 调用方传入的流；
-    /// 截断或损坏的输入会抛出异常（GZipException / EndOfStreamException），不做静默容错；
-    /// 例外：完整数据块之后的合法多块（concatenated gzip）会继续解压，无法解析的尾随数据被静默忽略。
-    /// </summary>
-    /// <remarks>不限制解压后大小；数组重载在内存中保存完整结果，处理不可信的大输入时应由调用方控制读取与输出量。</remarks>
+    /// <summary>使用 GZip 压缩或解压字节数组与流，不接管调用方提供的流。</summary>
+    /// <remarks>解压不限制输出大小。可连续读取多个有效数据块，完整块之后无法解析的尾随数据可能被忽略，不能用来严格校验整段输入。</remarks>
     public static class GZipUtility
     {
         private const int BufferSize = 81920;
 
-        /// <summary>
-        /// 压缩字节数组；data 为 null 抛 <see cref="ArgumentNullException"/>。
-        /// </summary>
+        /// <summary>将全部数据压缩为一个 GZip 数据块。</summary>
+        /// <param name="data">原始数据，允许空数组。</param>
+        /// <returns>包含 GZip 头和尾的压缩结果，空输入也生成有效数据块。</returns>
+        /// <exception cref="ArgumentNullException">数据数组为 null。</exception>
         public static byte[] Compress(byte[] data)
         {
             if (data == null)
@@ -33,11 +29,12 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 解压 GZip 字节数组；data 为 null 抛 <see cref="ArgumentNullException"/>，
-        /// 0 字节输入返回 0 字节，截断 / 损坏输入抛 GZipException / EndOfStreamException
-        /// （完整块之后无法解析的尾随数据会被忽略）。
-        /// </summary>
+        /// <summary>将 GZip 数据完整解压到内存。</summary>
+        /// <param name="data">要解压的字节数组。</param>
+        /// <returns>解压后的全部内容，空输入返回空数组。</returns>
+        /// <exception cref="ArgumentNullException">数据数组为 null。</exception>
+        /// <exception cref="GZipException">GZip 格式或校验信息无效。</exception>
+        /// <exception cref="EndOfStreamException">读取时遇到意外的输入结束。</exception>
         public static byte[] Decompress(byte[] data)
         {
             if (data == null)
@@ -53,10 +50,10 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 从 input 读取数据压缩后写入 output；不关闭也不接管调用方传入的流（调用完成后仍可继续使用）。
-        /// 从流的当前位置开始处理，不重置或清空 output；异常时可能已写出部分数据。
-        /// </summary>
+        /// <summary>从输入流当前位置压缩到输出流，完成后两个流均保留打开状态。</summary>
+        /// <param name="input">提供原始数据的可读流，读取至末尾。</param>
+        /// <param name="output">从当前位置开始写入的流，不清空原内容，失败时可能已部分写入。</param>
+        /// <exception cref="ArgumentNullException">输入流或输出流为 null。</exception>
         public static void Compress(Stream input, Stream output)
         {
             if (input == null)
@@ -75,10 +72,12 @@ namespace YLFramework.Compression
             }
         }
 
-        /// <summary>
-        /// 从 input 读取 GZip 数据解压后写入 output；不关闭也不接管调用方传入的流。
-        /// 从流的当前位置开始处理，不重置或清空 output；异常时可能已写入部分数据，由调用方决定如何清理。
-        /// </summary>
+        /// <summary>从输入流当前位置解压到输出流，不关闭任一流。</summary>
+        /// <param name="input">提供 GZip 数据的可读流，空输入不写出内容。</param>
+        /// <param name="output">从当前位置开始写入的流，不清空原内容，失败时可能已部分写入。</param>
+        /// <exception cref="ArgumentNullException">输入流或输出流为 null。</exception>
+        /// <exception cref="GZipException">GZip 格式或校验信息无效。</exception>
+        /// <exception cref="EndOfStreamException">读取时遇到意外的输入结束。</exception>
         public static void Decompress(Stream input, Stream output)
         {
             if (input == null)

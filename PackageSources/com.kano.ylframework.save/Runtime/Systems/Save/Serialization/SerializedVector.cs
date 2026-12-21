@@ -37,6 +37,7 @@ namespace YLFramework.Save
         /// <summary>
         /// 返回 <c>(x, y, z)</c> 形式的字符串，便于调试输出。
         /// </summary>
+        /// <returns>按当前区域格式输出的三维分量，不作为存档格式。</returns>
         public override string ToString()
         {
             return $"({x}, {y}, {z})";
@@ -44,6 +45,7 @@ namespace YLFramework.Save
 
         /// <summary>从 <see cref="Vector3"/> 隐式转换（逐分量复制）。</summary>
         /// <param name="vector3">要复制分量的 Unity 向量。</param>
+        /// <returns>独立保存三个浮点分量的新对象。</returns>
         public static implicit operator SerializedVector3(Vector3 vector3)
         {
             return new SerializedVector3(vector3.x, vector3.y, vector3.z);
@@ -51,6 +53,8 @@ namespace YLFramework.Save
 
         /// <summary>隐式转换回 <see cref="Vector3"/>（逐分量复制）。</summary>
         /// <param name="vector3">保存三维分量的序列化对象，不能为 null。</param>
+        /// <returns>保留三个浮点分量的 Unity 向量。</returns>
+        /// <exception cref="NullReferenceException">源对象为 null。</exception>
         public static implicit operator Vector3(SerializedVector3 vector3)
         {
             return new Vector3(vector3.x, vector3.y, vector3.z);
@@ -58,6 +62,7 @@ namespace YLFramework.Save
 
         /// <summary>从 <see cref="Vector3Int"/> 隐式转换，各整数分量转为 float 存储。</summary>
         /// <param name="vector3">源整数向量，大整数转入时可能舍入。</param>
+        /// <returns>以浮点数保存三个整数分量的新对象。</returns>
         public static implicit operator SerializedVector3(Vector3Int vector3)
         {
             return new SerializedVector3(vector3.x, vector3.y, vector3.z);
@@ -65,6 +70,8 @@ namespace YLFramework.Save
 
         /// <summary>隐式转换为 <see cref="Vector3Int"/>（<c>(int)</c> 截断取整，非整数分量丢失小数）。</summary>
         /// <param name="vector3">保存三维分量的序列化对象，不能为 null。</param>
+        /// <returns>在整数可表示范围内逐分量向零截断的向量。</returns>
+        /// <exception cref="NullReferenceException">源对象为 null。</exception>
         public static implicit operator Vector3Int(SerializedVector3 vector3)
         {
             return new Vector3Int((int)vector3.x, (int)vector3.y, (int)vector3.z);
@@ -101,6 +108,7 @@ namespace YLFramework.Save
         /// <summary>
         /// 返回 <c>(x,y)</c> 形式的字符串，便于调试输出。
         /// </summary>
+        /// <returns>按当前区域格式输出的二维分量，不作为存档格式。</returns>
         public override string ToString()
         {
             return $"({x},{y})";
@@ -108,6 +116,7 @@ namespace YLFramework.Save
 
         /// <summary>从 <see cref="Vector2"/> 隐式转换（逐分量复制）。</summary>
         /// <param name="vector2">要复制分量的 Unity 向量。</param>
+        /// <returns>保留两个浮点分量的序列化值。</returns>
         public static implicit operator SerializedVector2(Vector2 vector2)
         {
             return new SerializedVector2(vector2.x, vector2.y);
@@ -115,6 +124,7 @@ namespace YLFramework.Save
 
         /// <summary>隐式转换回 <see cref="Vector2"/>（逐分量复制）。</summary>
         /// <param name="vector2">保存二维分量的序列化值。</param>
+        /// <returns>由两个存档分量还原的 Unity 向量。</returns>
         public static implicit operator Vector2(SerializedVector2 vector2)
         {
             return new Vector2(vector2.x, vector2.y);
@@ -122,6 +132,7 @@ namespace YLFramework.Save
 
         /// <summary>从 <see cref="Vector2Int"/> 隐式转换，各整数分量转为 float 存储。</summary>
         /// <param name="vector2">源整数向量，大整数转入时可能舍入。</param>
+        /// <returns>以浮点数保存两个整数分量的序列化值。</returns>
         public static implicit operator SerializedVector2(Vector2Int vector2)
         {
             return new SerializedVector2(vector2.x, vector2.y);
@@ -129,6 +140,7 @@ namespace YLFramework.Save
 
         /// <summary>隐式转换为 <see cref="Vector2Int"/>（<c>(int)</c> 截断取整，非整数分量丢失小数）。</summary>
         /// <param name="vector2">保存二维分量的序列化值。</param>
+        /// <returns>在整数可表示范围内逐分量向零截断的向量。</returns>
         public static implicit operator Vector2Int(SerializedVector2 vector2)
         {
             return new Vector2Int((int)vector2.x, (int)vector2.y);
@@ -142,8 +154,9 @@ namespace YLFramework.Save
     public static class SerializedVectorExtensions
     {
         /// <summary>将 <see cref="SerializedVector3"/> 转换回 <see cref="Vector3"/>。</summary>
-        /// <param name="sv3">源向量。</param>
+        /// <param name="sv3">保存三维分量的非空对象。</param>
         /// <returns>等值的 <see cref="Vector3"/>。</returns>
+        /// <exception cref="NullReferenceException">源对象为 null。</exception>
         public static Vector3 ConvertToVector3(this SerializedVector3 sv3)
         {
             return new Vector3(sv3.x, sv3.y, sv3.z);
@@ -158,17 +171,15 @@ namespace YLFramework.Save
         }
 
         /// <summary>将 <see cref="SerializedVector3"/> 转换为 <see cref="Vector3Int"/>（<c>(int)</c> 截断取整）。</summary>
-        /// <param name="sv3">源向量。</param>
+        /// <param name="sv3">保存三维分量的非空对象。</param>
         /// <returns>截断取整后的 <see cref="Vector3Int"/>。</returns>
+        /// <exception cref="NullReferenceException">源对象为 null。</exception>
         public static Vector3Int ConvertToVector3Int(this SerializedVector3 sv3)
         {
             return new Vector3Int((int)sv3.x, (int)sv3.y, (int)sv3.z);
         }
 
-        /// <summary>
-        /// 将 <see cref="Vector3Int"/> 转换为 <see cref="SerializedVector3"/>。
-        /// 注意：方法名中的 S 表示“序列化替身”，此处替身类型为 <see cref="SerializedVector3"/>（而非不存在的 SerializedVector3Int）。
-        /// </summary>
+        /// <summary>将三维整数向量保存为使用浮点分量的 <see cref="SerializedVector3"/>。</summary>
         /// <param name="v3">源向量。</param>
         /// <returns>逐分量转为 float 后的 <see cref="SerializedVector3"/>，大整数可能损失精度。</returns>
         public static SerializedVector3 ConvertToSVector3Int(this Vector3Int v3)
@@ -176,10 +187,7 @@ namespace YLFramework.Save
             return new SerializedVector3(v3.x, v3.y, v3.z);
         }
 
-        /// <summary>
-        /// 将 <see cref="SerializedVector2"/> 转换回 <see cref="Vector2"/>。
-        /// 注意：本重载方向为 SerializedVector2 → Vector2，与同名重载 <see cref="ConvertToSVector2(Vector2)"/> 的命名方向相反。
-        /// </summary>
+        /// <summary>从序列化值还原 Unity 二维向量。反向转换使用同名重载 <see cref="ConvertToSVector2(Vector2)"/>。</summary>
         /// <param name="sv2">源向量。</param>
         /// <returns>等值的 <see cref="Vector2"/>。</returns>
         public static Vector2 ConvertToSVector2(this SerializedVector2 sv2)

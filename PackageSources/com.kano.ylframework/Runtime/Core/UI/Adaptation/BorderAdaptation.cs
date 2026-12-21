@@ -6,9 +6,9 @@ namespace YLFramework.Core
     /// <summary>水平边距对应的贴边方向，用于决定 anchoredPosition.x 的符号。</summary>
     public enum BorderType
     {
-        /// <summary>左侧边距向右为正。</summary>
+        /// <summary>左侧使用插值得到的偏移值，正值向右。</summary>
         Left,
-        /// <summary>右侧边距向左为负。</summary>
+        /// <summary>右侧使用偏移值的相反数，正偏移向左。</summary>
         Right
     }
 
@@ -18,21 +18,12 @@ namespace YLFramework.Core
     [DisallowMultipleComponent]
     public class BorderAdaptation : MonoBehaviour
     {
-        /// <summary>
-        /// 边界类型
-        /// </summary>
         [SerializeField]
         private BorderType borderType = BorderType.Right;
 
-        /// <summary>
-        /// 最小偏移
-        /// </summary>
         [SerializeField]
         private float minOffset = 0;
 
-        /// <summary>
-        /// 最大偏移
-        /// </summary>
         [SerializeField]
         private float maxOffset = 100;
 
@@ -43,7 +34,8 @@ namespace YLFramework.Core
         private RectTransform _rect;
         private string _lastError;
 
-        /// <summary>刷新水平边距，保留 Y；非法配置或尺寸报告一次错误并返回 false。</summary>
+        /// <summary>按父 Canvas 宽高比插值水平边距，超出区间取端点。找不到 Canvas 时按屏幕宽高比计算。</summary>
+        /// <returns>成功更新水平位置时为 true。依赖缺失、尺寸或配置无效时保留原位置并返回 false。</returns>
         public bool Refresh()
         {
             if (!_rect)
@@ -98,13 +90,10 @@ namespace YLFramework.Core
         /// <summary>检查宽高比或偏移能否参与插值，排除 NaN 与无限值。</summary>
         private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
-        /// <summary>首次运行时补做边距刷新，读取当时可用的 Canvas 或屏幕尺寸。</summary>
         private void Start() => Refresh();
-        /// <summary>启用后立即应用当前边距配置。</summary>
         private void OnEnable() => Refresh();
         /// <summary>每帧跟随 Canvas 或屏幕宽高比变化刷新水平位置。</summary>
         private void LateUpdate() => Refresh();
-        /// <summary>启用期间换父级时重新选择用于宽高比计算的 Canvas。</summary>
         private void OnTransformParentChanged()
         {
             if (isActiveAndEnabled)

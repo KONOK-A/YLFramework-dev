@@ -10,6 +10,7 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 | --- | --- |
 | 将框架接入自己的工程 | [安装指南](Installation.md) → [快速开始](QuickStart.md) |
 | 使用事件、池、计时等轻量工具 | 下方“基础机制”，无需先启动整个框架 |
+| 组织业务，注册 Model 和 Controller | [Module 与 MVC](Modules/UI.md#module-与-mvc) · [Core 职责分工](Architecture.md#core-职责归口) |
 | 打开第一个窗口 | [UI 快速入门](Modules/UI.md#打开第一个窗口) · [Basic Panels 可运行样例](../Samples~/BasicPanels/README.md) |
 | 加载资源、场景及命名音频 | [Resource](Modules/Resource.md) → [Audio 资源](Modules/Audio/Resources.md) |
 | 选择独立能力包 | 下方“选装能力”，完整手册随所属包提供 |
@@ -50,7 +51,7 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 
 | 能力 | 文档 |
 | --- | --- |
-| Module / MVC、View / Panel、UI 根与输入 | [UI](Modules/UI.md) |
+| 业务模块、视图与窗口 | [Module 与 MVC](Modules/UI.md#module-与-mvc) · [View 与 Panel](Modules/UI.md#打开与配置) · [输入边界](Modules/UI.md#输入边界) |
 | 资产、实例、场景与图片加载 | [Resource 接入](Modules/Resource.md) |
 | 配置、图集、工作台与代码生成 | [Resource 作者工具](Modules/Resource/Authoring.md) |
 | 官方内容交付、启动更新与可选的远端 Bundle 加密 | [Resource 交付](Modules/Resource/Delivery.md) |
@@ -76,7 +77,7 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 
 ## 选装能力
 
-各能力包均有随包 `README.md`。标示为源码仓库的链接指向主线文档。完整说明不依赖 UPM 缓存目录之间的相对位置。
+各能力包均有随包 `README.md`。安装后从对应包的 `Documentation~` 目录打开手册。
 
 | 能力包 | 用途与完整手册 |
 | --- | --- |
@@ -97,6 +98,6 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 ## 阅读与使用约定
 
 - 每个模块说明自己的初始化、线程、取消和释放责任。`YLFrameworkRoot` 是常驻宿主与默认 UI 入口，不会自动启动所有系统。
-- 同包文档使用相对链接；标示为源码仓库的跨包链接展示当前主线内容，不代表未来某个安装版本的固定快照。
+- 跨包资料按包 ID 定位。需要离线跨包跳转时，请打开完整产品目录的文档中心。
 - `Documentation~` 不进入 AssetDatabase，请按实际包磁盘路径打开；Editor 的 `YLFramework/帮助` 提供模块指南与可取得的 API/XML 索引，详见 [Help](Modules/Help.md)。
-- 来源与许可见 [LICENSE](../LICENSE.md)。[测试工具](https://github.com/KONOK-A/YLFramework-dev/blob/main/Tools/Testing/README.md)位于源码仓库，不随产品包安装。
+- 来源与许可见 [LICENSE](../LICENSE.md)。

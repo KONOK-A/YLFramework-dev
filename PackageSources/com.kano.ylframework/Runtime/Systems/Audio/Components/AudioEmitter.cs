@@ -5,8 +5,8 @@ using UnityEngine.Events;
 
 namespace YLFramework.Audio
 {
-    /// <summary>序列化的音效所有者：从候选 Clip 中选取一个（均匀或加权随机）并通过 AudioKit 播放。</summary>
-    /// <remarks>组件停用时，循环和跟随播放的请求会被停止，2D 与固定位置的 one-shot 继续播放。选曲与校验会在替换自有循环播放之前完成。</remarks>
+    /// <summary>从配置的 Clip 中均匀或加权抽选一个音效，按指定空间模式通过 AudioKit 播放。</summary>
+    /// <remarks>停用组件会停止循环或跟随播放。2D 和固定位置的单次音效仍可继续，调用方须保持 Clip 可用。</remarks>
     public class AudioEmitter : MonoBehaviour
     {
         /// <summary>每次播放的声音在空间中的定位方式。</summary>
@@ -50,6 +50,7 @@ namespace YLFramework.Audio
         [SerializeField] private UnityEvent onStarted = new UnityEvent();
 
         /// <summary>每次音效接纳并启动、原句柄纳入本组件追踪后通知一次；允许同步停止或停用组件。</summary>
+        /// <remarks>监听者可同步停止或停用组件，抛错会停止本次播放。动态监听者退出时请用 RemoveListener 移除自己的回调。</remarks>
         public UnityEvent Started => onStarted;
 
         /// <summary>本组件追踪的一次播放身份及停用时是否应停止的责任。</summary>
@@ -74,6 +75,7 @@ namespace YLFramework.Audio
         }
 
         /// <summary>按该组件的配置选曲并播放。选曲与校验会在替换自有循环播放之前完成。</summary>
+        /// <exception cref="ArgumentException">位置、抽选权重或播放选项无效。</exception>
         public void Play()
         {
             var options = AudioPlaybackOptions.Defaults;
@@ -191,7 +193,6 @@ namespace YLFramework.Audio
         /// <summary>停用时只停止循环和跟随请求，清理失效追踪，允许固定位置和 2D 单次音效继续。</summary>
         private void OnDisable()
         {
-            // UI 与固定位置单次音效允许比触发对象活得更久，不随该组件停用而截断。
             for (var i = _playbacks.Count - 1; i >= 0; i--)
             {
                 var playback = _playbacks[i];

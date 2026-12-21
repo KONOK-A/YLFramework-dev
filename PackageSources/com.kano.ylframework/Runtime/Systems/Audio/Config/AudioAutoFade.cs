@@ -12,7 +12,7 @@ namespace YLFramework.Audio
         /// <summary>自然结束前淡出占用的 Clip 秒数；循环播放时必须为零。</summary>
         public float FadeOutSeconds;
 
-        /// <summary>保存自动淡变时长；播放入口会在改变旧请求前校验配置。</summary>
+        /// <summary>保存自动淡变时长。构造时只记录数值，播放入口结合循环设置和 Clip 采样信息校验。</summary>
         /// <param name="fadeInSeconds">开头淡入的有限非负 Clip 秒数。</param>
         /// <param name="fadeOutSeconds">结尾淡出的有限非负 Clip 秒数；循环播放时为零。</param>
         public AudioAutoFade(float fadeInSeconds, float fadeOutSeconds)

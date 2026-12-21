@@ -28,6 +28,7 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <param name="root">已保存的 YL DataAssets 主资产根。</param>
         /// <param name="path">待读取的 .xlsx 工作簿路径。</param>
         /// <returns>包含诊断的一次性计划；根校验失败也以计划错误返回，不立即写入资产。</returns>
+        /// <remarks>预览不写入根，调用方须提交、取消或释放计划。确认后删除工作簿缺少的旧条目，新条目写入根 GUID 目录，应用后清除根的查询缓存。</remarks>
         public static ExcelImportPlan PreviewImport(ScriptableObjectConfigs root, string path)
         {
             ExcelImportPlan plan = null;
@@ -71,6 +72,9 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <param name="root">绑定类型和条目所有权均有效的已保存 DataAssets 主资产根。</param>
         /// <param name="path">父目录已存在的 .xlsx 输出路径，将替换整个工作簿。</param>
         /// <remarks>最近路径保存在编辑器偏好中，不序列化进运行时配置资产。</remarks>
+        /// <exception cref="InvalidOperationException">根无效、类型绑定失效、条目校验不通过或条目归属不符。</exception>
+        /// <exception cref="FormatException">输出扩展名不符或引用无法按要求导出。</exception>
+        /// <exception cref="System.IO.DirectoryNotFoundException">输出目录不存在。</exception>
         public static void Export(ScriptableObjectConfigs root, string path)
         {
             var type = RequireValidRoot(root);
@@ -99,6 +103,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     return row;
                 }
 
+                // 引用规范化可能改写字段，只在副本上执行，避免导出改变原始配置。
                 var copy = UnityEngine.Object.Instantiate(row);
                 copies.Add(copy);
                 copy.hideFlags = HideFlags.HideAndDontSave;

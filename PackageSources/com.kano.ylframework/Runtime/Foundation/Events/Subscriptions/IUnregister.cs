@@ -10,7 +10,7 @@ namespace YLFramework.Events
     public interface IUnregister
     {
         /// <summary>
-        /// 执行注销。重复调用应为安全空操作。
+        /// 解除对应的订阅。通常可重复调用，采用严格模式的 <see cref="CallbackUnregister"/> 在成功后不可再次调用。
         /// </summary>
         void Unregister();
     }
@@ -39,7 +39,7 @@ namespace YLFramework.Events
         /// <summary>
         /// 使用自定义注销回调创建句柄。
         /// </summary>
-        /// <param name="onUnregister">注销时执行的回调。</param>
+        /// <param name="onUnregister">注销时执行的回调。传入 null 时注销为空操作。</param>
         public CustomUnregister(Action onUnregister)
         {
             _state = new CallbackState(onUnregister, CallbackReleaseMode.AfterSuccess);

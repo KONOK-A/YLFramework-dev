@@ -3,18 +3,15 @@ using UnityEngine;
 
 namespace YLFramework.Singletons
 {
-    /// <summary>
-    /// 加载并缓存 ScriptableObject 单例资产，不克隆加载结果。
-    /// 默认按类型名从 Resources 加载资产，可通过 InstanceWithLoader 替换加载方式。
-    /// InstanceWithLoader 属于单次 Play Session 的运行期配置，进入 Play 时会恢复为默认加载方式。
-    /// </summary>
+    /// <summary>加载并缓存同一份 ScriptableObject 资产，使用时请留意修改会作用于原资产。</summary>
     /// <typeparam name="T">要加载并缓存的 ScriptableObject 资产类型。</typeparam>
+    /// <remarks>默认按类型名从 Resources 加载。可用 <see cref="InstanceWithLoader"/> 替换加载器，进入下一次 Play 时恢复默认配置。</remarks>
     public class ScriptableSingletonProperty<T> where T : ScriptableObject
     {
         private static readonly Func<string, T> _defaultLoader = Resources.Load<T>;
 
         /// <summary>
-        /// 资产加载方式，可替换（例如接入 ResService）
+        /// 按类型名获得资产，已有缓存时不调用。使用自定义加载器取得的资产由调用方管理。
         /// </summary>
         public static Func<string, T> ScriptableLoader = _defaultLoader;
 
@@ -32,7 +29,7 @@ namespace YLFramework.Singletons
         /// <summary>
         /// 临时替换资产加载方式并返回实例：配置仅对本次 Play 会话有效，进入下一次 Play 会恢复默认 Resources 加载。
         /// </summary>
-        /// <param name="loader">资产加载委托，参数为类型名；为 null 时本次加载会失败并输出一次警告。</param>
+        /// <param name="loader">以类型名取得资产的委托。没有缓存且委托为 null 时加载失败。</param>
         /// <returns>已有缓存或本次加载的资产；加载器返回 null 时警告一次，抛出的异常不拦截。</returns>
         public static T InstanceWithLoader(Func<string, T> loader)
         {
@@ -40,11 +37,8 @@ namespace YLFramework.Singletons
             return Instance;
         }
 
-        /// <summary>
-        /// 单例资产；首次访问时按 <see cref="ScriptableLoader"/> 加载（默认按类型名从 Resources 加载）。
-        /// 加载器返回 null 时输出一次警告（重复访问只警告一次），稍后可重试；加载器异常直接传播。
-        /// 加载器内部重入 Instance 时不会递归加载。
-        /// </summary>
+        /// <summary>单例资产。无有效缓存时调用 <see cref="ScriptableLoader"/> 加载，加载器返回 null 时可稍后重试。</summary>
+        /// <remarks>连续加载失败只警告一次，加载器抛出的异常直接传播。加载期间重入访问只读当前缓存，不会递归加载。</remarks>
         public static T Instance
         {
             get
@@ -84,6 +78,8 @@ namespace YLFramework.Singletons
         /// <summary>
         /// 尝试获取已经持有的单例实例（不会触发加载）
         /// </summary>
+        /// <param name="instance">当前缓存引用。返回 false 时可能为空或指向 Unity 已销毁的对象。</param>
+        /// <returns>缓存引用按 Unity 对象规则仍有效时返回 true。</returns>
         public static bool TryGetInstance(out T instance)
         {
             instance = _instance;
@@ -92,7 +88,7 @@ namespace YLFramework.Singletons
 
         /// <summary>
         /// 释放单例，下次访问 Instance 会重新加载。
-        /// 仅当资产由默认 Resources 加载方式载入时才卸载资产，自定义 Loader 载入的资产由调用方自行管理。
+        /// 仅通过内置默认委托加载的资产会被卸载。自定义委托即使也使用 Resources，仍由调用方管理资产。
         /// </summary>
         public static void Dispose()
         {

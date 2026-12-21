@@ -6,15 +6,15 @@ namespace YLFramework.Editor.Common
     /// <summary>提供可拖动分隔线的左右分栏窗口框架，派生窗口分别绘制两侧内容。</summary>
     public class SplitWindow : EditorWindow
     {
-        const int PanePadding = 1; // 内边距
+        const int PanePadding = 1;
 
         /// <summary>随窗口序列化的左栏宽度比例，拖动时限制在 0.1 至 0.8 之间。</summary>
         [SerializeField]
         protected float horizontalSplitPercent = 0.3f;
 
-        private Rect _horizontalSplitRect;       // 水平分割的矩形
+        private Rect _horizontalSplitRect;
 
-        private bool _isResizingHorizontal;      // 是不是正在调整 水平的比例
+        private bool _isResizingHorizontal;
 
         /// <summary>是否在左右内容区域外绘制边框。</summary>
         protected bool ShowBorder = false;
@@ -67,7 +67,8 @@ namespace YLFramework.Editor.Common
             }
         }
 
-        /// <summary>处理分栏布局及拖动，调用两侧绘制钩子并按需绘制边框。</summary>
+        /// <summary>处理分隔线拖动，依次绘制左栏、右栏和可选边框。</summary>
+        /// <remarks>要保留默认布局，重写时调用基类一次，或只重写两侧的绘制钩子。完全接管布局时自行分配两侧区域。</remarks>
         protected virtual void OnGUI()
         {
             // 仅接受紧随 Layout 的 Repaint，避免在本窗口尚无对应布局时进入内容绘制。
@@ -104,13 +105,13 @@ namespace YLFramework.Editor.Common
             Handles.color = origin;
         }
 
-        /// <summary>绘制左侧内容，默认留空供派生窗口实现。</summary>
+        /// <summary>默认布局先调用此钩子绘制左栏。基类留空，重写时无需调用基类。</summary>
         /// <param name="rect">窗口坐标系内分配给左栏的区域。</param>
         protected virtual void DrawGuiLeft(Rect rect)
         {
         }
 
-        /// <summary>绘制右侧内容，默认留空供派生窗口实现。</summary>
+        /// <summary>默认布局在左栏之后调用此钩子绘制右栏。基类留空，重写时无需调用基类。</summary>
         /// <param name="rect">窗口坐标系内分配给右栏的区域。</param>
         protected virtual void DrawGuiRight(Rect rect)
         {

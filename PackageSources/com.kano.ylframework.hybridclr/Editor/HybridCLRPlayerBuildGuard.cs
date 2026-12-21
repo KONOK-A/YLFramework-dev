@@ -34,6 +34,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
 
         /// <summary>仅在显式作用域内复核环境、目标、构建模式与设置指纹，普通构建无操作。</summary>
         /// <param name="report">Unity 当前构建报告；无显式配置时不读取。</param>
+        /// <exception cref="BuildFailedException">构建期间配置被卸载，或目标、构建选项和原生设置与显式上下文不一致。</exception>
         public void OnPreprocessBuild(BuildReport report)
         {
             if (!_isActive)

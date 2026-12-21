@@ -10,11 +10,13 @@ namespace YLFramework.Editor.Buff
     {
         private readonly DomainRootInspectorGUI _inspector = new DomainRootInspectorGUI();
 
+        /// <summary>绘制根资产的显示名称、数据类型绑定和条目引用，提供专用窗口入口。</summary>
         public override void OnInspectorGUI() =>
             _inspector.Draw<BuffsConfig>(serializedObject, typeof(BuffConfigData), nameof(BuffsConfig.buffs),
                 OpenBuffsConfig, showReferences: true);
 
         /// <summary>打开配置窗口并切换到指定的源配表。</summary>
+        /// <param name="buffsConfig">要编辑的配表。传入空引用时不打开窗口。</param>
         public static void OpenBuffsConfig(BuffsConfig buffsConfig)
         {
             if (buffsConfig == null)
@@ -26,9 +28,11 @@ namespace YLFramework.Editor.Buff
         }
 
         /// <summary>解析资产 GUID 并在 Unity 中请求打开该资产。</summary>
+        /// <param name="guid">目标资产的 GUID。没有对应路径时不执行打开操作。</param>
         public static void OpenAsset(string guid) => DomainRootInspectorGUI.OpenAsset(guid);
 
         /// <summary>按 GUID 选中资产并在 Project 中高亮。</summary>
+        /// <param name="guid">要在 Project 中选中的资产 GUID。无法解析路径时保留当前选择。</param>
         public static void SelectAsset(string guid) => DomainRootInspectorGUI.SelectAsset(guid);
     }
 }

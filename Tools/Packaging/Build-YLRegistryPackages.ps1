@@ -9,6 +9,8 @@ param(
 
 . (Join-Path $PSScriptRoot '../Testing/Common/Packages.ps1')
 
+. (Join-Path $PSScriptRoot 'Product/Links.ps1')
+
 function Get-YLRegistryPackageIds {
     param([Collections.IDictionary] $Catalog = (Read-YLPackageCatalog))
     return @($Catalog['packages'] | ForEach-Object { $_['id'] })
@@ -70,8 +72,8 @@ function Get-YLRegistryPayload {
     if ($manifest['unity'] -cne '2022.3' -or $manifest['unityRelease'] -cne '62f3' -or $manifest['author'] -isnot [Collections.IDictionary] -or
         $manifest['author']['name'] -isnot [string] -or -not $manifest['author']['name']) { throw 'Invalid Unity/author package metadata.' }
     $repo = $manifest['repository']
-    if ($repo -isnot [Collections.IDictionary] -or $repo['type'] -cne 'git' -or $repo['url'] -cne 'https://github.com/KONOK-A/YLFramework-dev.git' -or
-        $repo['directory'] -cne "PackageSources/$id") { throw 'Invalid package repository metadata.' }
+    if ($repo -isnot [Collections.IDictionary] -or $repo['type'] -cne 'git' -or $repo['url'] -cne 'https://github.com/KONOK-A/YLFramework.git' -or
+        $repo['directory'] -cne "Packages/$id") { throw 'Invalid package repository metadata.' }
     if ($manifest.Contains('scripts') -or $manifest.Contains('workspaces') -or $manifest.Contains('bundledDependencies') -or $manifest.Contains('bundleDependencies')) {
         throw 'Package lifecycle hooks/workspaces/bundled dependencies are forbidden.'
     }
@@ -313,6 +315,57 @@ function Get-YLRegistryPackageSet {
         $package
     })
     Assert-YLRegistryPackageBatch -Packages $packages -Catalog $Catalog
+    return $packages
+}
+
+# 共用同一份已校验的输入。保留作者手册的跨包目标供汇总阅读，交付包中的链接必须可独立使用。
+function New-YLProductPackageSet {
+    param([object[]] $Sources, [Collections.IDictionary] $Catalog = (Read-YLPackageCatalog),
+        [string] $Destination, [Collections.IDictionary] $Guides)
+
+    $pipeline = New-YLProductMarkdownPipeline
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $targets = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($source in $Sources) {
+        foreach ($file in $source.files) {
+            $path = "Packages/$($source.id)/$($file.path)"
+            while ($path.Contains('/') -and $targets.Add($path)) { $path = $path.Substring(0, $path.LastIndexOf('/')) }
+        }
+    }
+    $packages = @(foreach ($source in $Sources) {
+        $contents = [Collections.Generic.Dictionary[string,byte[]]]::new([StringComparer]::Ordinal)
+        foreach ($file in $source.files) {
+            $key = "Packages/$($source.id)/$($file.path)"
+            $bytes = [IO.File]::ReadAllBytes((Get-YLTestPath (Join-Path $source.root $file.path)))
+            if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -ine $file.sha256) {
+                throw "Package changed after validation: $key"
+            }
+            if ($file.path.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase)) {
+                $text = $utf8.GetString($bytes)
+                if ($null -ne $Guides -and $file.path.StartsWith('Documentation~/')) { $Guides.Add($key, $text) }
+                $bytes = $utf8.GetBytes((Convert-YLProductLinks $key $key $text @{} $pipeline $targets))
+            }
+            $contents.Add($file.path, $bytes)
+        }
+        $product = Get-YLRegistryPayload -Contents $contents -Catalog $Catalog
+        $product | Add-Member -NotePropertyName content -NotePropertyValue $contents
+        $product
+    })
+    Assert-YLRegistryPackageBatch $packages $Catalog
+    if ($Destination) {
+        $Destination = Get-YLTestPath $Destination
+        $null = New-Item -ItemType Directory -Path $Destination -ErrorAction Stop
+        foreach ($package in $packages) {
+            $root = Join-Path $Destination $package.id
+            foreach ($file in $package.content.GetEnumerator()) {
+                $path = Join-Path $root $file.Key
+                $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+                $stream = [IO.File]::Open($path, 'CreateNew', 'Write', 'None')
+                try { $stream.Write($file.Value) } finally { $stream.Dispose() }
+            }
+            $package | Add-Member -NotePropertyName root -NotePropertyValue $root
+        }
+    }
     return $packages
 }
 
@@ -672,7 +725,9 @@ function Invoke-YLRegistryPackageBuild {
         $dirty = Invoke-YLRegistryProcess -Exe $git -Arguments ($gitOptions + @('status', '--porcelain=v1', '--untracked-files=all', '--', 'PackageSources')) -Directory $checkout -Log (Join-Path $run.path 'source-status-before.log') -EnvironmentRoot $cache.path
         if ($dirty.Trim()) { throw 'Fixed-commit product checkout must be clean before packaging.' }
         $catalog = Read-YLPackageCatalog -Path (Join-Path $checkout 'Tools/Packaging/PackageCatalog.json')
-        $packages = @(Get-YLRegistryPackageSet -Root (Join-Path $checkout 'PackageSources') -Catalog $catalog)
+        $sources = @(Get-YLRegistryPackageSet -Root (Join-Path $checkout 'PackageSources') -Catalog $catalog)
+        $productRoot = Join-Path $hostRecord.path 'Packages'
+        $packages = @(New-YLProductPackageSet -Sources $sources -Catalog $catalog -Destination $productRoot)
         $artifacts = Join-Path $run.path 'artifacts'; $repack = Join-Path $run.path 'repack'
         $null = [IO.Directory]::CreateDirectory($artifacts); $null = [IO.Directory]::CreateDirectory($repack)
         $frozen = [Collections.Generic.List[object]]::new()
@@ -693,7 +748,14 @@ function Invoke-YLRegistryPackageBuild {
             $frozen.Add($first)
         }
         Assert-YLRegistryPackageBatch -Packages $frozen.ToArray() -Catalog $catalog
-        $after = @(Get-YLRegistryPackageSet -Root (Join-Path $checkout 'PackageSources') -Catalog $catalog)
+        foreach ($before in @($sources + $packages)) {
+            foreach ($file in $before.files) {
+                if ((Get-FileHash -LiteralPath (Join-Path $before.root $file.path) -Algorithm SHA256).Hash -ine $file.sha256) {
+                    throw "Source or staged package changed during packaging: $($before.id)/$($file.path)"
+                }
+            }
+        }
+        $after = @(Get-YLRegistryPackageSet -Root $productRoot -Catalog $catalog)
         foreach ($package in $after) {
             $before = @($packages | Where-Object id -CEQ $package.id)[0]
             # The payload digest covers all paths and all ordinary file bytes. Check the raw manifest separately.

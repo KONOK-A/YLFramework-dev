@@ -34,7 +34,7 @@ namespace YLFramework.Resource.Encryption
         private Task _closing;
         private long _verifiedCipherHashBytes;
 
-        // Bytes read by successful full ciphertext SHA-256 checks, not native reads or OS disk I/O.
+        // 仅统计成功完成整份密文校验所读取的字节，不含原生读取，也不等同于磁盘实际 I/O。
         internal long VerifiedCipherHashBytes => Interlocked.Read(ref _verifiedCipherHashBytes);
         internal Action<EncryptedBundleRecord, FileStream, int> CiphertextReceived
         {
@@ -204,14 +204,14 @@ namespace YLFramework.Resource.Encryption
                 }
                 catch (FileNotFoundException)
                 {
-                    // The payload could have been published or removed before a process exit.
+                    // 进程上次退出前可能已经发布或移除了数据，只剩下用于确认归属的记录。
                 }
                 token.ThrowIfCancellationRequested();
                 OwnedWindowsFiles.DeleteOpen(proof);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                // A locked or unreadable file cannot be reclaimed. Leave its provenance for the next scan.
+                // 被占用或无法读取的文件不能回收，留下归属记录供下次扫描核对。
             }
         }
 
@@ -264,7 +264,7 @@ namespace YLFramework.Resource.Encryption
 
         internal long GetRemainingBytes(EncryptedBundleRecord record) => TryGetVerifiedPath(record, out _) ? 0 : record.CipherLength;
 
-        // Addressables ComputeSize may use this lookup on the Unity thread. No filesystem or key access.
+        // Addressables 可能在主线程估算下载大小，只查询已确认的状态，不访问文件或密钥来源。
         internal bool TryGetVerifiedPath(EncryptedBundleRecord record, out string path)
         {
             lock (_gate)
@@ -381,6 +381,7 @@ namespace YLFramework.Resource.Encryption
                     throw new ObjectDisposedException(nameof(EncryptedBundleCache));
                 var entry = GetEntry(record);
                 attempt = entry.Current;
+                // 预下载与挂载共享同一轮文件准备，但每次挂载都需要独立的读取流，关闭时也必须等所有挂载工作结束。
                 bool begins = attempt == null || attempt.Ready.Task.IsCompleted;
                 if (begins)
                     attempt = NewAttempt(entry, record);
@@ -417,7 +418,7 @@ namespace YLFramework.Resource.Encryption
                     await DownloadMissingAsync(entry, record, attempt, lifetime).ConfigureAwait(false);
                     file = OwnedWindowsFiles.ReadPinned(entry.Path);
                 }
-                // Only the exact bytes on this deny-write/delete handle may reach the decryptor.
+                // 从校验到读取始终使用同一个禁止写入和删除的句柄，避免重新按路径打开了不同文件。
                 return AuthenticatedBundleStream.OpenVerified(file, record, keys, linked.Token, bytes =>
                 {
                     RecordVerifiedCipherHash(bytes);
@@ -544,7 +545,7 @@ namespace YLFramework.Resource.Encryption
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                // A later cache opening can retry removal of the provenance record.
+                // 暂时无法删除的归属记录保留到下次打开缓存时再核对。
             }
         }
 
@@ -658,7 +659,7 @@ namespace YLFramework.Resource.Encryption
             {
                 await Task.WhenAll(pending).ConfigureAwait(false);
             }
-            catch (Exception) { /* Each shared operation retains its own observed result. */ }
+            catch (Exception) { /* 共享操作各自保留错误，此处只等待全部结束再释放缓存。 */ }
             finally
             {
                 _http.Dispose();

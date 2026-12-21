@@ -71,6 +71,7 @@ namespace YLFramework.StateMachine
         /// <summary>按名称从延迟建立的索引查询节点，不创建运行时节点。</summary>
         /// <param name="name">配置内的节点名称。</param>
         /// <returns>节点定义；名称为空引用或未命中时返回 null。</returns>
+        /// <exception cref="System.Exception">建立索引时发现重复的节点名称。</exception>
         public FsmStateNodeData GetStateNodeData(string name)
         {
 
@@ -103,6 +104,7 @@ namespace YLFramework.StateMachine
         /// <summary>按名称从延迟建立的索引查询参数定义。</summary>
         /// <param name="name">参数名称。</param>
         /// <returns>参数定义；名称为空或未命中时返回 null。</returns>
+        /// <exception cref="System.Exception">建立索引时发现重复的参数名称。</exception>
         public FsmParameterData GetParameterData(string name)
         {
             if (string.IsNullOrEmpty(name))
@@ -141,6 +143,7 @@ namespace YLFramework.StateMachine
         /// </summary>
         /// <param name="parent">直接父节点名，空字符串表示基础层。</param>
         /// <returns>默认节点定义；父节点名为 null 或未命中时返回 null。</returns>
+        /// <exception cref="System.Exception">建立索引时发现同一父层存在多个默认状态。</exception>
         public FsmStateNodeData GetDefaultStateNodeData(string parent)
         {
             if (parent == null)
@@ -178,6 +181,7 @@ namespace YLFramework.StateMachine
         /// <param name="from">来源节点名称。</param>
         /// <param name="to">目标节点名称。</param>
         /// <returns>过渡定义；未命中时返回 null。</returns>
+        /// <exception cref="System.ArgumentException">建立索引时发现重复的过渡键。</exception>
         public FsmTransitionData GetTransitionData(string from, string to)
         {
 

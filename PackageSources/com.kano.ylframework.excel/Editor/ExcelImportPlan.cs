@@ -9,11 +9,11 @@ namespace YLFramework.Integrations.Excel.Editor
     {
         /// <summary>尚未确认或取消，仍可检查预览。</summary>
         Pending,
-        /// <summary>校验及应用回调已正常返回。</summary>
+        /// <summary>校验及应用回调已正常返回，之后释放暂存资源仍可能抛错。</summary>
         Applied,
         /// <summary>已取消，不再允许提交。</summary>
         Cancelled,
-        /// <summary>预检阻止提交，或提交时校验、应用回调抛出异常。</summary>
+        /// <summary>确认时预检未通过，或校验、应用回调抛错，具体恢复情况见计划错误。</summary>
         Failed
     }
     /// <summary>按行键比较前后快照得到的变更种类。</summary>
@@ -59,7 +59,8 @@ namespace YLFramework.Integrations.Excel.Editor
         }
     }
 
-    /// <summary>预检不改目标；一次性计划必须明确确认，取消或关闭后不可再提交。</summary>
+    /// <summary>由导入预览生成的一次性计划，持有差异、错误及暂存资源，须明确确认后才写入。</summary>
+    /// <remarks>由创建方提交、取消或释放，也可交给预览窗口管理。不要在校验和应用回调中重入提交或释放，结果在回调返回后才确定。</remarks>
     public sealed class ExcelImportPlan : IDisposable
     {
         private readonly List<string> _errors = new List<string>();
@@ -80,7 +81,6 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <summary>计划待处理、无已记录错误且有应用回调时为 true，不预先执行提交校验。</summary>
         public bool CanCommit => Result == ExcelCommitResult.Pending && _errors.Count == 0 && _apply != null;
 
-        // 记录一条会阻止提交的预检错误。
         internal void Error(string error) => _errors.Add(error);
 
         internal void ReportWorkbookReadError(string detail)
@@ -107,9 +107,11 @@ namespace YLFramework.Integrations.Excel.Editor
             }
         }
 
-        /// <summary>只读检查领域外部约束，在预览及真正写入前各执行一次；失败不提交。</summary>
+        /// <summary>立即执行只读校验，成功后在确认写入前再执行一次。</summary>
         /// <param name="check">非空只读校验；添加时立即执行，成功后登记到提交前再次执行。</param>
-        /// <remarks>添加时的异常直接抛出；提交时的异常由计划记录并标记失败。</remarks>
+        /// <remarks>添加时异常直接抛出，该校验不会登记，调用方应停止使用此计划。提交时校验异常由计划记录并标记失败。</remarks>
+        /// <exception cref="ArgumentNullException">校验回调为 null。</exception>
+        /// <exception cref="InvalidOperationException">计划已经结束。</exception>
         public void AddValidation(Action check)
         {
             if (check == null)
@@ -125,7 +127,6 @@ namespace YLFramework.Integrations.Excel.Editor
             check();
             _validation += check;
         }
-        // 按键比较两份快照，追加新增、更新及删除项。
         internal void Diff(IDictionary<string, string> before, IDictionary<string, string> after)
         {
             foreach (var item in after)
@@ -181,6 +182,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     Result = ExcelCommitResult.Failed;
                 }
             }
+            // 先固定终态再释放暂存对象。即使清理抛错，再次确认也只能读取原结果，不能重放写入。
             _apply = null;
             _validation = null;
             _release?.Invoke();

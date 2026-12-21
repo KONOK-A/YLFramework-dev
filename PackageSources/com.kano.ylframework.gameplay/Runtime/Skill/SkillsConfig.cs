@@ -4,15 +4,12 @@ using UnityEngine;
 
 namespace YLFramework.Skill
 {
-    /// <summary>
-    /// 技能配表
-    /// </summary>
-    /// <remarks>保存源技能定义和按 ID 的查找缓存，不持有宿主的技能运行状态。</remarks>
+    /// <summary>保存共享技能定义。可直接按 ID 查询，装备前须向 <see cref="SkillManager"/> 登记。</summary>
     [CreateAssetMenu(menuName = "YLFramework/玩法/技能配置", order = 12)]
     public class SkillsConfig : ScriptableObject
     {
 
-        /// <summary>编辑器分配新技能 ID 时的下界，实际新 ID 还会超过当前配表的最大 ID。</summary>
+        /// <summary>编辑器生成新 ID 时与表内有效 ID 一起取最大值，再加一。</summary>
         [HideInInspector]
         [global::YLFramework.Excel.ExcelColumnName("start_id")] public int startId = 0;
 
@@ -20,7 +17,7 @@ namespace YLFramework.Skill
         [Header("显示名称")]
         public string displayName;
 
-        /// <summary>作为装备定义来源的技能条目列表。</summary>
+        /// <summary>供查询和装备的源条目。登记期间保持顺序、条目引用和定义不变。</summary>
         [Tooltip("技能配置集合")]
         public List<SkillConfigData> skills = new List<SkillConfigData>();
 
@@ -32,6 +29,8 @@ namespace YLFramework.Skill
         private (SkillConfigData Row, int? Id)[] _snapshot;
 
         /// <summary>按根内 ID 借读共享定义。编辑列表或条目后重新核对，重复 ID 会阻止整个索引发布。</summary>
+        /// <param name="id">当前配表内的技能 ID。</param>
+        /// <returns>匹配的源定义，无有效匹配时返回 null。</returns>
         /// <exception cref="InvalidOperationException">多个有效条目使用同一 ID。</exception>
         public SkillConfigData GetSkillConfigData(int id)
         {

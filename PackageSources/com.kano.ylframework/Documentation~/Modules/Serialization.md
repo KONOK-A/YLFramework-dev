@@ -93,7 +93,7 @@ var restored = JsonConvert.DeserializeObject<SerializedDictionary<string, int>>(
 - string/int/enum 键及相应值可按 Json.NET 支持的合同往返；复杂键的 `ToString()` 不代表可逆编码，跨会话建议使用稳定 ID。
 - Unity 对象引用不适合直接作为 JSON 键。自定义 converter/resolver、`$type/$id/$ref` 等元数据名称和引用保留配置，必须用实际数据核验。
 - 需要 Unity 值类型的固定字段表示时显式配置 [UnityValueJsonConverter](Json.md#unity-值类型)，不会因使用字典而自动注册。
-- 可选组合 [Save 包手册（源码仓库当前文档）](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.save/Documentation~/README.md)。Save 不依赖主包，使用此字典需由业务同时引用两个包。
+- 可选组合 [Save 包手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.save/Documentation~/README.md)。Save 不依赖主包，使用此字典需由业务同时引用两个包。
 - Save 缓存可能直接返回之前保存的内存实例；内存读取不是磁盘往返验证。验证数据格式时使用业务明确拥有的隔离根、清缓存和冷读，不在真实用户目录做破坏性试验。
 
 Unity 原始行格式与 JSON 字典投影是不同数据表示，不能用 JSON 往返来保留 Inspector 的重复或无效行。字段类型、对象身份及业务 schema 变化需由数据 owner 以真实数据制定转换策略。

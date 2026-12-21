@@ -186,7 +186,7 @@ namespace YLFramework.Editor.Resource
                 AddToClassList("yl-entry-cell");
                 _strip = Styled(new VisualElement(), "yl-tag-strip");
                 Add(_strip);
-                // Use the real pill font and spacing, including the editor's font fallback for CJK.
+                // 用与标签相同的字体和间距实测宽度，中文字体回退时不能按字符数估算。
                 _measure = Styled(LiteralLabel(""), "yl-tag-measure");
                 _measure.pickingMode = PickingMode.Ignore;
                 _measure.style.position = Position.Absolute;
@@ -242,6 +242,7 @@ namespace YLFramework.Editor.Resource
                 {
                     var labelWidth = MeasureWidth(label);
                     var remaining = _labels.Length - visibleCount - 1;
+                    // 预留剩余数量的提示宽度。连第一个标签都放不下时仍保留它，由悬浮提示展示完整列表。
                     var indicatorWidth = remaining == 0 ? 0 : MeasureWidth($"+{remaining}");
                     if (usedWidth + labelWidth + indicatorWidth > availableWidth)
                     {
@@ -301,6 +302,7 @@ namespace YLFramework.Editor.Resource
             var focused = Root.focusController?.focusedElement as VisualElement;
             bool hadTableFocus = IsInside(_table, focused);
             bool hadEmptyFocus = IsInside(_empty, focused);
+            // 重绑数据源会触发选择变化。恢复期间只更新可见行，不让这次通知清掉被筛选隐藏的选区。
             _isRestoringSelection = true;
             try
             {

@@ -10,10 +10,12 @@ namespace YLFramework.Actions
         public static class ScreenTransition
         {
             /// <summary>创建默认黑色遮罩在一秒内由透明变为不透明的动作。</summary>
+            /// <returns>尚未启动的遮罩动作，可继续调整颜色、透明度和时长。</returns>
             public static ScreenTransitionFade FadeIn() => ScreenTransitionFade.Allocate()
                 .FromAlpha(0).ToAlpha(1).Duration(1.0f).Color(Color.black);
 
             /// <summary>创建默认黑色遮罩在一秒内由不透明变为透明的动作。</summary>
+            /// <returns>尚未启动的遮罩动作。执行时从不透明开始，不读取前一次过渡的结束值。</returns>
             public static ScreenTransitionFade FadeOut() => ScreenTransitionFade.Allocate()
                 .FromAlpha(1).ToAlpha(0).Duration(1.0f).Color(Color.black);
 

@@ -12,7 +12,7 @@ namespace YLFramework.Actions
         /// <summary>自建宿主不设 DontDestroyOnLoad，随所属场景卸载一起销毁并取消其动作。</summary>
         protected override bool PersistentHost => false;
 
-        /// <summary>取得可用场景宿主，不存在时在当前活动场景中创建；关停期间不可获取。</summary>
+        /// <summary>获取已有场景宿主，缺失时尝试在当前活动场景创建。切换活动场景不迁移旧宿主，无法创建时可能为 null。</summary>
         /// <exception cref="System.InvalidOperationException">模块正在关停时抛出。</exception>
         public static ActionKitCurrentScene SceneComponent
         {
@@ -31,14 +31,14 @@ namespace YLFramework.Actions
             }
         }
 
-        /// <summary>执行基类宿主登记，并为内部宿主组件设置层级隐藏标记。</summary>
+        /// <summary>先调用基类 Awake 登记宿主，再隐藏组件。派生类重写时请保留这一步。</summary>
         protected override void Awake()
         {
             base.Awake();
             hideFlags = HideFlags.HideInHierarchy;
         }
 
-        /// <summary>执行宿主释放，并仅在场景缓存仍指向自身时清空缓存。</summary>
+        /// <summary>先调用基类释放宿主，再清空仍指向自身的场景缓存。派生类重写时须保留基类清理。</summary>
         protected override void OnDestroy()
         {
             try

@@ -236,6 +236,7 @@ namespace YLFramework.Editor.Help
         {
             int first = 0;
             int end = ranges.Length;
+            // 目标可能从视口上方就已开始。按结束位置查找，才不会跳过横跨可见边界的第一段高亮。
             while (first < end)
             {
                 int index = first + (end - first) / 2;

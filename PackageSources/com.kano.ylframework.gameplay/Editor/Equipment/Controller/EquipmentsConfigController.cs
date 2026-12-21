@@ -15,15 +15,24 @@ namespace YLFramework.Editor.Equipment
     public static class EquipmentsConfigController
     {
         /// <summary>扫描并返回项目内所有可加载的装备配表，不修改或保存资产。</summary>
+        /// <returns>本次扫描的根资产新列表，跳过无法加载的结果。</returns>
         public static List<EquipmentsConfig> GetAllEquipmentsConfig() => AssetDatabase.FindAssets("t:" + typeof(EquipmentsConfig).FullName)
             .Select(g => AssetDatabase.LoadAssetAtPath<EquipmentsConfig>(AssetDatabase.GUIDToAssetPath(g))).Where(c => c).ToList();
 
         /// <summary>查询项目内全部装备配表是否已有指定 ID 的有效定义。</summary>
+        /// <param name="id">要检查的装备业务 ID。</param>
+        /// <returns>任意可加载配表有此 ID 的有效条目时为 true，未登记到运行时的配表也参与检查。</returns>
         public static bool ContainsId(int id) => GetAllEquipmentsConfig().Any(c => c.Equipments.Any(d => d && d.id == id));
-        /// <summary>取得配表绑定的数据类型，未绑定时使用基础类型，失效绑定抛错。</summary>
+        /// <summary>解析装备配表创建条目时允许的数据基类。</summary>
+        /// <param name="root">持有数据脚本 GUID 的装备配表。</param>
+        /// <returns>未绑定时返回 EquipmentConfigData，否则返回绑定的具体配置类型。</returns>
+        /// <exception cref="InvalidOperationException">已绑定的脚本缺失或不是可实例化的装备配置类型。</exception>
         public static Type GetDataType(EquipmentsConfig root) => EquipmentAuthoring.GetDataType(root);
 
         /// <summary>按已保存的 Assets 主配表 GUID 取得定义目录，不自动创建目录。</summary>
+        /// <param name="root">已保存到 Assets 目录内的装备配表主资产。</param>
+        /// <returns>以该配表 GUID 为末级目录名的项目相对路径。</returns>
+        /// <exception cref="InvalidOperationException">根无效、不是主资产或不在 Assets 目录下。</exception>
         public static string GetEquipmentConfigDataPath(EquipmentsConfig root)
         {
             if (!root || !AssetDatabase.IsMainAsset(root))
@@ -41,6 +50,9 @@ namespace YLFramework.Editor.Equipment
         }
 
         /// <summary>从本表最大 ID 与起始基数之后查找全项目未占用的 ID，整数溢出时抛错。</summary>
+        /// <param name="root">提供起始编号和当前装备列表的配表。</param>
+        /// <returns>大于起始编号及本表有效 ID 的第一个可用整数，调用本身不占用编号。</returns>
+        /// <exception cref="OverflowException">没有更大的可用 ID。</exception>
         public static int GenerateId(EquipmentsConfig root)
         {
             var next = root.Equipments.Where(d => d).Select(d => d.id).Append(root.startId).Max();
@@ -56,6 +68,9 @@ namespace YLFramework.Editor.Equipment
         /// <param name="type">可实例化且符合配表数据基类约束的配置类型。</param>
         /// <param name="root">已保存的目标配表。</param>
         /// <returns>分配给新定义的全项目未占用 ID。</returns>
+        /// <exception cref="InvalidOperationException">配表位置或类型绑定无效，或给定类型不可创建。</exception>
+        /// <exception cref="OverflowException">找不到更大的可用 ID。</exception>
+        /// <exception cref="IOException">无法创建配表的装备目录。</exception>
         public static int CreateEquipmentConfigData(Type type, EquipmentsConfig root)
         {
             if (type == null || !DomainTypeRules.IsConcrete(root.GetDataType(), type))
@@ -79,10 +94,13 @@ namespace YLFramework.Editor.Equipment
         }
 
         /// <summary>把尚未持久化的独立定义写为本根目录下的资产，登记 Undo、配表引用并保存。</summary>
-        /// <param name="data">待保存且符合配表数据类型的实例。</param>
+        /// <param name="data">尚未保存的独立实例。将重写 ID、父根和资产对象名，显示名为空时按新 ID 命名。</param>
         /// <param name="root">位于 Assets 内且已保存为主资产的配表。</param>
         /// <returns>新分配的装备 ID。</returns>
         /// <remarks>资产创建、列表登记与保存依次执行，异常不承诺整体回滚。</remarks>
+        /// <exception cref="InvalidOperationException">配表无效、对象为空或已持久化，或数据类型不符合绑定。</exception>
+        /// <exception cref="OverflowException">找不到更大的可用 ID。</exception>
+        /// <exception cref="IOException">无法创建配表的装备目录。</exception>
         public static int CreateEquipmentConfigData(EquipmentConfigData data, EquipmentsConfig root)
         {
             var folder = GetEquipmentConfigDataPath(root);
@@ -118,6 +136,12 @@ namespace YLFramework.Editor.Equipment
         }
 
         /// <summary>复制定义并在目标配表中创建新资产，分配新 ID 与表内不重名的显示名。</summary>
+        /// <param name="source">要复制的有效装备定义，派生字段随副本保留。</param>
+        /// <param name="root">接收新资产的目标配表。</param>
+        /// <returns>为副本分配的装备 ID。</returns>
+        /// <exception cref="InvalidOperationException">目标配表无效或不允许源定义的类型。</exception>
+        /// <exception cref="OverflowException">找不到更大的可用 ID。</exception>
+        /// <exception cref="IOException">无法创建配表的装备目录。</exception>
         public static int CopyEquipmentConfigData(EquipmentConfigData source, EquipmentsConfig root)
         {
             var copy = UnityEngine.Object.Instantiate(source);
@@ -137,6 +161,11 @@ namespace YLFramework.Editor.Equipment
         }
 
         /// <summary>按归属删除独立文件或同根子资产，外部借用资产仅解除引用；独立文件另记录 Undo 恢复资料。</summary>
+        /// <param name="data">当前配表中的装备定义。未在列表中时无操作。</param>
+        /// <param name="root">已保存在 Assets 下的配表主资产。</param>
+        /// <remarks>撤销独立文件删除会尝试恢复原 GUID 和未保存字段。遇到路径占用时不会覆盖替代文件。</remarks>
+        /// <exception cref="InvalidOperationException">配表无效或不在 Assets 下。</exception>
+        /// <exception cref="IOException">无法读取删除前的文件和元数据，或独立文件删除失败。</exception>
         public static void DeleteEquipmentConfigData(EquipmentConfigData data, EquipmentsConfig root)
         {
             var folder = GetEquipmentConfigDataPath(root);
@@ -155,7 +184,8 @@ namespace YLFramework.Editor.Equipment
         }
 
         /// <summary>显式扫描本根目录，保留已有顺序并按 GUID 顺序追加遗漏的本根定义，校验后记录 Undo 并保存。</summary>
-        /// <remarks>不自动清除原列表中的空项或重复 ID，发现这些问题会在写回前抛错。</remarks>
+        /// <param name="root">已保存的装备配表主资产。专属目录不存在时不扫描，也不校验原列表。</param>
+        /// <exception cref="InvalidOperationException">配表路径无效，或合并后的列表含空条目或重复装备 ID。</exception>
         public static void RefreshEntries(EquipmentsConfig root)
         {
             var folder = GetEquipmentConfigDataPath(root);
@@ -197,8 +227,10 @@ namespace YLFramework.Editor.Equipment
 
         /// <summary>在 Assets 目录下以唯一文件路径创建并选中资产，不登记配表关系或创建 Undo 记录。</summary>
         /// <param name="value">尚待保存的数据对象。</param>
-        /// <param name="path">保存目录，不含文件名；不存在时逐层创建。</param>
-        /// <param name="ping">是否在 Project 窗口高亮新资产。</param>
+        /// <param name="path">Assets 下的子目录，不含文件名或末尾斜杠。缺失的层级会尝试创建。</param>
+        /// <param name="ping">默认在 Project 中高亮新资产，关闭高亮仍会选中它。</param>
+        /// <exception cref="ArgumentException">目录不在 Assets 下或包含非法层级。</exception>
+        /// <exception cref="IOException">目标目录无法创建。</exception>
         public static void CreateAsset(ScriptableObject value, string path, bool ping = true)
         {
             DomainAssetOwnership.EnsureFolder(path);
@@ -211,6 +243,9 @@ namespace YLFramework.Editor.Equipment
         }
 
         /// <summary>去掉已有数字后缀，再从一开始查找目标表内未占用的复制名称。</summary>
+        /// <param name="name">源定义的显示名。传入 null 时以“装备”为基础名称。</param>
+        /// <param name="root">用于检查名称占用的配表。</param>
+        /// <returns>附有括号编号的可用名称。不会自动更新装备定义。</returns>
         public static string GetCopyName(string name, EquipmentsConfig root)
         {
             var stem = Regex.Replace(name ?? "装备", @"\s*\([0-9]+\)$", "").TrimEnd();

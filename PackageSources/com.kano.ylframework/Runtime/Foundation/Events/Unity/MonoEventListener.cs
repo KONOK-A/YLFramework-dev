@@ -22,15 +22,10 @@ namespace YLFramework.Events
         /// <summary>本组件收到 OnDestroy 时的可序列化通知。</summary>
         public UnityEvent onDestroy = new UnityEvent();
 
-        /// <summary>在初始化消息中同步通知已预先绑定的监听，事件字段为空时跳过。</summary>
         private void Awake() => onAwake?.Invoke();
-        /// <summary>在首次启动消息中同步通知启动监听。</summary>
         private void Start() => onStart?.Invoke();
-        /// <summary>在每次启用消息中同步通知监听。</summary>
         private void OnEnable() => onEnable?.Invoke();
-        /// <summary>在禁用消息中同步通知监听。</summary>
         private void OnDisable() => onDisable?.Invoke();
-        /// <summary>在 Unity 实际发送销毁消息时同步通知监听。</summary>
         private void OnDestroy() => onDestroy?.Invoke();
     }
 }

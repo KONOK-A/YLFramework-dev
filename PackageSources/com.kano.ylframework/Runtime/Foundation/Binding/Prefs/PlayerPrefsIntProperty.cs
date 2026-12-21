@@ -12,6 +12,7 @@ namespace YLFramework.Binding
         /// </summary>
         /// <param name="saveKey">PlayerPrefs 存储键，不能为 null 或空字符串。</param>
         /// <param name="defaultValue">键不存在时的默认值。</param>
+        /// <exception cref="System.ArgumentException">存储键为 null 或空字符串。</exception>
         public PlayerPrefsIntProperty(string saveKey, int defaultValue = 0) : base(saveKey, defaultValue)
         {
         }

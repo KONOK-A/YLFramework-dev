@@ -4,13 +4,13 @@ using UnityEngine;
 
 namespace YLFramework.Audio
 {
-    /// <summary>请求使用的既有分类设置与 Sound 预算；不决定独占或重叠拓扑。</summary>
+    /// <summary>选择分类开关和音量，决定是否计入 Sound 并发上限。独占或重叠播放由通道模式决定。</summary>
     public enum AudioCategory
     {
-        /// <summary>Music 分类设置；命名请求不占缺省双声部。</summary>
+        /// <summary>沿用 Music 分类设置，自定义通道不占默认音乐的两个过渡声部。</summary>
         [InspectorName("音乐")]
         Music,
-        /// <summary>Voice 分类设置；命名请求不占缺省独占槽。</summary>
+        /// <summary>沿用 Voice 分类设置，自定义通道不占默认语音的独占槽。</summary>
         [InspectorName("语音")]
         Voice,
         /// <summary>Sound 分类设置、帧去重及全局/Clip 并发预算。</summary>
@@ -23,13 +23,15 @@ namespace YLFramework.Audio
         /// <summary>新请求替换本通道原请求，支持受控 Source 借用。</summary>
         [InspectorName("独占")]
         Exclusive,
-        /// <summary>每个请求独立播放和控制，不支持借用同一 Source。</summary>
+        /// <summary>每次播放使用独立的框架音源，不支持借用外部音源。</summary>
         [InspectorName("重叠")]
         Overlap
     }
 
-    /// <summary>当前 Audio 会话内的命名控制身份。Dispose 只撤销自己的登记与请求；旧身份不能控制同名新通道。</summary>
-    /// <remarks>所有操作须在 Unity 主线程调用。分类音量与本通道音量相乘，静音取 OR；分类 On/Off 语义保持不变。</remarks>
+    /// <summary>在当前音频会话内独立控制一组播放请求。释放通道会结束本组请求，旧引用无法控制后来注册的同名通道。</summary>
+    /// <remarks>在 Unity 主线程通过 AudioKit.RegisterChannel 取得，由登记者释放。分类音量与通道音量相乘，任一静音即静音。
+    /// 局部设置变化后按订阅顺序同步通知，不回放初始值。重入改变同一设置或释放通道后停止旧通知。
+    /// 监听异常会汇总抛出。可用 -= 提前退订，Dispose 清空订阅。</remarks>
     public sealed partial class AudioChannel : IDisposable
     {
         internal readonly AudioManager Owner;
@@ -46,12 +48,12 @@ namespace YLFramework.Audio
             get; private set;
         }
         internal ulong PendingVersion;
-        /// <summary>区分大小写的登记名，不用作隐式存储身份。</summary>
+        /// <summary>区分大小写的通道名。仅指定名称不会持久化通道设置。</summary>
         public string Name
         {
             get;
         }
-        /// <summary>显式稳定持久化身份；null 表示不读写任何通道偏好键。</summary>
+        /// <summary>保存音量与静音偏好时使用的稳定标识。为 null 时不读写这些偏好。</summary>
         public string PersistenceId
         {
             get;
@@ -61,7 +63,7 @@ namespace YLFramework.Audio
         {
             get;
         }
-        /// <summary>固定的独占/重叠拓扑。</summary>
+        /// <summary>登记时确定的播放模式，决定新请求是否替换通道内的旧请求。</summary>
         public AudioChannelMode Mode
         {
             get;
@@ -70,13 +72,16 @@ namespace YLFramework.Audio
         public bool IsValid => !_isDisposed && Owner && Owner.IsAvailable;
         /// <summary>本通道是否显式暂停，不代表每个请求的其他暂停原因。</summary>
         public bool IsPaused => IsValid && _isPaused;
-        /// <summary>有效请求数，包含暂停和等待分类启用的请求。</summary>
+        /// <summary>当前通道已接纳的请求数，含暂停和等待分类启用的播放。未接纳的加载不计入，通道失效后为零。</summary>
         public int RequestCount => IsValid ? _requests.Count : 0;
-        /// <summary>局部音量实际变化且已更新原请求后通知；同值不通知。Dispose 撤销订阅，不投递初始值。</summary>
+        /// <summary>已更新现有请求后通知新的局部音量倍率。同值赋值不通知。</summary>
         public event Action<float> VolumeChanged;
-        /// <summary>局部静音实际变化且已更新原请求后通知；不表示分类静音变化。</summary>
+        /// <summary>已更新现有请求后通知新的局部静音状态。分类静音变化不触发。</summary>
         public event Action<bool> MutedChanged;
         /// <summary>局部 [0,1] 音量，不回写缺省分类设置。</summary>
+        /// <exception cref="ArgumentOutOfRangeException">新值非有限或超出 0 到 1。</exception>
+        /// <exception cref="InvalidOperationException">向过期通道写入。</exception>
+        /// <exception cref="AggregateException">音量已更新，但监听者抛出异常。</exception>
         public float Volume
         {
             get => _volume;
@@ -112,6 +117,8 @@ namespace YLFramework.Audio
             }
         }
         /// <summary>局部静音，不停止、重播或暂停请求；仅显式 PersistenceId 才持久化。</summary>
+        /// <exception cref="InvalidOperationException">向过期通道写入。</exception>
+        /// <exception cref="AggregateException">静音状态已更新，但监听者抛出异常。</exception>
         public bool IsMuted
         {
             get => _isMuted;
@@ -219,6 +226,9 @@ namespace YLFramework.Audio
         /// <param name="options">本次捕获的配置，后续修改不影响已提交请求。</param>
         /// <param name="onStarted">首次提交 Source.Play 后的实际 Clip 和原句柄，可在入口返回前同步通知。</param>
         /// <param name="onFinished">自然结束且清理前的实际 Clip 和原句柄；停止或替换不通知。</param>
+        /// <returns>控制本次播放的句柄。Clip 缺失、拒播或回调中已被停止时无效。</returns>
+        /// <exception cref="InvalidOperationException">通道已失效。</exception>
+        /// <exception cref="ArgumentException">播放选项或自动淡变所需的采样信息无效。</exception>
         public AudioHandle Play(AudioClip clip, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
             PlayWithSnapshot(clip, AudioPlaybackOptions.Capture(options), onStarted, onFinished);
@@ -231,6 +241,10 @@ namespace YLFramework.Audio
         /// <param name="options">本次捕获的配置；null 使用非循环 Defaults，空间字段不改写借入音源。</param>
         /// <param name="onStarted">首次提交 Source.Play 后的实际 Clip 和原句柄，可同步重入控制。</param>
         /// <param name="onFinished">自然结束且恢复前的实际 Clip 和原句柄。</param>
+        /// <returns>控制本次借源播放的句柄。未接纳或返回前已结束时无效。</returns>
+        /// <exception cref="ArgumentNullException">音源为空或已销毁。</exception>
+        /// <exception cref="ArgumentException">音源未启用、播放配置或自动淡变所需的采样信息无效。</exception>
+        /// <exception cref="InvalidOperationException">通道已失效、非独占，或音源仍在播放、由框架持有或已借出。</exception>
         public AudioHandle PlayBorrowed(AudioSource source, AudioClip clip, AudioSoundOptions options = null,
             Action<AudioClip, AudioHandle> onStarted = null, Action<AudioClip, AudioHandle> onFinished = null) =>
             PlayWithSnapshot(clip, AudioPlaybackOptions.Capture(options), onStarted, onFinished, source: source, borrowed: true);
@@ -291,6 +305,7 @@ namespace YLFramework.Audio
                     StopRequests(AudioRequestEnd.Replaced);
                 }
 
+                // 旧请求归还资源时可重新播放或借走音源。重新检查通道代次、去重和借用资格，不能覆盖新请求。
                 if (!IsValid || Epoch != epoch)
                 {
                     return default;
@@ -365,7 +380,8 @@ namespace YLFramework.Audio
                 throw new AggregateException("Audio channel cleanup failed.", failures);
             }
         }
-        /// <summary>停止调用进入时的请求，不停其他通道或清理重入中创建的新代次。</summary>
+        /// <summary>停止本通道在调用时已有的请求，不影响其他通道，也不停止清理回调中新建的播放。</summary>
+        /// <exception cref="AggregateException">停止已接纳请求或结束等待时发生清理错误。</exception>
         public void Stop()
         {
             if (!IsValid)
@@ -401,6 +417,7 @@ namespace YLFramework.Audio
             }
         }
         /// <summary>只解除本通道暂停，不解除请求的手动或自动暂停。</summary>
+        /// <exception cref="AggregateException">恢复通道时有请求启动失败。</exception>
         public void Resume()
         {
             if (!IsValid)
@@ -438,6 +455,7 @@ namespace YLFramework.Audio
             }
         }
         /// <summary>撤销登记后再结束原请求；不删除持久化值。重复调用安全。</summary>
+        /// <exception cref="AggregateException">通道已注销，但结束等待或停止播放时发生清理错误。</exception>
         public void Dispose() => Release(AudioRequestEnd.Stopped);
         /// <summary>先使通道和通知失效并撤销登记，再按指定原因终结原等待及播放。</summary>
         internal void Release(AudioRequestEnd reason)

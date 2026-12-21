@@ -29,7 +29,7 @@ namespace YLFramework.Core
         HostEnded
     }
 
-    /// <summary>一次提示的取消句柄。结束后不再持有调用方回调，也不操作后续复用会话。</summary>
+    /// <summary>由 UITipsPresenter.Show 返回的单次取消句柄。完成后不会操作复用该组件的新提示。</summary>
     public sealed class UITipHandle : IDisposable
     {
         /// <summary>本次显示使用的物理组件引用；提示结束后可能被池复用，不代表旧会话仍有效。</summary>
@@ -37,12 +37,12 @@ namespace YLFramework.Core
         {
             get;
         }
-        /// <summary>提示已进入移除或宿主兜底收尾；为 true 不代表完成回调已经返回。</summary>
+        /// <summary>提示是否已进入移除流程，或已由宿主结束。为 true 时完成回调可能仍在执行。</summary>
         public bool IsDone
         {
             get; private set;
         }
-        /// <summary>保存的结束原因，未完成时的初值 Canceled 不是终态通知。</summary>
+        /// <summary>本次提示的结束原因。请在 IsDone 为 true 后读取，初值 Canceled 不表示已经取消。</summary>
         public UITipResult Result { get; private set; } = UITipResult.Canceled;
         internal object Session;
         internal Action<UITipHandle> Callback;
@@ -78,7 +78,7 @@ namespace YLFramework.Core
         }
     }
 
-    /// <summary>Presenter 为一次提示打开传入的样式与借用身份。</summary>
+    /// <summary>UITipsPresenter 为一次提示传入的文本、样式、显示时长和取消句柄。</summary>
     public readonly struct UITipArgs
     {
         internal readonly UITipsPresenter Presenter;
@@ -102,7 +102,7 @@ namespace YLFramework.Core
         }
     }
 
-    /// <summary>正式短提示呈现项；每次显示沿 Module/View 会话退出，池归还仅在框架收尾后发生。</summary>
+    /// <summary>通过所属模块显示的短提示，待窗口关闭和框架清理完成后再归还池。</summary>
     public sealed class UITipsItem : Panel<UITipArgs>
     {
         [SerializeField] private Image bg;
@@ -144,6 +144,8 @@ namespace YLFramework.Core
         }
 
         /// <summary>绑定本次借用并应用样式，不保存打开参数。</summary>
+        /// <param name="args">由 Presenter 为本次借用创建的样式、时长和句柄。</param>
+        /// <exception cref="ArgumentException">缺少有效的 Presenter 或句柄与当前组件不匹配。</exception>
         protected override void OnOpen(UITipArgs args)
         {
             if (!args.Presenter || args.Handle == null || !ReferenceEquals(args.Handle.Item, this))

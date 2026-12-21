@@ -13,15 +13,20 @@ using YLFramework.Excel;
 
 namespace YLFramework.Integrations.Excel.Editor
 {
-    /// <summary>提供按稳定 ID 预览、提交及导出 ScriptableObject 定义资产的作者流程。</summary>
     public static partial class ExcelAuthoring
     {
-        /// <summary>导出带具体类型列的 ScriptableObject 工作簿，拒绝缺失或重复 ID。</summary>
-        /// <typeparam name="T">行资产的基类型。</typeparam>
-        /// <param name="values">非空资产集合，各行须与绑定数据类型兼容。</param>
-        /// <param name="path">父目录已存在的 .xlsx 输出路径，替换整个目标工作簿。</param>
-        /// <param name="sheetName">生成的工作表名。</param>
-        /// <param name="dataType">可选绑定数据类型，须兼容 T；空集合也据此生成派生字段列。</param>
+        /// <summary>导出包含具体类型列的资产工作簿，逐行检查 ID 文本非空且不重复。</summary>
+        /// <typeparam name="T">允许导出的 ScriptableObject 基类型。</typeparam>
+        /// <param name="values">与绑定兼容的行资产，无数据时仍可生成表头。</param>
+        /// <param name="path">父目录已存在的 .xlsx 输出路径，替换整个工作簿。</param>
+        /// <param name="sheetName">要写入的工作表名，默认为 Sheet1。</param>
+        /// <param name="dataType">兼容 T 的可选绑定类型，默认使用 T，空表也会导出其字段列。</param>
+        /// <remarks>回导时还会校验 ID 的列类型，只接受未配置自定义转换的字符串、枚举或整数 ID。空表也要满足此要求。</remarks>
+        /// <exception cref="ArgumentNullException">集合为 null。</exception>
+        /// <exception cref="ArgumentException">绑定类型与 T 不兼容或含未绑定的泛型参数。</exception>
+        /// <exception cref="InvalidOperationException">条目为空、类型不匹配、ID 缺失或重复，或列类型冲突。</exception>
+        /// <exception cref="FormatException">扩展名不符或字段中存在无法稳定定位的资产引用。</exception>
+        /// <exception cref="DirectoryNotFoundException">目标目录不存在。</exception>
         public static void ScriptableObjectToExcel<T>(IEnumerable<T> values, string path, string sheetName = "Sheet1", Type dataType = null) where T : ScriptableObject
         {
             if (values == null)
@@ -40,45 +45,46 @@ namespace YLFramework.Integrations.Excel.Editor
             Export(rows, dataType, path, sheetName, true);
         }
 
-        /// <summary>
-        /// 默认只管理owner同文件的子资产；assetFolder显式选择独占目录下的独立主资产。
-        /// initialize仅作用于暂存副本，可用于绑定领域parent；不得修改其他资产或全局状态。
-        /// </summary>
-        /// <typeparam name="T">行资产的基类型。</typeparam>
+        /// <summary>按稳定 ID 预览资产更新、创建和删除，支持在字段转换前初始化暂存行。</summary>
+        /// <typeparam name="T">列表声明的 ScriptableObject 基类型。</typeparam>
         /// <param name="path">待读取的 .xlsx 工作簿路径。</param>
-        /// <param name="values">owner 的实际序列化列表字段，不接受列表副本。</param>
-        /// <param name="owner">位于 Assets/ 下、已保存且无未保存改动的主 ScriptableObject 资产。</param>
-        /// <param name="assetFolder">显式拥有的独立主资产目录；null 仅管理 owner 同文件的子资产。</param>
-        /// <param name="sheetName">工作表名；null 使用后端默认的首张工作表。</param>
-        /// <param name="initialize">字段转换前仅初始化暂存对象的回调，可为空。</param>
-        /// <param name="dataType">可选绑定数据类型，限制允许导入的具体派生类型。</param>
-        /// <returns>持有暂存对象的一次性计划，调用方须确认、取消或释放。</returns>
+        /// <param name="values">所有者实际持有的序列化列表字段，不接受副本。</param>
+        /// <param name="owner">已保存到 Assets 下的主资产，根及相关条目均须先保存修改。</param>
+        /// <param name="assetFolder">默认仅管理同文件的子资产。指定专属目录后也可管理其直属的独立主资产，新建项写入该目录。</param>
+        /// <param name="sheetName">指定工作表，null 读取首张表。</param>
+        /// <param name="initialize">每行转换前调用的可选初始化函数，只能修改暂存行。</param>
+        /// <param name="dataType">限制导入类型的可选基类，默认为 T。</param>
+        /// <returns>持有暂存对象及预检错误的一次性计划，调用方须确认、取消或释放。</returns>
+        /// <remarks>
+        /// <para>在编辑模式预览。确认后同 ID 同类型原位更新，换型时创建新资产。未出现在表中的自有旧条目会被删除，包含合法空表的情形。</para>
+        /// <para>提交前复核资产、文件、列表和暂存引用。写入失败尝试恢复，无法完整恢复时从 Errors 获取备份目录。导入不保证整批可撤销。</para>
+        /// </remarks>
         public static ExcelImportPlan PreviewScriptableObjects<T>(string path, List<T> values, ScriptableObject owner,
             string assetFolder = null, string sheetName = null, Action<T> initialize = null, Type dataType = null) where T : ScriptableObject
             => PreviewScriptableObjects(path, values, owner, assetFolder, sheetName, initialize, dataType, null);
 
-        /// <summary>afterImport在转换完成后、生成差异和提交快照前，仅调整暂存对象的派生元数据。</summary>
-        /// <typeparam name="T">行资产的基类型。</typeparam>
+        /// <summary>预览按 ID 匹配的资产变更，允许在字段转换前初始化、转换后规范化暂存行。</summary>
+        /// <typeparam name="T">列表声明的 ScriptableObject 基类型。</typeparam>
         /// <param name="path">待读取的 .xlsx 工作簿路径。</param>
-        /// <param name="values">owner 的实际序列化列表字段，不接受列表副本。</param>
-        /// <param name="owner">位于 Assets/ 下、已保存且无未保存改动的主 ScriptableObject 资产。</param>
-        /// <param name="assetFolder">显式拥有的独立主资产目录；null 仅管理 owner 同文件的子资产。</param>
-        /// <param name="sheetName">工作表名；null 使用后端默认的首张工作表。</param>
-        /// <param name="initialize">字段转换前仅初始化暂存对象的回调，可为空。</param>
-        /// <param name="dataType">可选绑定数据类型，限制允许导入的具体派生类型。</param>
-        /// <param name="afterImport">字段转换后仅调整暂存对象的回调，可为空，不得修改外部状态。</param>
-        /// <returns>持有暂存对象、错误及差异的一次性计划。</returns>
+        /// <param name="values">所有者实际持有的序列化列表字段，不接受副本。</param>
+        /// <param name="owner">已保存到 Assets 下的主资产，根及相关条目均须先保存修改。</param>
+        /// <param name="assetFolder">null 仅管理同文件的子资产，指定专属目录后还可管理其直属独立主资产，新建项写入该目录。</param>
+        /// <param name="sheetName">指定工作表，null 读取首张表。</param>
+        /// <param name="initialize">字段转换之前初始化暂存对象的可选回调。</param>
+        /// <param name="dataType">限制导入类型的基类，null 使用 T。</param>
+        /// <param name="afterImport">转换尝试后、生成差异前调用，可为空。仅调整暂存对象，不得更改 ID 或外部状态。</param>
+        /// <returns>持有暂存对象、诊断和差异的一次性计划，调用方须确认、取消或释放。</returns>
         /// <remarks>
-        /// 同 ID 同类型条目在暂存副本上导入，提交时原位复制；新增或换型条目创建新资产。
-        /// 资产写入使用 Unity 序列化，反射可转换的字段不一定能被 Unity 持久化。
-        /// 提交前复核对象、文件及目标路径；写入失败尝试恢复本次捕获的文件和内存状态，
-        /// 回滚不完整时保留恢复目录并报告异常，不保证跨文件原子性或回滚外部回调副作用。
+        /// <para>在编辑模式预览。同 ID 同类型在暂存副本上导入，确认后原位更新。新增或换型时创建新资产，缺失的旧条目会被删除。</para>
+        /// <para>字段按 Unity 序列化规则保存。提交前复核对象、文件与目标路径。写入失败尝试恢复文件和内存，恢复不完整时在 Errors 中报告备份位置。</para>
+        /// <para>不保证跨文件原子性，也不回滚回调修改的外部状态。列转换错误可能已记入计划，行后处理仍须能处理不完整数据。</para>
         /// </remarks>
         public static ExcelImportPlan PreviewScriptableObjects<T>(string path, List<T> values, ScriptableObject owner,
             string assetFolder, string sheetName, Action<T> initialize, Type dataType, Action<T> afterImport) where T : ScriptableObject
         {
             var plan = new ExcelImportPlan();
             var staged = new List<T>();
+            // 预检可能提前返回。先让计划接管已创建的暂存对象，直到准备提交时再替换清理回调。
             plan.Prepare(null, () =>
             {
                 foreach (var item in staged)
@@ -154,6 +160,7 @@ namespace YLFramework.Integrations.Excel.Editor
                             throw new InvalidOperationException("ID 重复：" + key);
                         }
 
+                        // 同类型副本保留工作簿未覆盖的原字段。换型时从新类型默认值开始，旧资产随后按移除项处理。
                         T target = existing.TryGetValue(key, out var old) && old.GetType() == type ? Object.Instantiate(old) : (T)ScriptableObject.CreateInstance(type);
                         staged.Add(target);
                         if (old != null && old.GetType() == type)
@@ -175,6 +182,7 @@ namespace YLFramework.Integrations.Excel.Editor
                         plan.Error($"{table.Source} 第 {row.Key} 行：{e.Message}");
                     }
                 }
+                // 删除或换型都会让旧资产引用失效。提交前先检查暂存行的直接引用字段，包括未导入的字段。
                 var removed = previous.Where(old => !staged.Any(item => item.GetType() == old.GetType() && ExcelValues.Key(item, 0, true) == ExcelValues.Key(old, 0, true))).ToArray();
                 foreach (var item in staged)
                 {
@@ -320,6 +328,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 {
                     try
                     {
+                        // Undo 可能替换整个列表，恢复原内容后还要把调用方持有的同一列表重新绑定给所有者。
                         Undo.RevertAllDownToGroup(group);
                         values.Clear();
                         values.AddRange(previous);
@@ -495,6 +504,7 @@ namespace YLFramework.Integrations.Excel.Editor
             var current = new List<T>();
             var createdFolders = new List<string>();
             var originalObjects = previous.Cast<ScriptableObject>().Append(owner).Distinct().ToDictionary(item => item, item => EditorJsonUtility.ToJson(item));
+            // 磁盘备份用于恢复 GUID 和子资产身份，内存快照用于恢复 Unity 仍持有的对象。两者都准备好后才能开始写入。
             string recovery = CreateRecovery(files);
             bool keepRecovery = false;
             try
@@ -535,6 +545,7 @@ namespace YLFramework.Integrations.Excel.Editor
                     EditorUtility.SetDirty(target);
                     current.Add(target);
                 }
+                // 同文件的旧子资产须先从根文件摘出，暂不销毁。独立旧文件则保留到新内容保存成功后再删。
                 foreach (var item in previous.Where(item => !current.Contains(item)))
                 {
                     if (AssetDatabase.IsSubAsset(item))
@@ -569,7 +580,7 @@ namespace YLFramework.Integrations.Excel.Editor
             catch (Exception failure)
             {
                 var rollbackErrors = new List<Exception> { failure };
-                // 恢复的是原始备份字节而非重写序列化格式，GUID/localFileID均由原文件保留。
+                // 先清理本次新增对象，再恢复旧文件和内存状态。记录每一步失败，避免第一处异常中断其余恢复。
                 foreach (var item in created)
                 {
                     try
@@ -612,7 +623,7 @@ namespace YLFramework.Integrations.Excel.Editor
                         rollbackErrors.Add(new IOException("无法恢复资产文件：" + file.Key, e));
                     }
                 }
-                // 文件可能尚未写过；仅重导入不会覆盖Unity仍缓存的dirty实例，必须先恢复原始内存状态。
+                // 文件可能尚未写过，仅重导入无法覆盖 Unity 仍缓存的脏对象，须先恢复原始内存状态。
                 foreach (var original in originalObjects)
                 {
                     try
@@ -662,6 +673,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 }
                 try
                 {
+                    // 重导入后对象引用可能改变。使用重新解析的条目重填原列表，保持调用方手中的列表引用有效。
                     var restored = ((IEnumerable)listField.GetValue(owner)).Cast<T>().ToArray();
                     values.Clear();
                     values.AddRange(restored);

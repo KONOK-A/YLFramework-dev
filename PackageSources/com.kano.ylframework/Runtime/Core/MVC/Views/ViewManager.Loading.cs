@@ -529,6 +529,7 @@ namespace YLFramework.Core
                 view.BeforeOnLoaded();
                 validate?.Invoke();
                 ValidateInitialization(module, view, session);
+                // 从首个业务加载回调起，打开窗口的副作用已对外可见。先封住主动取消，再交给业务代码。
                 panelOperation?.BeginCommit();
                 view.InvokeLoaded(panel ? null : args);
                 validate?.Invoke();
@@ -924,7 +925,6 @@ namespace YLFramework.Core
 
         #region 加载(With LoadViewArgs)
 
-        // 加载
         internal static T LoadView<T>(Module module, string assetName, Transform parent = null, LoadViewArgs loadViewArgs = null) where T : View
         {
             return LoadViewSync<T>(module, assetName, null, parent, loadViewArgs, true);
@@ -935,7 +935,6 @@ namespace YLFramework.Core
             return LoadViewSync<T>(module, null, prefab, parent, loadViewArgs, false);
         }
 
-        // 异步加载
         internal static LoadViewRequest<T> LoadViewAsync<T>(Module module, string assetName,
             Transform parent = null, LoadViewArgs loadViewArgs = null) where T : View
         {

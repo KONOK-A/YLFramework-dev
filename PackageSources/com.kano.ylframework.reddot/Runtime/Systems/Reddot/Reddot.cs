@@ -3,7 +3,8 @@ using UnityEngine;
 
 namespace YLFramework.RedDots
 {
-    /// <summary>只切换显式指示器，不批量启停业务子物体，也不持有业务路径来源。</summary>
+    /// <summary>按路径聚合值控制显式指定的指示器，不持有业务来源。</summary>
+    /// <remarks>启用时订阅并刷新，停用或销毁时退订。停用本身保留原显隐，停用后显式刷新会隐藏有效指示器。</remarks>
     [AddComponentMenu("YLFramework/红点/Reddot")]
     public sealed class Reddot : MonoBehaviour
     {

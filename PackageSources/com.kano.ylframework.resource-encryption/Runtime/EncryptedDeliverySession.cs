@@ -14,7 +14,9 @@ using UnityEngine.ResourceManagement.ResourceProviders;
 
 namespace YLFramework.Resource.Encryption
 {
-    /// <summary>Explicit application startup gate for one immutable content version and its Addressables catalog.</summary>
+    /// <summary>在固定版本交付中校验安装内容，初始化 Addressables 并绑定受保护的 Bundle 提供者。</summary>
+    /// <remarks>应用须在 ResourceStartup 之前启动本会话，并保持目录、提供者和地址转换不变。
+    /// 先归还所有租约及直接取得的官方句柄，等待资源服务停止，再在 Unity 主线程调用 CloseAsync。</remarks>
     public sealed partial class EncryptedDeliverySession : IEncryptedBundleSession
     {
         private static bool _attempted;
@@ -60,7 +62,7 @@ namespace YLFramework.Resource.Encryption
         }
         internal long EmbeddedCipherHashBytes => Interlocked.Read(ref _embeddedCipherHashBytes);
 
-        /// <summary>Whether the dedicated remote cache is ready for protected downloads and loads in this session.</summary>
+        /// <summary>远端密文缓存已就绪且会话尚未关闭时为 true，不表示已下载具体内容。纯随包布局无需等待此值。</summary>
         public bool IsRemoteReady => Cache != null && _closing == null;
         internal IEncryptedBundleKeySource Keys
         {
@@ -71,7 +73,18 @@ namespace YLFramework.Resource.Encryption
             get;
         }
 
-        /// <summary>Call on Unity's main thread before publishing any YL or official Addressables resource consumer.</summary>
+        /// <summary>在 Unity 主线程启动固定交付。须先于任何其他 Addressables 使用者调用。</summary>
+        /// <param name="dedicatedCipherCache">独占的本地缓存绝对路径。仅随包安装时可为 null，混合布局在准备远端缓存时才使用。</param>
+        /// <param name="keys">应用提供的本地密钥来源，须在会话使用期间保持可用。</param>
+        /// <param name="token">取消本次启动。已开始的官方初始化不会因此回滚。</param>
+        /// <returns>成功时交付应用负责关闭的会话。纯远端布局会先打开缓存，混合布局须另行调用 PrepareRemoteAsync。</returns>
+        /// <remarks>启动检查和初始化的错误通过返回的任务报告。进入安装验证后即占用本进程的启动机会，失败后须修正输入并重启 Player。
+        /// 启动本身不下载或挂载业务 Bundle。</remarks>
+        /// <exception cref="PlatformNotSupportedException">需要 Windows x64 Release Player、
+        /// Mono 或 IL2CPP 后端及 Unity 主线程同步上下文。</exception>
+        /// <exception cref="ArgumentNullException">未提供密钥来源。</exception>
+        /// <exception cref="InvalidOperationException">重复启动，或已存在冲突的 Addressables 配置或操作。</exception>
+        /// <exception cref="InvalidDataException">安装内容、目录或提供者不符合固定交付描述。</exception>
         public static Task<EncryptedDeliverySession> StartAsync(string dedicatedCipherCache, IEncryptedBundleKeySource keys,
             CancellationToken token = default) => StartCoreAsync(dedicatedCipherCache, keys, false, token);
 
@@ -136,11 +149,13 @@ namespace YLFramework.Resource.Encryption
 #endif
         }
 
-        /// <summary>On the Unity thread, prepare the configured protected remote cache. Embedded content is already available.</summary>
-        /// <remarks>Overlapping callers share preparation. Cancelling one wait leaves the shared work running.</remarks>
+        /// <summary>在 Unity 主线程准备受保护远端组的缓存，不下载具体 Bundle。混合布局的随包内容无需等待此步骤。</summary>
+        /// <param name="token">只取消本次等待，不取消共享的准备工作。</param>
+        /// <returns>并发调用共用一次缓存准备。打开缓存失败由任务报告，失败后可以再次调用。</returns>
+        /// <exception cref="InvalidOperationException">调用时线程或配置不符、会话正在关闭，或没有远端组时可立即抛出。准备期间的状态变化由任务报告。</exception>
         public Task PrepareRemoteAsync(CancellationToken token = default) => PrepareRemoteAsync(token, null);
 
-        // Allows the Player fixture to hold readiness before any filesystem work, without replacing the real cache.
+        // 让 Player 测试在访问文件系统前暂停，以验证等待者独立取消；实际打开的仍是正式缓存。
         internal Task PrepareRemoteAsync(CancellationToken token, Task beforeCache)
         {
             CheckUnchanged();
@@ -356,10 +371,11 @@ namespace YLFramework.Resource.Encryption
 
         private EncryptedBundleCache RequireRemote() => Cache ?? throw new InvalidOperationException("The protected remote cache is not ready. Call PrepareRemoteAsync first.");
 
-        /// <summary>After all protected handles are released, wait for native unload and key return before closing the cipher cache.</summary>
-        /// <remarks>Call on the Unity thread. Outstanding owners or provider work are rejected; accepted calls share one terminal task.
-        /// An observed native unload failure faults the task without releasing the potentially live stream or cache.
-        /// If Unity never signals completion, the task stays pending.</remarks>
+        /// <summary>在 Unity 主线程发起关闭，等待原生卸载和密钥归还后再关闭密文缓存。</summary>
+        /// <returns>受理后重复调用返回同一任务。若 Unity 没有发出完成信号，任务会持续等待。</returns>
+        /// <remarks>原生卸载未能确认时任务失败，并保留 Unity 可能仍在读取的流和缓存。
+        /// 因尚有句柄或提供者工作被拒绝时，先释放句柄并等待在途工作结束，再调用本方法。</remarks>
+        /// <exception cref="InvalidOperationException">在其他线程调用，或仍有受保护句柄或提供者工作在途。调用时直接抛出。</exception>
         public Task CloseAsync()
         {
             if (Environment.CurrentManagedThreadId != _thread)
@@ -386,7 +402,7 @@ namespace YLFramework.Resource.Encryption
                     {
                         await _remotePreparation;
                     }
-                    catch (Exception) { /* The preparation task exposes its own failure. */ }
+                    catch (Exception) { /* 准备失败由原任务报告，关闭仍要继续等待原生卸载。 */ }
                 }
                 await Provider.DrainUnloadsAsync();
                 if (Addressables.InternalIdTransformFunc == _transform)

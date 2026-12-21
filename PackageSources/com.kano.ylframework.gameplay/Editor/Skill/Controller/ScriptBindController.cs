@@ -39,6 +39,8 @@ namespace YLFramework.Editor.Skill
         }
 
         /// <summary>取得数据基类及其派生类型，保留抽象类型；后续调用会重填同一列表。</summary>
+        /// <param name="parent">配表绑定的数据类型，作为类型筛选的起点。</param>
+        /// <returns>脚本索引中与该类型相同或继承它的类型。结果可能为空，创建实例前仍需排除抽象类和开放泛型。</returns>
         public static List<Type> GetAllSkillConfigDataTypes(Type parent) =>
             DomainScriptIndex.FillTypes(parent, _configDataTypes);
     }

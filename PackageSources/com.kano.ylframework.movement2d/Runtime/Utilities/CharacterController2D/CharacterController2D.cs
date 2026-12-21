@@ -6,7 +6,9 @@ using YLFramework.Extensions;
 namespace YLFramework.Character2D
 {
     /// <summary>通过接触判定、短距离形状投射和排队位移控制二维刚体角色。</summary>
-    /// <remarks>FixedUpdate 刷新接触状态，积分竖直速度并提交位移；投射结果不用于裁剪所有移动。</remarks>
+    /// <remarks>启用前准备至少一个可用的附属碰撞体。每个 FixedUpdate 先复核接触，再合并竖直积分、水平速度和显式位移。
+    /// <para>接触和短距离投射分别最多读取 10 项，投射只辅助判定接触，不沿整段位移扫掠。</para>
+    /// <para>状态变化在赋值后同步通知，监听者抛错会中断当前流程。停用会归还重力并静默清除输入和状态，运行时监听由订阅方解除。</para></remarks>
     [RequireComponent(typeof(Rigidbody2D))]
     public class CharacterController2D : MonoBehaviour
     {
@@ -62,7 +64,7 @@ namespace YLFramework.Character2D
 
         private Rigidbody2D _rigidbody2d;
 
-        internal int CheckCount; // 测试用
+        internal int CheckCount; // 编辑器按游戏时间整数秒统计复核次数，左右墙面合计一次。
 #if UNITY_EDITOR
         private int _lastSecond;
 #endif
@@ -76,7 +78,7 @@ namespace YLFramework.Character2D
         [Tooltip("是否自动旋转?如果开启，当前角色会根据地面倾斜角度自动旋转,始终保持与地面垂直")]
         public bool autoRotation = false;
 
-        // 是否在空中 用于自动控制旋转角度
+        // 仅在首次离地时归零角度，以免每步覆盖空中旋转。
         private bool _isInTheAir = false;
 
         [SerializeField]
@@ -107,7 +109,7 @@ namespace YLFramework.Character2D
         /// <summary>组件积分竖直速度时使用的重力倍率，仅在开启地面检测时生效。</summary>
         [Tooltip("检测地面时由角色组件计算竖直运动。关闭检测后恢复刚体原有的重力设置。")]
         public float gravityScale = 1;
-        /// <summary>组件积分下落速度时采用的速度上限大小。</summary>
+        /// <summary>组件下落速度的上限，单位为世界单位/秒。积分时按绝对值限制。</summary>
         [Tooltip("下落的最大速度(默认:20)")]
         [Range(1, 100)]
         public float maxFallingVelocity = 20;
@@ -121,18 +123,18 @@ namespace YLFramework.Character2D
 
         private CheckTop _checkTop;
 
-        /// <summary>地面法线相对世界向上的夹角阈值，判定使用严格小于比较。</summary>
+        /// <summary>地面法线与世界向上的最大夹角（度），等于阈值时不算地面。</summary>
         [Tooltip("地面倾斜角度,0代表水平无倾斜,如果为30,则是倾斜角度在30以内的地面,才会被认为是地面!")]
         [Range(1, 45)]
         public float groundAngle = 35;
 
-        /// <summary>墙面法线相对世界水平轴的夹角阈值，判定使用严格小于比较。</summary>
+        /// <summary>墙面法线与世界水平轴的最大夹角（度），等于阈值时不算墙面。</summary>
         [Tooltip("墙面倾斜角度,0代表竖直向上,如果为30,则是竖直向上往左或往右偏移30度以内认为是墙面!")]
         [Range(1, 45)]
         public float wallAngle = 20;
 
 
-        /// <summary>顶部法线相对世界向下的夹角阈值，判定使用严格小于比较。</summary>
+        /// <summary>顶部法线与世界向下的最大夹角（度），等于阈值时不算触顶。</summary>
         [Tooltip("角色头顶碰到的游戏物体的倾斜角度,在该角度范围内，认为碰到游戏物体!")]
         [Range(1, 60)]
         public float topAngle = 45;
@@ -237,7 +239,7 @@ namespace YLFramework.Character2D
         }
 
 
-        /// <summary>提交移动时按已观测刚体位置差计算的速度，不是当前排队位移。</summary>
+        /// <summary>每次提交时以可观测的刚体世界位置差除以固定步长得到的速度，单位为世界单位/秒。</summary>
         /// <remarks>合并输入并处理墙面限制后，位移的两个分量都为零时观测速度置零。该值可能与刚体自身的速度不同。</remarks>
         public Vector2 Velocity
         {
@@ -351,23 +353,23 @@ namespace YLFramework.Character2D
 
         #region 事件
 
-        /// <summary>通过落地状态 setter 改变值后触发，参数为新状态。</summary>
+        /// <summary>落地标记经属性更改后通知新值。上升时读取 IsGrounded 导致的清除不发通知。</summary>
         [Tooltip("是否在地面的值发生改变时触发")]
         [Header("是否在地面的值发生改变时触发")]
         public BoolUnityEvent onGroundValueChange;
-        /// <summary>通过触墙状态 setter 改变值后触发，参数为新状态。</summary>
+        /// <summary>触墙标记改变后通知新值。右侧未命中时可继续检查左侧，同一步内可能多次通知。</summary>
         [Tooltip("是否接触墙面的值发生改变时触发")]
         [Header("是否接触墙面的值发生改变时触发")]
         public BoolUnityEvent onTouchWallValueChange;
-        /// <summary>通过触顶状态 setter 改变值后触发，参数为新状态。</summary>
+        /// <summary>顶部接触标记改变后通知新值，关闭顶部检测时也可能收到 false。</summary>
         [Tooltip("头顶是否接触游戏物体的值发生改变时触发")]
         [Header("头顶是否接触游戏物体的值发生改变时触发")]
         public BoolUnityEvent onTopValueChange;
-        /// <summary>组件计算的速度改变后触发，参数为新速度。</summary>
+        /// <summary>观测速度改变后通知新值，单位为世界单位/秒。发起跳跃也可能使速度归零。</summary>
         [Tooltip("移动速度改变时触发")]
         [Header("移动速度改变时触发")]
         public Vector2UnityEvent onVelocityValueChange;
-        /// <summary>跳跃计数 setter 提交新值后触发，参数为新计数。</summary>
+        /// <summary>连续跳跃计数改变后通知新计数。跳跃时先增加计数再设置竖直初速度。</summary>
         [Tooltip("已跳跃的数量发生改变时触发")]
         [Header("已跳跃的数量发生改变时触发")]
         public IntUnityEvent onJumpCountValueChange;
@@ -408,6 +410,7 @@ namespace YLFramework.Character2D
                 return;
             }
 
+            // 状态通知可以让组件停用后立即重启，或重新选择碰撞体。仅检查 enabled 无法识别这类失效的物理步。
             int version = PhysicsVersion;
             if (!ChecksGround && (_ownsGravity || _checkGround != null))
             {
@@ -498,7 +501,7 @@ namespace YLFramework.Character2D
         #region 方法
 
         /// <summary>累加待提交的世界坐标位移，请在 FixedUpdate 中调用；停用或碰撞体无效时忽略。</summary>
-        /// <param name="delta">本次位移而非速度；空中触墙限制可能清除其水平分量。</param>
+        /// <param name="delta">世界单位表示的位移，无需再乘固定步长。空中向墙面移动时可能清除水平分量。</param>
         public void Move(Vector2 delta)
         {
             if (!isActiveAndEnabled || !HasValidColliders)
@@ -510,8 +513,9 @@ namespace YLFramework.Character2D
         }
 
 
-        /// <summary>将水平速度换算为固定步长位移；开启地面检测且落地时沿地面切线移动。</summary>
-        /// <param name="speed">带方向的移动速度，按 Time.fixedDeltaTime 换算位移。</param>
+        /// <summary>累加待提交的水平速度，接触刷新后再换算位移。开启地面检测且落地时沿地面切线移动。</summary>
+        /// <param name="speed">带方向的速度，单位为世界单位/秒，正值向右。提交时乘以固定步长。</param>
+        /// <remarks>建议每个 FixedUpdate 调用。若晚于本组件执行，输入留到下一步。停用或碰撞体无效时忽略。</remarks>
         public void MoveHorizontal(float speed)
         {
             if (isActiveAndEnabled && HasValidColliders)
@@ -538,6 +542,7 @@ namespace YLFramework.Character2D
             {
                 delta.x = 0;
             }
+            // 以精确零判断是否跳过本步。固定的位移容差会在缩短步长后吞掉原本有效的低速输入。
             if (delta.x == 0 && delta.y == 0)
             {
                 Velocity = Vector2.zero;
@@ -592,7 +597,8 @@ namespace YLFramework.Character2D
         }
 
         /// <summary>在地面检测开启且次数允许时发起跳跃，保留同一步水平输入并重置观测速度。</summary>
-        /// <param name="speed">竖直初速度，正值表示向上。</param>
+        /// <param name="speed">竖直初速度，单位为世界单位/秒。正值表示向上并清除落地标记。</param>
+        /// <remarks>停用、碰撞体失效或次数用尽时忽略。未开启地面检测时记录警告。尚有次数时允许在空中发起。</remarks>
         public void Jump(float speed)
         {
             if (!isActiveAndEnabled || !HasValidColliders)
@@ -639,8 +645,9 @@ namespace YLFramework.Character2D
         }
 
         /// <summary>发起可提前松开的跳跃，松开后在仍上升时施加额外减速。</summary>
-        /// <param name="speed">竖直初速度，正值表示向上。</param>
-        /// <param name="jumpAbortSpeedReduction">松开后的额外减速度，负值按零处理。</param>
+        /// <param name="speed">竖直初速度，单位为世界单位/秒，正值向上。</param>
+        /// <param name="jumpAbortSpeedReduction">松开后每秒额外减少的上升速度，单位为世界单位/秒²，负值按零处理。</param>
+        /// <remarks>停用、碰撞体无效、关闭地面检测或次数用尽时忽略。松开时调用 <see cref="JumpEnd"/>。</remarks>
         public void JumpStart(float speed, float jumpAbortSpeedReduction)
         {
             if (!isActiveAndEnabled || !HasValidColliders || !ChecksGround)
@@ -742,7 +749,8 @@ namespace YLFramework.Character2D
 
         /// <summary>重新选择本刚体的四向碰撞体；运行时添加或移除碰撞体后显式调用。</summary>
         /// <returns>是否找到可用于四向检测的已启用、非触发 Box、Circle 或 Capsule 碰撞体。</returns>
-        /// <remarks>按世界包围盒极值选择，允许四个方向共用同一碰撞体；失败时恢复重力并清空运动状态。</remarks>
+        /// <remarks>按世界包围盒极值选择，允许四个方向共用同一碰撞体。失败时记录错误、恢复重力并清空运动状态，修复后需再次刷新。
+        /// <para>在通知中调用即使成功也会中断原来的物理处理流程。</para></remarks>
         public bool RefreshColliders()
         {
             PhysicsVersion++;

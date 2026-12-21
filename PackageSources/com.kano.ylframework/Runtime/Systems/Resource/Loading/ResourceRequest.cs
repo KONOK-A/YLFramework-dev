@@ -5,18 +5,18 @@ using UnityEngine;
 
 namespace YLFramework.Resource
 {
-    /// <summary>单个资源消费者的等待状态；终态与结果是否已领取、请求是否已释放分别记录。</summary>
+    /// <summary>一次资源请求的等待状态。结果是否已领取、请求是否已释放需分别判断。</summary>
     public enum ResourceRequestStatus
     {
         /// <summary>仍在等待结果。</summary>
         Pending,
-        /// <summary>已成功产生结果，可由调用方单次领取。</summary>
+        /// <summary>已产生结果。即使已领取或随后失效，仍保留成功状态。</summary>
         Succeeded,
         /// <summary>取得失败，原因保存在请求错误中。</summary>
         Failed,
-        /// <summary>本消费者已取消等待，不代表共享生产已停止。</summary>
+        /// <summary>已取消本次等待。其他调用方共享的加载可能仍在继续。</summary>
         Canceled,
-        /// <summary>等待期间所属资源会话结束，不再交付结果。</summary>
+        /// <summary>等待期间资源服务停止或原执行会话失效，不再交付结果。</summary>
         Invalidated
     }
 
@@ -37,8 +37,12 @@ namespace YLFramework.Resource
         void NotifyInvalidation();
     }
 
-    /// <summary>独立消费者。yield 只等待终态；await 或 TakeResult 恰一次转交结果，Dispose 只释放未领取结果。</summary>
-    /// <remarks>所有操作在接受请求的 Unity 主线程执行；完成观察异常逐个报告，不改终态。</remarks>
+    /// <summary>代表一次独立等待。yield 仅等待终态，await 或 <see cref="TakeResult"/> 才领取结果。</summary>
+    /// <remarks>
+    /// 在接受请求的 Unity 主线程操作。await 会预约唯一领取权，并在领取或终态抛错后自动关闭请求。
+    /// 使用协程时应自行释放请求。释放会取消在途等待或归还未领取的结果，已经领取的租约由领取者负责。
+    /// <para>完成与领取之间，作用域或会话可能已关闭。即使状态为成功，领取时也可能因结果失效而抛错。</para>
+    /// </remarks>
     /// <typeparam name="T">成功时交付的结果类型；其释放规则由创建请求的入口指定。</typeparam>
     public class ResourceRequest<T> : CustomYieldInstruction, IDisposable, IResourceRequest
     {
@@ -81,7 +85,7 @@ namespace YLFramework.Resource
 
         ResourceRequestDiagnostics IResourceRequest.CaptureDiagnostics() => new(DiagnosticId, DiagnosticIdentity, Status, Error?.ToString());
 
-        /// <summary>当前等待状态；释放成功请求不会将成功终态改成取消。</summary>
+        /// <summary>本次等待的状态。成功后再释放请求，状态仍保持成功。</summary>
         public ResourceRequestStatus Status
         {
             get; private set;
@@ -91,16 +95,17 @@ namespace YLFramework.Resource
         {
             get; private set;
         }
-        /// <summary>是否已进入终态；为 true 不代表结果已经被领取。</summary>
+        /// <summary>等待是否已经结束。为 true 时可能仍未领取结果，也可能已经失败或取消。</summary>
         public bool IsDone => Status != ResourceRequestStatus.Pending;
         /// <summary>请求是否已释放或被会话关闭；释放后不能再领取结果。</summary>
         public bool IsDisposed
         {
             get; private set;
         }
-        /// <summary>供协程等待终态，不隐式领取或转移结果。</summary>
+        /// <summary>供协程判断是否还需等待。等待结束不会自动领取结果。</summary>
         public override bool keepWaiting => !IsDone;
-        /// <summary>在途借读 producer 进度；成功为 1，其他终态冻结最后样本；采样期间结束时沿用上一份已返回的值，首次采样前为零。</summary>
+        /// <summary>从 0 到 1 的进度。成功时为 1，失败、取消或失效时保留最后一次采样值。</summary>
+        /// <remarks>若采样时重入并结束请求，沿用上次已返回的值。首次采样前为零。</remarks>
         public float Progress
         {
             get
@@ -119,7 +124,13 @@ namespace YLFramework.Resource
         /// <summary>建立独立请求，并指定迟到或未领取结果的归还动作。</summary>
         internal ResourceRequest(Action<T> releaseResult = null) => this._releaseResult = releaseResult;
 
-        /// <summary>终态后订阅即时回放。通知栈中的退订/Dispose 不跳过已捕获的其他观察者。</summary>
+        /// <summary>在主线程按订阅顺序通知本次请求已结束。终态后订阅会在添加时立即回调。</summary>
+        /// <remarks>
+        /// 回调参数为当前请求。可用原委托退订。通知中退订或释放请求不会移除已捕获的其他回调。
+        /// 单个回调抛错会被记录，后续回调仍执行。此事件只通知状态，不为各观察者分别保留结果。
+        /// </remarks>
+        /// <exception cref="ObjectDisposedException">向已关闭的请求添加观察者。</exception>
+        /// <exception cref="InvalidOperationException">不在接受请求的线程订阅或退订。</exception>
         public event Action<ResourceRequest<T>> Completed
         {
             add
@@ -290,11 +301,11 @@ namespace YLFramework.Resource
             }
         }
 
-        /// <summary>成功结果单次转移。失败/取消抛原资源错误；Dispose 后始终抛 ObjectDisposedException。</summary>
+        /// <summary>手动领取一次结果，不自动关闭请求。取消时也抛出资源错误，与 await 的取消异常不同。</summary>
         /// <returns>由调用方接管的结果；后续释放本请求不再归还它。</returns>
-        /// <exception cref="ObjectDisposedException">请求已经释放或被会话关闭。</exception>
-        /// <exception cref="InvalidOperationException">线程不符、请求尚未成功、结果已经领取或已由 await 预约。</exception>
-        /// <exception cref="ResourceException">请求以错误终态结束。</exception>
+        /// <exception cref="ObjectDisposedException">请求已关闭或领取时所依赖的对象已释放。</exception>
+        /// <exception cref="InvalidOperationException">线程不符、请求尚未完成、结果已领取或已由 await 预约。</exception>
+        /// <exception cref="ResourceException">请求失败、取消，或交付时结果已失效。</exception>
         public T TakeResult()
         {
             CheckThread();
@@ -307,6 +318,8 @@ namespace YLFramework.Resource
 
         /// <summary>为唯一领取者保留结果；完成后领取结果并关闭请求，不依赖平台特定的 Handle.Task。</summary>
         /// <returns>仅对应本次请求的一次结果交割，不创建新的消费者。</returns>
+        /// <exception cref="ObjectDisposedException">请求已关闭。</exception>
+        /// <exception cref="InvalidOperationException">线程不符、已有等待者预约或结果已领取。</exception>
         public Awaiter GetAwaiter()
         {
             CheckThread();
@@ -341,6 +354,9 @@ namespace YLFramework.Resource
 
             /// <summary>在接受请求的线程登记一次续体；终态已到达时按完成事件规则即时通知。</summary>
             /// <param name="continuation">由编译器或调用者提供的唯一后续操作。</param>
+            /// <exception cref="ArgumentNullException">续体为 null。</exception>
+            /// <exception cref="InvalidOperationException">线程不符或已为本次请求登记过续体。</exception>
+            /// <exception cref="ObjectDisposedException">登记时请求已关闭。</exception>
             public void OnCompleted(Action continuation)
             {
                 _request.CheckThread();
@@ -356,8 +372,12 @@ namespace YLFramework.Resource
                 _request.Completed += _ => continuation();
             }
 
-            /// <summary>领取唯一结果并结束请求责任；取消使用标准取消异常，失败保留原资源异常。</summary>
+            /// <summary>等待结束后领取唯一结果并关闭请求。取消时抛出取消异常，失败时保留资源异常。</summary>
             /// <returns>由调用方或所属 Scope 接管的成功结果。</returns>
+            /// <exception cref="InvalidOperationException">线程不符或请求尚未完成。提前读取不会取消请求。</exception>
+            /// <exception cref="OperationCanceledException">等待已取消，包括在等待中主动释放请求。</exception>
+            /// <exception cref="ResourceException">请求失败、会话失效，或领取时结果无法再交付。</exception>
+            /// <exception cref="ObjectDisposedException">领取时请求或结果已释放，且没有保留的取消或失败原因。</exception>
             public T GetResult()
             {
                 _request.CheckThread();
@@ -424,7 +444,9 @@ namespace YLFramework.Resource
             return value;
         }
 
-        /// <summary>只退出自己的等待；已完成时无副作用，存在其他消费者时不撤销共享生产。</summary>
+        /// <summary>取消本次等待，不影响其他调用方共享的加载。请求结束后调用无影响。</summary>
+        /// <remarks>在途时同步通知完成观察者。已开始的底层加载仍可继续，迟到结果不会再次交付。</remarks>
+        /// <exception cref="InvalidOperationException">不在接受请求的线程调用。</exception>
         public void Cancel() => Cancel(ResourceEventRole.Caller);
 
         internal void Cancel(ResourceEventRole role)
@@ -513,7 +535,7 @@ namespace YLFramework.Resource
             NotifyObservers(snapshot);
         }
 
-        /// <summary>关闭本请求；在途时取消自己的等待，成功时只归还尚未领取的结果。</summary>
+        /// <summary>关闭请求。仍在等待时只取消本次等待，已成功时只归还尚未领取的结果。</summary>
         /// <remarks>先标记关闭再清理，防止重入重复释放；结果归还动作的异常会向外传播。</remarks>
         /// <exception cref="InvalidOperationException">未在接受请求的 Unity 主线程调用。</exception>
         public void Dispose() => Dispose(ResourceEventRole.Caller);

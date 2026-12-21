@@ -413,12 +413,97 @@ function Test-YLUnityHostProfile([object] $HostRecord, [int] $InputHandler, [boo
     return $true
 }
 
+function Get-YLUnityPlayerPaths($HostRecord) {
+    $root = Get-YLHostManagedPath $HostRecord 'P'
+    if (-not [IO.Directory]::Exists($root)) { return }
+    foreach ($entry in [IO.Directory]::GetFileSystemEntries($root)) {
+        $name = [IO.Path]::GetFileName($entry)
+        if ($name -in '.pinned','.git','.yl-workspace.json','.yl-owner.json','.lease') { throw "Protected Player root: $root" }
+        if ($name -cmatch '^[0-9a-f]{8}$') { $entry }
+    }
+}
+
+function Remove-YLUnityRunPlayers {
+    param($Workspace, $HostRecord, $Run, [IO.FileStream] $HostLease, [IO.FileStream] $ReportPin, [string[]] $Previous)
+    $fresh = @(Get-YLUnityPlayerPaths $HostRecord | Where-Object { $_ -notin $Previous })
+    if (-not $fresh.Count -or [IO.Path]::Exists((Join-Path $HostRecord.path '.pinned'))) { return }
+    $owned = Get-YLTestDirectory $Workspace $HostRecord.path
+    $result = Get-YLTestDirectory $Workspace $Run.path
+    if ($owned.kind -cne 'Host' -or $owned.id -cne $HostRecord.id -or $result.kind -cne 'Result' -or $result.id -cne $Run.id -or
+        -not $HostLease.CanWrite -or $HostLease.Name -ine (Join-Path $owned.path '.lease')) { throw 'Player cleanup requires the original host, lease and result.' }
+
+    # PlayerAcceptance 在结果根、模式目录或更深的子目录记录位置。只认本轮新建、且原始回执与归档相同的构建。
+    $prefixes = @{
+        'standalone-player-location.txt' = 'StandalonePlayer'; 'save-player-location.txt' = 'SavePlayer'
+        'unity-json-player-location.txt' = 'UnityJsonPlayer'; 'ui-player-path.txt' = 'UIPlayer'
+        'fsm-player-location.txt' = 'FsmPlayer'; 'movement2d-player-location.txt' = 'Movement2DPlayer'
+    }
+    $receipt = [ordered]@{ schemaVersion = 1; hostId = $owned.id; resultId = $result.id; removed = @(); status = 'Removed' }
+    $handles = [Collections.Generic.List[IO.FileStream]]::new()
+    try {
+        Assert-YLUnityHostIdle $owned
+        $allowPin = $null -ne $ReportPin -and $ReportPin.CanWrite -and $ReportPin.Name -ieq (Join-Path $result.path '.pinned')
+        $files = @(Get-YLTestTreeFiles $result.path -ProtectNested -AllowRootPin:$allowPin)
+        $targets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($locator in $files) {
+            $prefix = $prefixes[[IO.Path]::GetFileName($locator)]
+            if (-not $prefix) { continue }
+            $player = Get-YLTestPath ([IO.File]::ReadAllText($locator))
+            if ($player -notin $fresh -or -not $targets.Add($player)) { throw "Ambiguous or pre-existing Player location: $locator" }
+            $exe = if ($prefix -ceq 'UIPlayer') { 'UIAcceptance' } else { 'P' }
+            $output = [IO.Path]::GetDirectoryName($locator)
+            $log = if ($prefix -ceq 'UnityJsonPlayer') { 'player' } else { $prefix }
+            $copies = @{}
+            foreach ($round in 1,2) {
+                if ($round -eq 2 -and $prefix -ceq 'UIPlayer') { break }
+                $copies[(Join-Path $player "result-$round.json")] = Join-Path $output "$prefix-$round.json"
+                $copies[(Join-Path $player "player-$round.log")] = Join-Path $output "$log-$round.log"
+            }
+            $directories = @("${exe}_Data", "${exe}_BackUpThisFolder_ButDontShipItWithYourGame", 'D3D12', 'MonoBleedingEdge')
+            if ($prefix -cin 'UnityJsonPlayer','SavePlayer') { $directories += 'Store' }
+            $names = @("$exe.exe",'UnityCrashHandler64.exe','UnityPlayer.dll','GameAssembly.dll','baselib.dll','WinPixEventRuntime.dll',
+                '.fsm-owner.json','.movement2d-owner.json','.action-timing-owner.json','.pooling-owner.json','.overlap-owner.json','.reddot-owner.json')
+            foreach ($entry in [IO.Directory]::GetFileSystemEntries($player)) {
+                $name = [IO.Path]::GetFileName($entry)
+                if ([IO.Directory]::Exists($entry)) {
+                    if ($name -cnotin $directories) { throw "Unknown Player directory: $entry" }
+                } elseif ($name -cnotin $names -and -not $copies.ContainsKey($entry)) { throw "Unknown Player file: $entry" }
+            }
+            foreach ($file in @(Get-YLTestTreeFiles $player -ProtectNested)) {
+                $stream = [IO.File]::Open($file, 'Open', 'Read', 'Delete')
+                $handles.Add($stream)
+                if ($copies.ContainsKey($file)) {
+                    $copy = Get-YLTestPath $copies[$file]
+                    if (-not $stream.Length -or (Get-FileHash -InputStream $stream).Hash -cne (Get-FileHash -LiteralPath $copy).Hash) { throw "Player evidence mismatch: $copy" }
+                    $copies.Remove($file)
+                }
+            }
+            if ($copies.Count -or -not [IO.FileInfo]::new((Join-Path $player "$exe.exe")).Length -or
+                -not [IO.FileInfo]::new((Join-Path $player 'UnityPlayer.dll')).Length -or
+                -not [IO.Directory]::Exists((Join-Path $player "${exe}_Data"))) { throw "Incomplete Player or evidence: $player" }
+        }
+        if (-not $targets.Count) { throw 'No verified locator for the new Player output.' }
+        foreach ($player in $targets) {
+            $null = @(Get-YLTestTreeFiles $player -ProtectNested)
+            [IO.Directory]::Delete($player, $true)
+            $receipt.removed += $player
+        }
+    } catch {
+        $receipt.status = 'CleanupFailed'
+        $receipt['error'] = $_.Exception.Message
+        throw
+    } finally {
+        foreach ($handle in $handles) { $handle.Dispose() }
+        Write-YLTestJson -Path (Join-Path $result.path 'player-retention.json') -Value $receipt
+    }
+}
+
 function Invoke-YLUnitySuite {
     param(
         [string] $Repository, [object] $Definition, [object] $EditorProfile,
         [string] $Unity, [string] $WorkspaceRoot, [string] $Action, [string] $Suite, [string] $Module,
         [int] $TimeoutSeconds, [string] $Selection, [string] $DOTweenArchive, [bool] $KeepArtifacts, [Collections.IDictionary] $Summary,
-        [object] $SuiteClock = (New-YLTestClock), [switch] $InputSystemOnly
+        [object] $SuiteClock = (New-YLTestClock), [switch] $InputSystemOnly, [bool] $KeepReport = $false
     )
     Set-YLTestPhase $SuiteClock 'Inputs'
     $packed = Get-YLPackedCatalogProfile -Module $Module -EditorProfile $EditorProfile
@@ -476,6 +561,7 @@ function Invoke-YLUnitySuite {
     $hostLease = Lock-YLTestDirectory -Workspace $workspace -Path $hostRecord.path
     $run = $null
     $runLease = $null
+    $reportPin = $previousPlayers = $null
     $Summary['profile'] = $profile
     $Summary['host'] = [ordered]@{ path = $hostRecord.path; id = $hostRecord.id }
     $Summary['unity'] = [ordered]@{ executable = $Unity; requestedVersion = $EditorProfile.version; actualVersion = $null; execution = 'Unity Editor EditMode/PlayMode' }
@@ -497,7 +583,16 @@ function Invoke-YLUnitySuite {
         $Summary['ownerId'] = $run.id
         $Summary['summary'] = Join-Path $run.path 'summary.json'
         $Summary['status'] = 'Failed'
-        if ($KeepArtifacts) { [IO.File]::WriteAllText((Join-Path $run.path '.pinned'), 'Explicit KeepArtifacts retention.') }
+        if ($KeepArtifacts -or $KeepReport) {
+            $message = if ($KeepArtifacts) { 'Explicit KeepArtifacts retention.' } else { 'Explicit KeepReport retention.' }
+            $reportPin = [IO.File]::Open((Join-Path $run.path '.pinned'), 'CreateNew', 'Write', 'Read')
+            $reportPin.Write([Text.Encoding]::UTF8.GetBytes($message))
+            $reportPin.Flush()
+        }
+        if ($Action -ceq 'Run' -and -not $KeepArtifacts -and -not [IO.Path]::Exists((Join-Path $hostRecord.path '.pinned'))) {
+            try { $previousPlayers = @(Get-YLUnityPlayerPaths $hostRecord) }
+            catch { [Console]::Error.WriteLine('Player cleanup disabled: ' + $_.Exception.Message) }
+        }
         $sdk = $null
         if ($dotween) {
             $sdk = Get-YLIntegrationDotweenSdk -Repository $Repository -Archive $DOTweenArchive -OwnedSdkRoot (Join-Path $run.path 'ApprovedSdk')
@@ -847,8 +942,13 @@ function Invoke-YLUnitySuite {
                 $Summary['timings'] = Complete-YLTestClock $SuiteClock
                 $Summary['endUtc'] = [DateTime]::UtcNow.ToString('o')
                 Write-YLTestJson -Path $Summary.summary -Value $Summary
+                if ($Summary.status -ceq 'Passed' -and $null -ne $previousPlayers) {
+                    try { Remove-YLUnityRunPlayers $workspace $hostRecord $run $hostLease $reportPin $previousPlayers }
+                    catch { [Console]::Error.WriteLine('Player cleanup failed: ' + $_.Exception.Message) }
+                }
             }
         } finally {
+            if ($null -ne $reportPin) { $reportPin.Dispose() }
             if ($null -ne $runLease) { $runLease.Dispose() }
             $hostLease.Dispose()
         }

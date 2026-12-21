@@ -3,12 +3,11 @@ using YLFramework.Events;
 
 namespace YLFramework.Binding
 {
-    /// <summary>
-    /// 单源派生只读属性：源属性变化时用 selector 重新计算，并按 BindableProperty 的相同值规则通知自己的监听者。
-    /// 订阅由自身持有，Dispose（或 IUnregister.Unregister）后停止更新，重复释放安全。
-    /// </summary>
+    /// <summary>将一个源属性映射为只读属性，映射结果发生变化时通知监听者。</summary>
     /// <typeparam name="TSource">源属性值类型。</typeparam>
     /// <typeparam name="TTarget">映射后的值类型。</typeparam>
+    /// <remarks>映射对象持有源订阅。使用结束时调用 Dispose 或通过 IUnregister 注销。
+    /// 重复释放无影响，释放后仍可读取最后的值和显式通知目标监听者。</remarks>
     public sealed class MappedProperty<TSource, TTarget> : IReadOnlyBindableProperty<TTarget>, IUnregister, IDisposable
     {
         private readonly BindableProperty<TTarget> _target = new();
@@ -20,12 +19,15 @@ namespace YLFramework.Binding
         private bool _isDisposed;
 
         /// <summary>
-        /// 创建映射属性：订阅后立即计算初始值，初次计算失败会解除订阅。
-        /// 返回对象的释放责任归调用方，使用完毕后调用 <see cref="Dispose"/> 解除对源的订阅。
+        /// 先订阅源，再计算初值。初次计算失败会解除订阅。
         /// </summary>
         /// <param name="source">源属性；不能为 null。</param>
         /// <param name="selector">源值到目标值的映射委托；不能为 null。</param>
         /// <exception cref="ArgumentNullException">source 或 selector 为 null。</exception>
+        /// <remarks>
+        /// 由调用方负责释放映射。嵌套通知可能重复计算相同源值，建议保持映射函数无副作用。
+        /// 映射函数或比较器执行期间，若映射属性再次收到源通知或被释放，外层结果不再提交。
+        /// </remarks>
         public MappedProperty(IReadOnlyBindableProperty<TSource> source, Func<TSource, TTarget> selector)
         {
             if (source == null)
@@ -66,22 +68,26 @@ namespace YLFramework.Binding
         /// <summary>
         /// 注册目标值变化监听，返回用于注销本次注册的句柄；语义与 BindableProperty 一致。
         /// </summary>
+        /// <inheritdoc cref="IReadOnlyBindableProperty{TTarget}.Register"/>
         public IUnregister Register(Action<TTarget> onValueChanged) => _target.Register(onValueChanged);
 
         /// <summary>
         /// 先用当前映射值同步回调一次，成功后再注册目标值变化监听。
         /// </summary>
+        /// <inheritdoc cref="IReadOnlyBindableProperty{TTarget}.RegisterWithInitValue"/>
         public IUnregister RegisterWithInitValue(Action<TTarget> onValueChanged) =>
             _target.RegisterWithInitValue(onValueChanged);
 
         /// <summary>
-        /// 只监听一次目标值变化，在用户回调执行前消费注册，避免嵌套通知重复执行。
+        /// 只监听下一次目标值变化，进入回调前即注销，嵌套通知不会重复触发。
         /// </summary>
+        /// <inheritdoc cref="BindableProperty{TTarget}.RegisterOnce"/>
         public IUnregister RegisterOnce(Action<TTarget> onValueChanged) => _target.RegisterOnce(onValueChanged);
 
         /// <summary>
         /// 按委托注销普通目标值监听；未注册时为空操作，单次监听须通过其返回句柄取消。
         /// </summary>
+        /// <inheritdoc cref="BindableProperty{TTarget}.Unregister"/>
         public void Unregister(Action<TTarget> onValueChanged) => _target.Unregister(onValueChanged);
 
         /// <summary>
@@ -113,6 +119,7 @@ namespace YLFramework.Binding
         /// <summary>
         /// 返回当前映射值的字符串表示；值为 null 时返回空字符串。
         /// </summary>
+        /// <inheritdoc cref="BindableProperty{TTarget}.ToString"/>
         public override string ToString() => _target.ToString();
 
         /// <summary>通过统一注销契约释放源订阅，不清除目标监听。</summary>
@@ -163,6 +170,8 @@ namespace YLFramework.Binding
         /// <summary>
         /// 由单个源属性创建只读派生属性。调用方负责释放返回对象：调用 Dispose 或接入已有注销机制。
         /// </summary>
+        /// <typeparam name="TSource">用于计算的源值类型。</typeparam>
+        /// <typeparam name="TTarget">映射后的类型，按此类型的默认绑定比较规则判断变化。</typeparam>
         /// <param name="source">源属性，不能为 null。</param>
         /// <param name="selector">源值到目标值的映射委托，不能为 null；构造时即会调用。</param>
         /// <returns>持有源订阅的映射属性。</returns>

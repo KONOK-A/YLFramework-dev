@@ -61,6 +61,36 @@ namespace YLFramework.Tests
         }
 
         [UnityTest]
+        public IEnumerator ConsecutivePrefabDisposalsExcludeEveryRetiredHostUntilFrameEnd()
+        {
+            var template = new GameObject("YL.Singleton.Prefab.Repeated");
+            template.SetActive(false);
+            template.AddComponent<PrefabSingletonProbe>();
+            try
+            {
+                var first = PrefabSingletonProperty<PrefabSingletonProbe>.InstanceWithLoader(_ => template);
+                first.gameObject.SetActive(true);
+                PrefabSingletonProperty<PrefabSingletonProbe>.Dispose();
+                var second = PrefabSingletonProperty<PrefabSingletonProbe>.Instance;
+                second.gameObject.SetActive(true);
+                PrefabSingletonProperty<PrefabSingletonProbe>.Dispose();
+
+                var current = PrefabSingletonProperty<PrefabSingletonProbe>.Instance;
+                Assert.That(current, Is.Not.Null.And.Not.SameAs(first).And.Not.SameAs(second));
+                yield return null;
+                Assert.That(first == null && second == null, Is.True);
+                Assert.That(current != null, Is.True);
+                Assert.That(PrefabSingletonProperty<PrefabSingletonProbe>.Instance, Is.SameAs(current));
+            }
+            finally
+            {
+                PrefabSingletonProperty<PrefabSingletonProbe>.Dispose();
+                PrefabSingletonProperty<PrefabSingletonProbe>.PrefabLoader = Resources.Load<GameObject>;
+                Object.Destroy(template);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator PrefabDisposeSkipsTheRetiredCloneInTheSameFrame()
         {
             var template = new GameObject("YL.Singleton.Prefab.Template");

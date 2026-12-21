@@ -4,26 +4,14 @@ using YLFramework.Pooling;
 
 namespace YLFramework.Tables
 {
-    /// <summary>
-    /// 为数据项建立按指定键查询的索引。
-    /// 同一键可以关联多个数据项（multi-set：允许重复项，并保持添加顺序）。
-    /// <para>
-    /// 键由构造时传入的选择器在 Add/Remove 时实时计算，不单独保存每个数据项添加时的键；
-    /// 因此修改数据项的键属性后，Remove 无法定位旧索引项，会留下陈旧数据。
-    /// 契约：索引期间用于生成键的值必须保持稳定；需要变更时先按原状态 Remove，再修改并 Add。
-    /// </para>
-    /// <para>
-    /// 内部列表来自 <see cref="ListPool{T}"/>，字典来自 <see cref="DictionaryPool{TKey,TValue}"/>，
-    /// Clear/Dispose 会正确归还；null 键不受支持（抛 <see cref="ArgumentNullException"/>）。
-    /// 数据项仅以引用或值保存在列表中，清空与释放不会调用数据项的 Dispose。
-    /// </para>
-    /// <para>
-    /// 本类型非线程安全，且不提供嵌套操作保护：键选择器是用户委托，若选择器内 Dispose 索引，
-    /// 返回后会 fail-fast 抛 <see cref="ObjectDisposedException"/>；若选择器内 Add/Remove/Clear，则先按调用顺序完成。
-    /// </para>
-    /// </summary>
-    /// <typeparam name="TKey">索引键类型。</typeparam>
-    /// <typeparam name="TDataItem">数据项类型。</typeparam>
+    /// <summary>为同一个键按添加顺序保留多条数据，允许重复项。</summary>
+    /// <typeparam name="TKey">非空的索引键类型，允许空字符串。</typeparam>
+    /// <typeparam name="TDataItem">由业务持有的数据项类型。</typeparam>
+    /// <remarks>
+    /// <para>Add 和 Remove 都会重新计算键。更换键前应按原键移除全部相关项，改值后再添加，否则旧索引仍保留这些项。</para>
+    /// <para>选择器中的嵌套操作会先完成。若选择器释放了索引，外层操作在选择器返回后会抛出 <see cref="ObjectDisposedException"/>。</para>
+    /// <para>请串行使用。创建者负责调用 Dispose 归还内部容器，数据项本身不会随容器释放。</para>
+    /// </remarks>
     public class TableIndex<TKey, TDataItem> : IDisposable
     {
         private Dictionary<TKey, List<TDataItem>> _index;
@@ -32,11 +20,9 @@ namespace YLFramework.Tables
 
         private bool _isDisposed;
 
-        /// <summary>
-        /// 创建索引。
-        /// </summary>
-        /// <param name="keyGetterByDataItem">从数据项计算索引键的委托；不能为 null。</param>
-        /// <exception cref="ArgumentNullException"><paramref name="keyGetterByDataItem"/> 为 null。</exception>
+        /// <summary>借用字典并创建空索引。</summary>
+        /// <param name="keyGetterByDataItem">每次增删时从数据项计算非空键的函数。</param>
+        /// <exception cref="ArgumentNullException">键选择器为 null。</exception>
         public TableIndex(Func<TDataItem, TKey> keyGetterByDataItem)
         {
             _getKeyByDataItem = keyGetterByDataItem ??
@@ -44,7 +30,8 @@ namespace YLFramework.Tables
             _index = DictionaryPool<TKey, List<TDataItem>>.Allocate();
         }
 
-        /// <summary>当前拥有数据项的不同键数。</summary>
+        /// <summary>当前拥有数据项的不同键数，重复项不增加该值。</summary>
+        /// <exception cref="ObjectDisposedException">索引已释放。</exception>
         public int KeyCount
         {
             get
@@ -54,7 +41,11 @@ namespace YLFramework.Tables
             }
         }
 
-        /// <summary>查询键是否存在，不取出其数据项。</summary>
+        /// <summary>检查键是否仍有关联的数据项。</summary>
+        /// <param name="key">要查询的非空键。</param>
+        /// <returns>索引中存在该键时为 true。</returns>
+        /// <exception cref="ArgumentNullException">查询键为 null。</exception>
+        /// <exception cref="ObjectDisposedException">索引已释放。</exception>
         public bool ContainsKey(TKey key)
         {
             ThrowIfDisposed();
@@ -62,7 +53,9 @@ namespace YLFramework.Tables
             return _index.ContainsKey(key);
         }
 
-        /// <summary>复制当前的键，不保证不同键之间的顺序。</summary>
+        /// <summary>取得当前所有键的浅拷贝，不保证顺序。</summary>
+        /// <returns>键数组，无数据时为空数组。索引清空或释放后仍可使用。</returns>
+        /// <exception cref="ObjectDisposedException">索引已释放。</exception>
         public TKey[] GetKeys()
         {
             ThrowIfDisposed();
@@ -99,6 +92,7 @@ namespace YLFramework.Tables
                 return;
             }
 
+            // 字典接收键之前，新列表仍由本次调用负责。即使后续计算键哈希时抛错也要归还。
             list = ListPool<TDataItem>.Allocate();
             try
             {
@@ -151,7 +145,11 @@ namespace YLFramework.Tables
             return true;
         }
 
-        /// <summary>按添加顺序返回独立的浅拷贝。键不存在时返回空数组。</summary>
+        /// <summary>按添加顺序复制指定键的全部数据，保留重复项。</summary>
+        /// <param name="key">要查询的非空键。</param>
+        /// <returns>立即生成的浅拷贝，未命中时为空数组。清空或释放索引不影响结果，引用类型元素仍由业务持有。</returns>
+        /// <exception cref="ArgumentNullException">查询键为 null。</exception>
+        /// <exception cref="ObjectDisposedException">索引已释放。</exception>
         public IEnumerable<TDataItem> Get(TKey key)
         {
             ThrowIfDisposed();
@@ -159,8 +157,13 @@ namespace YLFramework.Tables
             return _index.TryGetValue(key, out var items) ? items.ToArray() : Array.Empty<TDataItem>();
         }
 
-        /// <summary>用查询结果替换调用方列表的内容，返回复制数量。未命中时清空列表。</summary>
-        /// <remarks>参数不合法或查找抛出异常时不改变列表。可复用已预留容量的列表。</remarks>
+        /// <summary>用查询结果覆盖调用方的列表，未命中也会清空列表。</summary>
+        /// <param name="key">要查询的非空键。</param>
+        /// <param name="destination">调用方提供的可复用列表，复制后保留添加顺序和重复项。</param>
+        /// <returns>写入的项数，未命中时为 0。</returns>
+        /// <remarks>参数校验或查找抛错时，原列表内容保持不变。</remarks>
+        /// <exception cref="ArgumentNullException">查询键或目标列表为 null。</exception>
+        /// <exception cref="ObjectDisposedException">索引已释放。</exception>
         public int CopyTo(TKey key, List<TDataItem> destination)
         {
             ThrowIfDisposed();
@@ -231,8 +234,6 @@ namespace YLFramework.Tables
         /// <summary>在访问字典前拒绝 null 键，为键选择器或查询参数提供统一错误上下文。</summary>
         private static void ThrowIfKeyNull(TKey key)
         {
-            // Dictionary 对 null 键会抛 ArgumentNullException，这里提前给出更明确的上下文；
-            // 对值类型键该判断恒为 false，不影响正常路径。
             if (key == null)
             {
                 throw new ArgumentNullException(nameof(key), "TableIndex 不支持 null 键，请保证键选择器返回非空键。");

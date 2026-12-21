@@ -6,10 +6,14 @@ using BigInteger = System.Numerics.BigInteger;
 
 namespace YLFramework.Serialization
 {
-    /// <summary>
-    /// Explicit Json.NET support for twelve Unity value types and their nullable forms.
-    /// Components are complete and case-sensitive, with separate Single, Int32 and byte numeric contracts.
-    /// </summary>
+    /// <summary>为十二种 Unity 值类型及其可空形式提供按分量读写的 Json.NET 转换器。</summary>
+    /// <remarks>
+    /// <para>将实例加入调用方的 JsonSerializerSettings.Converters 即可使用，不修改全局设置。</para>
+    /// <para>支持 Vector2、Vector3、Vector4、Quaternion、Color、Rect、
+    /// Vector2Int、Vector3Int、RectInt、Color32、Bounds 和 BoundsInt。</para>
+    /// <para>Bounds 保存 center 和 extents，BoundsInt 保存 position 和 size。</para>
+    /// <para>浮点分量必须有限，整数分量须为 Int32 范围内的 JSON 整数，Color32 各通道限 0 到 255。</para>
+    /// </remarks>
     public sealed class UnityValueJsonConverter : JsonConverter
     {
         private static readonly string[] _vector2Names = { "x", "y" };
@@ -21,7 +25,10 @@ namespace YLFramework.Serialization
         private static readonly string[] _boundsIntNames = { "position", "size" };
         private static readonly BigInteger _maximumSingleInteger = new BigInteger(float.MaxValue);
 
-        /// <inheritdoc />
+        /// <summary>检查目标是否属于支持的 Unity 值类型或其可空形式。</summary>
+        /// <param name="objectType">Json.NET 请求转换的声明类型。</param>
+        /// <returns>能按本转换器的分量格式处理时为 true。</returns>
+        /// <exception cref="ArgumentNullException">类型为 null。</exception>
         public override bool CanConvert(Type objectType)
         {
             var type = Nullable.GetUnderlyingType(objectType) ?? objectType;
@@ -31,8 +38,11 @@ namespace YLFramework.Serialization
                 type == typeof(Color32) || type == typeof(Bounds) || type == typeof(BoundsInt);
         }
 
-        /// <summary>Writes every component without normalization, clamping or global settings changes.</summary>
-        /// <exception cref="JsonSerializationException">The value is unsupported or contains a non-finite component.</exception>
+        /// <summary>写出全部分量，保留零值，不归一化四元数或限制颜色范围。</summary>
+        /// <param name="writer">调用方持有的输出写入器，转换完成后仍由调用方管理。</param>
+        /// <param name="value">要写入的受支持值，null 写作 JSON null。</param>
+        /// <param name="serializer">本次序列化上下文，嵌套向量仍由本转换器直接写出。</param>
+        /// <exception cref="JsonSerializationException">值类型不受支持或含非有限分量，嵌套对象可能已部分写入。</exception>
         public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer)
         {
             if (value == null)
@@ -88,17 +98,20 @@ namespace YLFramework.Serialization
                 }
                 else
                 {
-                    // Mono's Single formatter can round Single.MaxValue above the accepted numeric range.
+                    // Mono 的单精度短格式可能将 float.MaxValue 舍入到可读范围之外，扩为 double 后再写出。
                     writer.WriteValue((double)values[i]);
                 }
             }
             writer.WriteEndObject();
         }
 
-        /// <summary>
-        /// Reads a complete component object. Only a nullable target accepts JSON null; existing values never fill gaps.
-        /// </summary>
-        /// <exception cref="JsonSerializationException">The object, component set or numeric value is invalid.</exception>
+        /// <summary>按精确区分大小写的分量名读取完整对象，分量顺序不限。</summary>
+        /// <param name="reader">已定位到值起始位置的读取器，由调用方持有。</param>
+        /// <param name="objectType">待构造的 Unity 值类型或其可空形式。</param>
+        /// <param name="existingValue">已有值，忽略该值，不用它补齐缺失分量。</param>
+        /// <param name="serializer">本次反序列化上下文，嵌套向量直接按相同规则读取。</param>
+        /// <returns>由完整分量构造的新值，仅可空目标读到 JSON null 时返回 null。</returns>
+        /// <exception cref="JsonSerializationException">类型或结构不受支持，分量缺失、重复、未知，或数值不符合目标分量要求。</exception>
         public override object ReadJson(JsonReader reader, Type objectType, object existingValue, JsonSerializer serializer)
         {
             var nullable = Nullable.GetUnderlyingType(objectType);
@@ -118,6 +131,7 @@ namespace YLFramework.Serialization
             var values = isInteger || isBounds ? null : new float[names.Length];
             var integers = isInteger ? new int[names.Length] : null;
             var children = isBounds ? new object[names.Length] : null;
+            // 每个分量占一位，允许乱序输入，同时在读到重复字段或对象提前结束时拒绝数据。
             var seen = 0;
             while (reader.Read())
             {
@@ -133,6 +147,7 @@ namespace YLFramework.Serialization
                     }
                     if (type == typeof(Bounds))
                     {
+                        // Bounds 内部保存半尺寸，先换成整尺寸再构造可能使原本有限的分量溢出。
                         return new Bounds((Vector3)children[0], Vector3.zero) { extents = (Vector3)children[1] };
                     }
                     if (type == typeof(BoundsInt))
@@ -183,6 +198,7 @@ namespace YLFramework.Serialization
             {
                 throw Invalid(reader, "A component must be a JSON number, not " + reader.TokenType + ".");
             }
+            // 大整数转为 double 时可能舍入到边界内，先按整数精度检查范围。
             if (reader.Value is BigInteger integer && (integer > _maximumSingleInteger || integer < -_maximumSingleInteger))
             {
                 throw Invalid(reader, "The integer component is outside the Single range.");
@@ -193,6 +209,7 @@ namespace YLFramework.Serialization
                 throw Invalid(reader, "A component must be finite and within the Single range.");
             }
             var value = (float)number;
+            // 保留能表示的次正规数，但不让非零输入静默变成零。
             if (number != 0 && value == 0)
             {
                 throw Invalid(reader, "The nonzero component underflows to Single zero.");

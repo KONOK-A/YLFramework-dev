@@ -81,6 +81,7 @@ namespace YLFramework.Editor.Resource
                     return SwitchResult.Rejected;
                 }
 
+                // 自定义脚本的能力检查可以执行编辑器代码，写入偏好前再次核实当前列表和编辑器状态。
                 if (index >= settings.DataBuilders.Count || settings.DataBuilders[index] != target || !CanSwitch(settings))
                 {
                     error = "Play Mode Script 列表在检查期间发生变化。请重新选择。";
@@ -131,6 +132,7 @@ namespace YLFramework.Editor.Resource
                 return preferredIndex;
             }
 
+            // 原位置已变化时，只有同一脚本在列表中恰好出现一次才能确定新的索引。
             int index = builders.IndexOf(target);
             return index == builders.LastIndexOf(target) ? index : -1;
         }
@@ -266,6 +268,7 @@ namespace YLFramework.Editor.Resource
                     return;
                 }
 
+                // 被动刷新不调用可能改写缓存的官方读取入口。磁盘格式无法识别时才使用用户显式读取过的结果。
                 _displayIndex = ResourcePlayModeCache.TryReadInstalledFormat(CachePath, out int index) ? index : _liveIndex;
 
                 if (!_displayIndex.HasValue)

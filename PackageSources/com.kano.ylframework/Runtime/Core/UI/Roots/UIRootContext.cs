@@ -4,7 +4,7 @@ using UnityEngine.UI;
 
 namespace YLFramework.Core
 {
-    /// <summary>实际 UI 根的身份、层映射和模态承载。不拥有业务、请求、Camera 或第二套缩放配置。</summary>
+    /// <summary>将 UI 根的层级容器和模态遮罩映射到场景对象。渲染和缩放沿用根对象上的组件配置。</summary>
     [DisallowMultipleComponent]
     public sealed class UIRootContext : MonoBehaviour
     {
@@ -99,6 +99,10 @@ namespace YLFramework.Core
             }
         }
         /// <summary>返回明确配置的层容器。缺层、已销毁层或跨根引用均报错，不补层也不回退。</summary>
+        /// <param name="index">从 0 开始的本根层索引。即使查询其他层，也需要有效的第 0 层。</param>
+        /// <returns>该层绑定的容器，仍由当前 UI 根管理。</returns>
+        /// <exception cref="InvalidOperationException">根组件或场景无效，或未配置任何层。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">索引越界、第 0 层或指定层的容器及遮罩绑定无效。</exception>
         public Transform GetLayer(int index)
         {
             ValidateRoot(index);

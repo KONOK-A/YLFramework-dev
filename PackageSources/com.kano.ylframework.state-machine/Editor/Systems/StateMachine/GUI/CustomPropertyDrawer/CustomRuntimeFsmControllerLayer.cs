@@ -26,6 +26,9 @@ namespace YLFramework.Editor.StateMachine
             : EditorGUIUtility.singleLineHeight;
 
         /// <summary>显示层名与配置资产，保留原生混合值及 Prefab 属性菜单。</summary>
+        /// <param name="rect">整行的绘制范围，窄栏需为上下两个字段预留高度。</param>
+        /// <param name="property">包含层名和配置资产引用的序列化层。</param>
+        /// <param name="label">整层的属性标签，用于 Unity 的属性作用域。</param>
         public override void OnGUI(Rect rect, SerializedProperty property, GUIContent label)
         {
             using var scope = new EditorGUI.PropertyScope(rect, label, property);
@@ -127,6 +130,10 @@ namespace YLFramework.Editor.StateMachine
             return null;
         }
 
+        /// <summary>按当前 Inspector 宽度为单行或双行布局预留高度。</summary>
+        /// <param name="property">待绘制的配置层，字段值不影响高度。</param>
+        /// <param name="label">配置层的属性标签，不参与高度计算。</param>
+        /// <returns>单行高度，或两行高度加 Unity 标准行间距。</returns>
         public override float GetPropertyHeight(SerializedProperty property, GUIContent label) => RowHeight;
     }
 }

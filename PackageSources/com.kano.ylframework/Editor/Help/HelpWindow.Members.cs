@@ -56,7 +56,7 @@ namespace YLFramework.Editor.Help
             }
         }
 
-        /// <summary>当前类型的成员筛选：分类过滤后按加权分数排序；同分保持原顺序，空查询保持原顺序。</summary>
+        /// <summary>先按类别筛选，再按匹配程度排序。空查询和同分成员沿用索引顺序。</summary>
         private HelpApiMember[] FilteredMembers(HelpApiType type)
         {
             var filterKey = type.Id + "\n" + memberSearch + "\n" + apiCategory;
@@ -70,7 +70,7 @@ namespace YLFramework.Editor.Help
             return _memberFiltered;
         }
 
-        /// <summary>成员分类芯片：只显示实际存在的类别与真实数量。</summary>
+        /// <summary>仅为当前类型具有的成员类别显示筛选按钮和数量。</summary>
         private void DrawCategoryChips(HelpApiType type, string[] groups)
         {
             var labels = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>("", "全部  " + type.Entries.Length) };
@@ -136,7 +136,7 @@ namespace YLFramework.Editor.Help
             GUILayout.Space(10);
         }
 
-        /// <summary>成员信息块：圆角弱轮廓 + 左侧强调线；顶部摘要可点击，展开详情仍在同一块内。</summary>
+        /// <summary>绘制可展开的成员行。详情按类型和完整签名分别保存，避免同名重载共用展开状态。</summary>
         private void DrawMemberRow(HelpApiType type, HelpApiMember entry, float indent)
         {
             var key = type.Id + "\n" + entry.Signature;
@@ -187,11 +187,9 @@ namespace YLFramework.Editor.Help
             GUI.Label(new Rect(header.x, header.y + nameHeight, inner, summaryHeight), new GUIContent(summary, summary), _memberSummary);
             if (expanded)
             {
-                // 摘要与详情之间：略强于普通边框的低对比分隔线，上下留出间距。
                 GUILayout.Space(6);
                 var divider = GUILayoutUtility.GetRect(inner, 1, GUILayout.Width(inner));
                 EditorGUI.DrawRect(new Rect(divider.x + 2, divider.y, Mathf.Max(0, divider.width - 4), 1), _palette.MemberDivider);
-                // 详情区在块内再水平内缩 4px，与外层边框和摘要文字都拉开距离。
                 GUILayout.Space(8);
                 GUILayout.BeginHorizontal();
                 GUILayout.Space(4);
@@ -220,7 +218,7 @@ namespace YLFramework.Editor.Help
             GUILayout.Space(6);
         }
 
-        /// <summary>同名重载归组信息块：显示数量，展开后按块列出具体重载。</summary>
+        /// <summary>按成员名折叠同名重载。每次只展开一个重载组，组内成员可分别展开。</summary>
         private void DrawOverloadGroup(HelpApiType type, string name, HelpApiMember[] items)
         {
             var key = type.Id + "\n#" + name;
@@ -282,7 +280,6 @@ namespace YLFramework.Editor.Help
                 ShowNotification(new GUIContent("已复制签名"));
                 Repaint();
             }
-            // 完整签名放进轻量 code 区域，和下面的 XML 正文样式区分开。
             var codeInner = Mathf.Max(40f, inner - 18);
             var signatureHeight = Mathf.Max(_codeWrap.lineHeight, _codeWrap.CalcHeight(new GUIContent(entry.Signature), codeInner));
             var codeArea = GUILayoutUtility.GetRect(inner, signatureHeight + 18, GUILayout.Width(inner));
