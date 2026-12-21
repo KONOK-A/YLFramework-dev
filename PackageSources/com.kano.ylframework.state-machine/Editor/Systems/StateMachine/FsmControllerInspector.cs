@@ -44,7 +44,8 @@ namespace YLFramework.Editor.StateMachine
         private void OnEnable()
         {
             _layers = new ReorderableList(serializedObject, serializedObject.FindProperty(LayersPath),
-                targets.Length == 1, false, true, true);
+                draggable: targets.Length == 1, displayHeader: false,
+                displayAddButton: true, displayRemoveButton: true);
             _layers.drawNoneElementCallback = DrawEmptyLayerList;
             _layers.elementHeightCallback = _ => CustomRuntimeFsmControllerLayer.RowHeight + RowInset * 2f;
             _layers.drawElementCallback = (rect, index, isActive, isFocused) =>

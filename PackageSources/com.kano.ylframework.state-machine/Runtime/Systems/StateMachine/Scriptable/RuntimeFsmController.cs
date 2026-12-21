@@ -48,7 +48,11 @@ namespace YLFramework.StateMachine
                 foreach (var script in state.stateScripts)
                 {
                     var type = script == null ? null : YLFramework.Foundation.AssemblyTool.GetType(script.className);
-                    if (type != null && !type.IsAbstract && !type.ContainsGenericParameters && typeof(FsmState).IsAssignableFrom(type) && type.GetConstructor(System.Type.EmptyTypes) != null)
+                    if (type != null &&
+                        !type.IsAbstract &&
+                        !type.ContainsGenericParameters &&
+                        typeof(FsmState).IsAssignableFrom(type) &&
+                        type.GetConstructor(System.Type.EmptyTypes) != null)
                     {
                         continue;
                     }

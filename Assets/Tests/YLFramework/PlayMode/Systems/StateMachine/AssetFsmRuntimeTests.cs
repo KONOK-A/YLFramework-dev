@@ -278,6 +278,14 @@ namespace YLFramework.Tests.Extensions.Behavior
             Assert.That(fire, Is.False);
             Assert.That(host.TryGetInt("A", "Rate", out _), Is.False);
             Assert.That(host.TryGetInt("Missing", "Level", out _), Is.False);
+            Assert.That(host.GetInt("Level"), Is.EqualTo(7));
+            Assert.That(host.GetFloat("Rate"), Is.EqualTo(1.25f));
+            var firstLevel = host.RuntimeFsmController[0].parameters[2];
+            firstLevel.value = 0.75f;
+            Assert.That(host.GetInt("Level"), Is.EqualTo(7), "跨层读取先转换为整数，再跳过零值。");
+            firstLevel.value = -2.5f;
+            Assert.That(host.GetInt("Level"), Is.EqualTo(-2));
+
             host.SetInt("Level", 3);
             Assert.That(host.TryGetInt("A", "Level", out var a) && a == 3, Is.True);
             Assert.That(host.TryGetInt("B", "Level", out var b) && b == 3, Is.True);
@@ -610,6 +618,23 @@ namespace YLFramework.Tests.Extensions.Behavior
             Assert.That(first.RuntimeFsmControllerLayers.Count, Is.EqualTo(1));
             Assert.That(second.RuntimeFsmControllerLayers.Count, Is.EqualTo(1));
             Assert.That(trace.Events.Exists(item => item.StartsWith("Never.")), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator QueuedTriggerRemainsVisibleWithoutConsumingItOnRead()
+        {
+            var host = Host(Asset("Queue"), "A");
+            yield return null;
+            var instance = host.GetCurrentStateInfo(0).Instance;
+            var hash = FsmController.StringToHash("Fire");
+            instance.SetTrigger(hash);
+            instance.SetTrigger(hash);
+            instance.ClearTrigger(hash);
+
+            Assert.That(host.TryGetTrigger("A", "Fire", out var pending), Is.True);
+            Assert.That(pending, Is.True);
+            Assert.That(host.GetTrigger("Fire"), Is.True);
+            Assert.That(instance.GetTriggerCount(hash), Is.EqualTo(1));
         }
 
         [UnityTest]

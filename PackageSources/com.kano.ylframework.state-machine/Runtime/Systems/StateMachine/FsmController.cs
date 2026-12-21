@@ -28,6 +28,10 @@ namespace YLFramework.StateMachine
 
         #region 字段
 
+        private const int UpdatePhase = 0;
+        private const int LateUpdatePhase = 1;
+        private const int FixedUpdatePhase = 2;
+
         [SerializeField]
         private List<RuntimeFsmControllerLayer> runtimeFsmControllerLayers = new List<RuntimeFsmControllerLayer>();
 
@@ -81,29 +85,14 @@ namespace YLFramework.StateMachine
             {
                 _runtimeControllers.Clear();
 
-                if (Application.isPlaying && (IsInitialized || _isInitializing))
+                foreach (var layer in RuntimeFsmControllerLayers)
                 {
-                    foreach (var item in _activeLayers)
+                    if (layer.controller == null)
                     {
-                        if (item.controller == null)
-                        {
-                            continue;
-                        }
-
-                        _runtimeControllers.Add(item.controller);
+                        continue;
                     }
-                }
-                else
-                {
-                    foreach (var item in runtimeFsmControllerLayers)
-                    {
-                        if (item.controller == null)
-                        {
-                            continue;
-                        }
 
-                        _runtimeControllers.Add(item.controller);
-                    }
+                    _runtimeControllers.Add(layer.controller);
                 }
 
                 return _runtimeControllers;
@@ -145,15 +134,15 @@ namespace YLFramework.StateMachine
 
         /// <summary>驱动逻辑阶段，并在关闭后重新启用时启动尚未运行的层。</summary>
         private void Update()
-            => Tick(0);
+            => Tick(UpdatePhase);
 
         /// <summary>向活动层转发后置更新阶段。</summary>
         private void LateUpdate()
-            => Tick(1);
+            => Tick(LateUpdatePhase);
 
         /// <summary>向活动层转发固定步长更新阶段。</summary>
         private void FixedUpdate()
-            => Tick(2);
+            => Tick(FixedUpdatePhase);
 
         /// <summary>按阶段快照驱动仍归属宿主的层，跳过被回调移除的实例。</summary>
         private void Tick(int phase)
@@ -174,7 +163,7 @@ namespace YLFramework.StateMachine
                         continue;
                     }
 
-                    if (phase == 0 && !item.HasStarted)
+                    if (phase == UpdatePhase && !item.HasStarted)
                     {
                         StartInstance(item);
                     }
@@ -184,11 +173,11 @@ namespace YLFramework.StateMachine
                         continue;
                     }
 
-                    if (phase == 0)
+                    if (phase == UpdatePhase)
                     {
                         item.Update();
                     }
-                    else if (phase == 1)
+                    else if (phase == LateUpdatePhase)
                     {
                         item.LateUpdate();
                     }
@@ -214,7 +203,7 @@ namespace YLFramework.StateMachine
             _activeLayers.Clear();
             try
             {
-                CloseInstances(snapshot, true);
+                CloseInstances(snapshot, dispose: true);
             }
             finally
             {
@@ -229,7 +218,7 @@ namespace YLFramework.StateMachine
         {
             if (resetOnDisable)
             {
-                CloseInstances(_instances.ToArray(), false);
+                CloseInstances(_instances.ToArray(), dispose: false);
             }
         }
 
@@ -517,7 +506,7 @@ namespace YLFramework.StateMachine
         /// </summary>
         /// <param name="nameHash">Trigger 参数名称哈希。</param>
         public void ResetTrigger(int nameHash)
-            => BroadcastParameter(nameHash, 0, ParameterType.Trigger, true);
+            => BroadcastParameter(nameHash, 0, ParameterType.Trigger, resetTrigger: true);
 
         /// <summary>读取一个运行层的布尔参数，区分未命中与值为 false。</summary>
         /// <param name="layerName">实例创建时的层名，区分大小写。</param>
@@ -581,7 +570,8 @@ namespace YLFramework.StateMachine
                     parameter.parameterType == type && parameter.name == name)
                 {
                     value = type == ParameterType.Trigger && instance.GetTriggerCount(hash) > 0
-                        ? 1 : instance.GetParamter(hash);
+                        ? 1
+                        : parameter.value;
                     return true;
                 }
             }
@@ -605,7 +595,8 @@ namespace YLFramework.StateMachine
         {
             foreach (var item in _instances)
             {
-                if (item.Parameters.TryGetValue(nameHash, out var parameter) && parameter.parameterType == ParameterType.Bool && item.GetParamter(nameHash) == 1)
+                if (item.Parameters.TryGetValue(nameHash, out var parameter) &&
+                    parameter.parameterType == ParameterType.Bool && parameter.value == 1)
                 {
                     return true;
                 }
@@ -631,15 +622,16 @@ namespace YLFramework.StateMachine
         {
             foreach (var item in _instances)
             {
-                if (!item.Parameters.TryGetValue(nameHash, out var parameter) || parameter.parameterType != ParameterType.Float)
+                if (!item.Parameters.TryGetValue(nameHash, out var parameter) ||
+                    parameter.parameterType != ParameterType.Float)
                 {
                     continue;
                 }
 
-                float v = item.GetParamter(nameHash);
-                if (v != 0)
+                float value = parameter.value;
+                if (value != 0)
                 {
-                    return v;
+                    return value;
                 }
             }
 
@@ -663,15 +655,16 @@ namespace YLFramework.StateMachine
         {
             foreach (var item in _instances)
             {
-                if (!item.Parameters.TryGetValue(nameHash, out var parameter) || parameter.parameterType != ParameterType.Int)
+                if (!item.Parameters.TryGetValue(nameHash, out var parameter) ||
+                    parameter.parameterType != ParameterType.Int)
                 {
                     continue;
                 }
 
-                int v = (int)(item.GetParamter(nameHash));
-                if (v != 0)
+                int value = (int)parameter.value;
+                if (value != 0)
                 {
-                    return v;
+                    return value;
                 }
             }
 
@@ -695,7 +688,9 @@ namespace YLFramework.StateMachine
         {
             foreach (var item in _instances)
             {
-                if (item.Parameters.TryGetValue(nameHash, out var parameter) && parameter.parameterType == ParameterType.Trigger && (item.GetTriggerCount(nameHash) > 0 || item.GetParamter(nameHash) == 1))
+                if (item.Parameters.TryGetValue(nameHash, out var parameter) &&
+                    parameter.parameterType == ParameterType.Trigger &&
+                    (item.GetTriggerCount(nameHash) > 0 || parameter.value == 1))
                 {
                     return true;
                 }
@@ -721,7 +716,7 @@ namespace YLFramework.StateMachine
         {
             foreach (var item in _instances)
             {
-                if (item.Parameters.ContainsKey(name) && item.Parameters[name].parameterType == type)
+                if (item.Parameters.TryGetValue(name, out var parameter) && parameter.parameterType == type)
                 {
                     return true;
                 }

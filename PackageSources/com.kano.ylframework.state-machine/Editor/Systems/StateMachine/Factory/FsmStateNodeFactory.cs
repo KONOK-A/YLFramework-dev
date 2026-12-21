@@ -15,12 +15,13 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="defaultState">是否设为该层默认节点。</param>
         /// <param name="isSubStateMachine">是否为子状态机容器；此方法不创建内部节点。</param>
         /// <param name="parent">完整祖先列表，直接赋给节点而非复制。</param>
-        /// <param name="isBuildInState">是否标记为内置节点。</param>
-        /// <param name="buildInStateName">内置节点种类标识。</param>
+        /// <param name="isBuiltInState">是否标记为内置节点。</param>
+        /// <param name="builtInStateName">内置节点种类标识。</param>
         /// <returns>新增节点；名称重复时为 null。</returns>
-        public static FsmStateNodeData CreateStateNode(RuntimeFsmController controller, string name, Rect rect, bool defaultState, bool isSubStateMachine = false, List<string> parent = null, bool isBuildInState = false, string buildInStateName = "")
+        public static FsmStateNodeData CreateStateNode(RuntimeFsmController controller, string name, Rect rect,
+            bool defaultState, bool isSubStateMachine = false, List<string> parent = null,
+            bool isBuiltInState = false, string builtInStateName = "")
         {
-
             if (controller.GetStateNodeData(name) != null)
             {
                 string message = string.Format("创建状态节点失败,名称:{0}重复!", name);
@@ -35,8 +36,8 @@ namespace YLFramework.Editor.StateMachine
             node.rect = rect;
             node.isSubStateMachine = isSubStateMachine;
             node.parents = parent;
-            node.isBuiltInState = isBuildInState;
-            node.builtInStateName = buildInStateName;
+            node.isBuiltInState = isBuiltInState;
+            node.builtInStateName = builtInStateName;
             if (defaultState)
             {
                 foreach (var item in controller.states)
@@ -62,13 +63,15 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="defaultState">是否替换同层默认节点。</param>
         /// <param name="isSubStateMachine">是否为子状态机容器。</param>
         /// <param name="parent">完整祖先列表，直接赋给节点。</param>
-        /// <param name="isBuildInState">是否标记为内置节点。</param>
-        /// <param name="buildInStateName">内置节点种类标识。</param>
+        /// <param name="isBuiltInState">是否标记为内置节点。</param>
+        /// <param name="builtInStateName">内置节点种类标识。</param>
         /// <returns>新增节点。</returns>
-        public static FsmStateNodeData CreateStateNode(RuntimeFsmController controller, Rect rect, bool defaultState, bool isSubStateMachine = false, List<string> parent = null, bool isBuildInState = false, string buildInStateName = "")
+        public static FsmStateNodeData CreateStateNode(RuntimeFsmController controller, Rect rect, bool defaultState,
+            bool isSubStateMachine = false, List<string> parent = null, bool isBuiltInState = false,
+            string builtInStateName = "")
         {
-
-            return CreateStateNode(controller, GetStateNodeName(controller), rect, defaultState, isSubStateMachine, parent, isBuildInState, buildInStateName);
+            return CreateStateNode(controller, GetStateNodeName(controller), rect, defaultState,
+                isSubStateMachine, parent, isBuiltInState, builtInStateName);
         }
 
         /// <summary>从默认前缀起递增序号，查找配置内未占用的全局节点名称。</summary>

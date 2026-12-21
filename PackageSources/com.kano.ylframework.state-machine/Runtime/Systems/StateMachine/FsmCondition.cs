@@ -28,7 +28,7 @@ namespace YLFramework.StateMachine
         /// <remarks>按订阅顺序执行，处理器可再次改变参数。异常会中断本次通知，停止观察时应自行退订。</remarks>
         public event Action ConditionMet;
 
-        private static Dictionary<CompareType, IParameterComparer> _compares = null;
+        private static Dictionary<CompareType, IParameterComparer> _comparers = null;
 
         #endregion
 
@@ -38,37 +38,31 @@ namespace YLFramework.StateMachine
         {
             get
             {
-                if (Compare != null && Compare.Matches(this._parameter, _data.targetValue))
-                {
-                    return ConditionState.Meet;
-                }
-                else
-                {
-                    return ConditionState.NotMeet;
-                }
+                var comparer = GetCompare(_data.compareType);
+                return comparer != null && comparer.Matches(_parameter, _data.targetValue)
+                    ? ConditionState.Meet
+                    : ConditionState.NotMeet;
             }
         }
-
-        private IParameterComparer Compare => GetCompare(_data.compareType);
 
         /// <summary>此条件绑定的实例参数；未找到参数时为空。</summary>
         public FsmParameterData Parameter => _parameter;
 
 
-        private static Dictionary<CompareType, IParameterComparer> Compares
+        private static Dictionary<CompareType, IParameterComparer> Comparers
         {
             get
             {
-                if (_compares == null)
+                if (_comparers == null)
                 {
-                    _compares = new Dictionary<CompareType, IParameterComparer>();
-                    _compares.Add(CompareType.Equal, new EqualCompare());
-                    _compares.Add(CompareType.Greater, new GreaterCompare());
-                    _compares.Add(CompareType.Less, new LessCompare());
-                    _compares.Add(CompareType.NotEqual, new NotEqualCompare());
+                    _comparers = new Dictionary<CompareType, IParameterComparer>();
+                    _comparers.Add(CompareType.Equal, new EqualCompare());
+                    _comparers.Add(CompareType.Greater, new GreaterCompare());
+                    _comparers.Add(CompareType.Less, new LessCompare());
+                    _comparers.Add(CompareType.NotEqual, new NotEqualCompare());
                 }
 
-                return _compares;
+                return _comparers;
             }
 
         }
@@ -84,10 +78,7 @@ namespace YLFramework.StateMachine
 
             int parameterNameHash = FsmController.StringToHash(data.parameterName);
 
-            if (controller.Parameters.ContainsKey(parameterNameHash))
-            {
-                _parameter = controller.Parameters[parameterNameHash];
-            }
+            controller.Parameters.TryGetValue(parameterNameHash, out _parameter);
 
             if (_parameter != null)
             {
@@ -113,12 +104,7 @@ namespace YLFramework.StateMachine
         /// <returns>对应比较器；未支持的类型返回 null。</returns>
         public static IParameterComparer GetCompare(CompareType type)
         {
-            IParameterComparer pamaterCompare;
-            if (Compares.TryGetValue(type, out pamaterCompare))
-            {
-                return pamaterCompare;
-            }
-            return null;
+            return Comparers.TryGetValue(type, out var comparer) ? comparer : null;
         }
 
     }
@@ -191,7 +177,7 @@ namespace YLFramework.StateMachine
             foreach (var item in conditions)
             {
                 FsmCondition condition = new FsmCondition(item, controller);
-                condition.ConditionMet += this.CheckIsMeet;
+                condition.ConditionMet += HandleConditionMet;
                 this._conditions.Add(condition);
             }
         }
@@ -199,7 +185,7 @@ namespace YLFramework.StateMachine
 
 
         /// <summary>响应单条件满足通知，整组满足时再向过渡发出通知。</summary>
-        private void CheckIsMeet()
+        private void HandleConditionMet()
         {
             if (IsMet)
             {
