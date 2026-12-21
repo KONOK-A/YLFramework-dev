@@ -127,9 +127,12 @@ namespace YLFramework.Events
         {
             unchecked
             {
-                var hash = _kind == KeyKind.Int ? _intValue
-                    : _kind == KeyKind.String ? StringComparer.Ordinal.GetHashCode((string)_value)
-                    : _value?.GetHashCode() ?? 0;
+                var hash = _kind switch
+                {
+                    KeyKind.Int => _intValue,
+                    KeyKind.String => StringComparer.Ordinal.GetHashCode((string)_value),
+                    _ => _value?.GetHashCode() ?? 0
+                };
                 return ((int)_kind * 397) ^ hash;
             }
         }

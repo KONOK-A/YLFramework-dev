@@ -3,7 +3,6 @@ using UnityEditor;
 #endif
 using UnityEngine;
 
-
 namespace YLFramework.Foundation
 {
     /// <summary>
@@ -11,7 +10,6 @@ namespace YLFramework.Foundation
     /// </summary>
     public class ApplicationTool
     {
-
         /// <summary>
         /// 在 Editor 中返回 EditorApplication.isPlayingOrWillChangePlaymode；在 Player 中始终返回 true。
         /// </summary>
@@ -26,10 +24,8 @@ namespace YLFramework.Foundation
                 return EditorApplication.isPlayingOrWillChangePlaymode;
 #else
                 return true;
-#endif  
+#endif
             }
-
         }
-
     }
 }

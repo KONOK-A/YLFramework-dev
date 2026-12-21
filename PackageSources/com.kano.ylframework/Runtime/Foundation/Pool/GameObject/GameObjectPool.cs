@@ -17,7 +17,8 @@ namespace YLFramework.Pooling
         public static GameObjectPool Instance => MonoSingletonProperty<GameObjectPool>.Instance;
 
         private readonly Dictionary<string, GameObjectPoolData> _pools = new();
-        private readonly Dictionary<string, bool> _creating = new();
+        // 键存在表示桶正在创建。层级回调中的 Clear 会将值置为 true，阻止登记已取消的桶。
+        private readonly Dictionary<string, bool> _creationCancelledByKey = new();
         private readonly object _identity = new();
         private static readonly List<WeakReference<GameObjectPool>> _sessionHosts = new();
         private SafeObjectPool<GameObjectPoolData> _dataPool;
@@ -125,7 +126,7 @@ namespace YLFramework.Pooling
         private GameObjectPoolData GetOrCreate(string key, int capacity = -1)
         {
             ThrowIfDestroyed();
-            if (_creating.ContainsKey(key))
+            if (_creationCancelledByKey.ContainsKey(key))
             {
                 throw new InvalidOperationException("不能在层级回调中重入创建同一 key 的桶。");
             }
@@ -141,7 +142,7 @@ namespace YLFramework.Pooling
                 _dataPool.Recycle(data);
             }
             var owner = _dataPool ??= SafeObjectPool<GameObjectPoolData>.Instance;
-            _creating.Add(key, false);
+            _creationCancelledByKey.Add(key, false);
             data = null;
             try
             {
@@ -149,7 +150,7 @@ namespace YLFramework.Pooling
                 data.CacheOwner = owner;
                 data.Init(key, transform, capacity, _identity);
                 ThrowIfDestroyed();
-                if (_creating[key])
+                if (_creationCancelledByKey[key])
                 {
                     throw new ObjectDisposedException(nameof(GameObjectPoolData));
                 }
@@ -175,7 +176,7 @@ namespace YLFramework.Pooling
             }
             finally
             {
-                _creating.Remove(key);
+                _creationCancelledByKey.Remove(key);
             }
         }
 
@@ -377,9 +378,9 @@ namespace YLFramework.Pooling
         public void Clear(string keyName)
         {
             GameObjectPoolData.ValidateKey(keyName);
-            if (_creating.ContainsKey(keyName))
+            if (_creationCancelledByKey.ContainsKey(keyName))
             {
-                _creating[keyName] = true;
+                _creationCancelledByKey[keyName] = true;
             }
 
             if (!_pools.TryGetValue(keyName, out var data))
@@ -395,9 +396,9 @@ namespace YLFramework.Pooling
         /// <exception cref="AggregateException">关闭一个或多个已登记桶失败，全部尝试后汇总。</exception>
         public void ClearAll()
         {
-            foreach (var key in new List<string>(_creating.Keys))
+            foreach (var key in new List<string>(_creationCancelledByKey.Keys))
             {
-                _creating[key] = true;
+                _creationCancelledByKey[key] = true;
             }
 
             _creationRoot?.OnRecycle();

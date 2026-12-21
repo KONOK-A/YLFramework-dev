@@ -192,7 +192,7 @@ namespace YLFramework.Pooling
         /// <returns>调用方须归还原池的对象。工厂返回 null 时结果也为 null，无需归还。</returns>
         /// <exception cref="InvalidOperationException">需要新建对象时没有工厂，或工厂重复提供已登记的引用。</exception>
         /// <exception cref="ObjectDisposedException">池已关闭。</exception>
-        public T Allocate() => Allocate(false, out _);
+        public T Allocate() => Allocate(lease: false, out _);
 
         /// <summary>
         /// 借出对象并返回只对本次借用有效的租约。用 Dispose 归还或用 Discard 丢弃。
@@ -205,7 +205,7 @@ namespace YLFramework.Pooling
         /// <exception cref="OverflowException">该对象的租用代次耗尽，已永久隔离。</exception>
         public PoolLease<T> Rent(out T item)
         {
-            item = Allocate(true, out var entry);
+            item = Allocate(lease: true, out var entry);
             return ReferenceEquals(item, null) ? default : new PoolLease<T>(this, item, entry, entry.Generation);
         }
 
@@ -261,12 +261,12 @@ namespace YLFramework.Pooling
         /// <remarks>满池或池已关闭时，即使返回 false，借用也已结束。不要保留并再次归还旧引用，它可能已被其他调用方借走。
         /// 外来对象在重置前就会被拒绝。</remarks>
         /// <exception cref="InvalidOperationException">对象来自其他来源、仍由租约持有，或对象当前禁止归还。</exception>
-        public bool Recycle(T item) => Return(item, true);
+        public bool Recycle(T item) => Return(item, allowCache: true);
 
         /// <summary>结束本池借用，执行一次 Reset 及永久清理，绝不缓存；重复调用不重复清理。</summary>
         /// <param name="item">本池普通借用的对象，传入 null 时忽略。</param>
         /// <exception cref="InvalidOperationException">对象来自其他来源、仍由租约持有，或对象当前禁止归还。</exception>
-        public void Discard(T item) => Return(item, false);
+        public void Discard(T item) => Return(item, allowCache: false);
 
         /// <summary>消费一次有效借用，执行 Reset 后按容量和目标数缓存或永久清理；失败后不允许重试清理。</summary>
         private bool Return(T item, bool allowCache, int cacheTarget = int.MaxValue)
@@ -410,7 +410,7 @@ namespace YLFramework.Pooling
                 if (mode == PoolPrewarmMode.Recycle)
                 {
                     entry.State = State.Leased;
-                    if (Return(item, true, count))
+                    if (Return(item, allowCache: true, cacheTarget: count))
                     {
                         cached++;
                     }

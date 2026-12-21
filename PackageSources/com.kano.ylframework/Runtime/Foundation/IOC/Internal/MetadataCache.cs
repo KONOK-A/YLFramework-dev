@@ -48,6 +48,8 @@ namespace YLFramework.DependencyInjection
         /// </summary>
         private static InjectionMetadata BuildInjectionMetadata(Type type)
         {
+            const BindingFlags DeclaredInstanceMembers = BindingFlags.Instance | BindingFlags.Public |
+                BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
             var members = new List<InjectableMember>();
             var hierarchy = new List<Type>();
             for (var current = type; current != null && current != typeof(object); current = current.BaseType)
@@ -59,21 +61,26 @@ namespace YLFramework.DependencyInjection
 
             foreach (var level in hierarchy)
             {
-                var fields = level.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                var fields = level.GetFields(DeclaredInstanceMembers);
                 Array.Sort(fields, (a, b) => a.MetadataToken.CompareTo(b.MetadataToken));
                 foreach (var field in fields)
                 {
-                    var attribute = field.GetCustomAttributes(typeof(InjectAttribute), false).FirstOrDefault() as InjectAttribute;
+                    var attribute = field.GetCustomAttributes(typeof(InjectAttribute), inherit: false)
+                        .FirstOrDefault() as InjectAttribute;
                     if (attribute == null)
                     {
                         continue;
                     }
 
-                    var invalidReason = field.IsLiteral
-                        ? "const fields cannot be injected"
-                        : field.IsInitOnly
-                            ? "readonly fields cannot be injected"
-                            : null;
+                    string invalidReason = null;
+                    if (field.IsLiteral)
+                    {
+                        invalidReason = "const fields cannot be injected";
+                    }
+                    else if (field.IsInitOnly)
+                    {
+                        invalidReason = "readonly fields cannot be injected";
+                    }
 
                     members.Add(new InjectableMember
                     {
@@ -86,11 +93,12 @@ namespace YLFramework.DependencyInjection
                     });
                 }
 
-                var properties = level.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                var properties = level.GetProperties(DeclaredInstanceMembers);
                 Array.Sort(properties, (a, b) => a.MetadataToken.CompareTo(b.MetadataToken));
                 foreach (var property in properties)
                 {
-                    var attribute = property.GetCustomAttributes(typeof(InjectAttribute), false).FirstOrDefault() as InjectAttribute;
+                    var attribute = property.GetCustomAttributes(typeof(InjectAttribute), inherit: false)
+                        .FirstOrDefault() as InjectAttribute;
                     if (attribute == null)
                     {
                         continue;
@@ -101,7 +109,7 @@ namespace YLFramework.DependencyInjection
                     {
                         invalidReason = "indexer properties cannot be injected";
                     }
-                    else if (property.GetSetMethod(true) == null)
+                    else if (property.GetSetMethod(nonPublic: true) == null)
                     {
                         invalidReason = "properties without a setter cannot be injected";
                     }
@@ -137,7 +145,9 @@ namespace YLFramework.DependencyInjection
             }
 
             var maxParameterCount = constructors.Max(constructor => constructor.GetParameters().Length);
-            var candidates = constructors.Where(constructor => constructor.GetParameters().Length == maxParameterCount).ToArray();
+            var candidates = constructors
+                .Where(constructor => constructor.GetParameters().Length == maxParameterCount)
+                .ToArray();
             if (candidates.Length > 1)
             {
                 return CreationPlan.Invalid(

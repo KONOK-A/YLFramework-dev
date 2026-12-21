@@ -22,9 +22,15 @@ namespace YLFramework.Foundation.Tests
             var frames = scheduler.DelayFrames(1);
             var zero = scheduler.Delay(0);
             var paused = scheduler.Delay(5);
+            Assert.That(frames.RemainingFrames, Is.EqualTo(1));
+            Assert.That(frames.RemainingSeconds, Is.Zero);
+            Assert.That(paused.RemainingSeconds, Is.EqualTo(5));
+            Assert.That(paused.RemainingFrames, Is.Zero);
+
             paused.Pause();
             Assert.That(paused.RemainingSeconds, Is.EqualTo(5));
             Sample(scheduler, 10, 100, 1);
+            Assert.That(frames.RemainingFrames, Is.EqualTo(1), "采样已更新帧号，首次调度前仍保留完整延迟。");
             Tick(scheduler);
             Assert.That(frames.Status, Is.EqualTo(TimerState.Scheduled));
             Assert.That(zero.Status, Is.EqualTo(TimerState.Scheduled));
@@ -62,6 +68,7 @@ namespace YLFramework.Foundation.Tests
             var frames = scheduler.DelayFrames(1);
             Assert.That(seconds.RemainingSeconds, Is.EqualTo(3));
             Sample(scheduler, 2, 20, 2);
+            Assert.That(seconds.RemainingSeconds, Is.EqualTo(3), "下一轮调度尚未确定起算时刻。");
             Tick(scheduler);
             Assert.That(seconds.RemainingSeconds, Is.EqualTo(3));
             Sample(scheduler, 3, 21, 3);

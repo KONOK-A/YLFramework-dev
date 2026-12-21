@@ -23,7 +23,7 @@ namespace YLFramework.Events
         public IUnregister Register(Action callback) => _listeners.Register(callback);
         /// <summary>首次执行前即注销，回调重入或抛错也不重复执行。多播委托整体计为一次。</summary>
         /// <inheritdoc cref="Register"/>
-        public IUnregister RegisterOnce(Action callback) => _listeners.Register(callback, true);
+        public IUnregister RegisterOnce(Action callback) => _listeners.Register(callback, once: true);
         /// <summary>先同步调用，成功后再注册；失败不会留下本次订阅。</summary>
         /// <inheritdoc cref="Register"/>
         public IUnregister RegisterWithACall(Action callback)
@@ -37,11 +37,11 @@ namespace YLFramework.Events
         public void Unregister(Action callback) => _listeners.Unregister(callback);
         /// <summary>按注册顺序发布，首个异常原样中断后续监听。</summary>
         /// <exception cref="ObjectDisposedException">通道已永久关闭。</exception>
-        public void Trigger() => _listeners.Dispatch(new Invocation(), false);
+        public void Trigger() => _listeners.Dispatch(new Invocation(), continueOnError: false);
         /// <summary>监听抛错时继续通知其余监听，最后抛出单个原异常或汇总异常。</summary>
         /// <inheritdoc cref="Trigger"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void TriggerAll() => _listeners.Dispatch(new Invocation(), true);
+        public void TriggerAll() => _listeners.Dispatch(new Invocation(), continueOnError: true);
         /// <inheritdoc />
         protected override void ClearListenersCore() => _listeners.Clear();
         /// <summary>无参分发的调用器，不捕获额外状态。</summary>
@@ -67,17 +67,17 @@ namespace YLFramework.Events
         public IUnregister Register(Action<T1> callback) => _listeners.Register(callback);
         /// <summary>进入回调前即注销，回调中再次发布不会重复触发。</summary>
         /// <inheritdoc cref="EventChannel.RegisterOnce(Action)"/>
-        public IUnregister RegisterOnce(Action<T1> callback) => _listeners.Register(callback, true);
+        public IUnregister RegisterOnce(Action<T1> callback) => _listeners.Register(callback, once: true);
         /// <inheritdoc cref="EventChannel.Unregister(Action)"/>
         public void Unregister(Action<T1> callback) => _listeners.Unregister(callback);
         /// <summary>同步传入事件参数，首个回调异常立即中断后续监听。</summary>
         /// <param name="p1">本轮传给每个强类型监听的值。</param>
         /// <exception cref="ObjectDisposedException">通道已永久关闭。</exception>
-        public void Trigger(T1 p1) => _listeners.Dispatch(new Invocation(p1), false);
+        public void Trigger(T1 p1) => _listeners.Dispatch(new Invocation(p1), continueOnError: false);
         /// <summary>监听抛错时继续通知其余监听，最后抛出单个原异常或汇总异常。</summary>
         /// <inheritdoc cref="Trigger"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void TriggerAll(T1 p1) => _listeners.Dispatch(new Invocation(p1), true);
+        public void TriggerAll(T1 p1) => _listeners.Dispatch(new Invocation(p1), continueOnError: true);
         /// <inheritdoc />
         protected override void ClearListenersCore() => _listeners.Clear();
         /// <inheritdoc />
@@ -110,18 +110,18 @@ namespace YLFramework.Events
         /// <inheritdoc cref="EventChannel.Register(Action)"/>
         public IUnregister Register(Action<T1, T2> callback) => _listeners.Register(callback);
         /// <inheritdoc cref="EventChannel.RegisterOnce(Action)"/>
-        public IUnregister RegisterOnce(Action<T1, T2> callback) => _listeners.Register(callback, true);
+        public IUnregister RegisterOnce(Action<T1, T2> callback) => _listeners.Register(callback, once: true);
         /// <inheritdoc cref="EventChannel.Unregister(Action)"/>
         public void Unregister(Action<T1, T2> callback) => _listeners.Unregister(callback);
         /// <summary>同步传入两个事件参数，首个回调异常立即中断后续监听。</summary>
         /// <param name="p1">本轮发送的第一个值。</param>
         /// <param name="p2">本轮发送的第二个值。</param>
         /// <exception cref="ObjectDisposedException">通道已永久关闭。</exception>
-        public void Trigger(T1 p1, T2 p2) => _listeners.Dispatch(new Invocation(p1, p2), false);
+        public void Trigger(T1 p1, T2 p2) => _listeners.Dispatch(new Invocation(p1, p2), continueOnError: false);
         /// <summary>监听抛错时继续通知其余监听，最后抛出单个原异常或汇总异常。</summary>
         /// <inheritdoc cref="Trigger"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void TriggerAll(T1 p1, T2 p2) => _listeners.Dispatch(new Invocation(p1, p2), true);
+        public void TriggerAll(T1 p1, T2 p2) => _listeners.Dispatch(new Invocation(p1, p2), continueOnError: true);
         /// <inheritdoc />
         protected override void ClearListenersCore() => _listeners.Clear();
         /// <inheritdoc />
@@ -161,7 +161,7 @@ namespace YLFramework.Events
         /// <inheritdoc cref="EventChannel.Register(Action)"/>
         public IUnregister Register(Action<T1, T2, T3> callback) => _listeners.Register(callback);
         /// <inheritdoc cref="EventChannel.RegisterOnce(Action)"/>
-        public IUnregister RegisterOnce(Action<T1, T2, T3> callback) => _listeners.Register(callback, true);
+        public IUnregister RegisterOnce(Action<T1, T2, T3> callback) => _listeners.Register(callback, once: true);
         /// <inheritdoc cref="EventChannel.Unregister(Action)"/>
         public void Unregister(Action<T1, T2, T3> callback) => _listeners.Unregister(callback);
         /// <summary>同步传入三个事件参数，首个回调异常立即中断后续监听。</summary>
@@ -169,11 +169,13 @@ namespace YLFramework.Events
         /// <param name="p2">本轮发送的第二个值。</param>
         /// <param name="p3">本轮发送的第三个值。</param>
         /// <exception cref="ObjectDisposedException">通道已永久关闭。</exception>
-        public void Trigger(T1 p1, T2 p2, T3 p3) => _listeners.Dispatch(new Invocation(p1, p2, p3), false);
+        public void Trigger(T1 p1, T2 p2, T3 p3) =>
+            _listeners.Dispatch(new Invocation(p1, p2, p3), continueOnError: false);
         /// <summary>监听抛错时继续通知其余监听，最后抛出单个原异常或汇总异常。</summary>
         /// <inheritdoc cref="Trigger"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void TriggerAll(T1 p1, T2 p2, T3 p3) => _listeners.Dispatch(new Invocation(p1, p2, p3), true);
+        public void TriggerAll(T1 p1, T2 p2, T3 p3) =>
+            _listeners.Dispatch(new Invocation(p1, p2, p3), continueOnError: true);
         /// <inheritdoc />
         protected override void ClearListenersCore() => _listeners.Clear();
         /// <inheritdoc />
@@ -216,7 +218,7 @@ namespace YLFramework.Events
         /// <inheritdoc cref="EventChannel.Register(Action)"/>
         public IUnregister Register(Action<T1, T2, T3, T4> callback) => _listeners.Register(callback);
         /// <inheritdoc cref="EventChannel.RegisterOnce(Action)"/>
-        public IUnregister RegisterOnce(Action<T1, T2, T3, T4> callback) => _listeners.Register(callback, true);
+        public IUnregister RegisterOnce(Action<T1, T2, T3, T4> callback) => _listeners.Register(callback, once: true);
         /// <inheritdoc cref="EventChannel.Unregister(Action)"/>
         public void Unregister(Action<T1, T2, T3, T4> callback) => _listeners.Unregister(callback);
         /// <summary>同步传入四个事件参数，首个回调异常立即中断后续监听。</summary>
@@ -225,11 +227,13 @@ namespace YLFramework.Events
         /// <param name="p3">本轮发送的第三个值。</param>
         /// <param name="p4">本轮发送的第四个值。</param>
         /// <exception cref="ObjectDisposedException">通道已永久关闭。</exception>
-        public void Trigger(T1 p1, T2 p2, T3 p3, T4 p4) => _listeners.Dispatch(new Invocation(p1, p2, p3, p4), false);
+        public void Trigger(T1 p1, T2 p2, T3 p3, T4 p4) =>
+            _listeners.Dispatch(new Invocation(p1, p2, p3, p4), continueOnError: false);
         /// <summary>监听抛错时继续通知其余监听，最后抛出单个原异常或汇总异常。</summary>
         /// <inheritdoc cref="Trigger"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void TriggerAll(T1 p1, T2 p2, T3 p3, T4 p4) => _listeners.Dispatch(new Invocation(p1, p2, p3, p4), true);
+        public void TriggerAll(T1 p1, T2 p2, T3 p3, T4 p4) =>
+            _listeners.Dispatch(new Invocation(p1, p2, p3, p4), continueOnError: true);
         /// <inheritdoc />
         protected override void ClearListenersCore() => _listeners.Clear();
         /// <inheritdoc />
@@ -275,7 +279,8 @@ namespace YLFramework.Events
         /// <inheritdoc cref="EventChannel.Register(Action)"/>
         public IUnregister Register(Action<T1, T2, T3, T4, T5> callback) => _listeners.Register(callback);
         /// <inheritdoc cref="EventChannel.RegisterOnce(Action)"/>
-        public IUnregister RegisterOnce(Action<T1, T2, T3, T4, T5> callback) => _listeners.Register(callback, true);
+        public IUnregister RegisterOnce(Action<T1, T2, T3, T4, T5> callback) =>
+            _listeners.Register(callback, once: true);
         /// <inheritdoc cref="EventChannel.Unregister(Action)"/>
         public void Unregister(Action<T1, T2, T3, T4, T5> callback) => _listeners.Unregister(callback);
         /// <summary>同步传入五个事件参数，首个回调异常立即中断后续监听。</summary>
@@ -285,11 +290,13 @@ namespace YLFramework.Events
         /// <param name="p4">本轮发送的第四个值。</param>
         /// <param name="p5">本轮发送的第五个值。</param>
         /// <exception cref="ObjectDisposedException">通道已永久关闭。</exception>
-        public void Trigger(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5) => _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5), false);
+        public void Trigger(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5) =>
+            _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5), continueOnError: false);
         /// <summary>监听抛错时继续通知其余监听，最后抛出单个原异常或汇总异常。</summary>
         /// <inheritdoc cref="Trigger"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void TriggerAll(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5) => _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5), true);
+        public void TriggerAll(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5) =>
+            _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5), continueOnError: true);
         /// <inheritdoc />
         protected override void ClearListenersCore() => _listeners.Clear();
         /// <inheritdoc />
@@ -338,7 +345,8 @@ namespace YLFramework.Events
         /// <inheritdoc cref="EventChannel.Register(Action)"/>
         public IUnregister Register(Action<T1, T2, T3, T4, T5, T6> callback) => _listeners.Register(callback);
         /// <inheritdoc cref="EventChannel.RegisterOnce(Action)"/>
-        public IUnregister RegisterOnce(Action<T1, T2, T3, T4, T5, T6> callback) => _listeners.Register(callback, true);
+        public IUnregister RegisterOnce(Action<T1, T2, T3, T4, T5, T6> callback) =>
+            _listeners.Register(callback, once: true);
         /// <inheritdoc cref="EventChannel.Unregister(Action)"/>
         public void Unregister(Action<T1, T2, T3, T4, T5, T6> callback) => _listeners.Unregister(callback);
         /// <summary>同步传入六个事件参数，首个回调异常立即中断后续监听。</summary>
@@ -349,11 +357,13 @@ namespace YLFramework.Events
         /// <param name="p5">本轮发送的第五个值。</param>
         /// <param name="p6">本轮发送的第六个值。</param>
         /// <exception cref="ObjectDisposedException">通道已永久关闭。</exception>
-        public void Trigger(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6) => _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5, p6), false);
+        public void Trigger(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6) =>
+            _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5, p6), continueOnError: false);
         /// <summary>监听抛错时继续通知其余监听，最后抛出单个原异常或汇总异常。</summary>
         /// <inheritdoc cref="Trigger"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void TriggerAll(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6) => _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5, p6), true);
+        public void TriggerAll(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6) =>
+            _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5, p6), continueOnError: true);
         /// <inheritdoc />
         protected override void ClearListenersCore() => _listeners.Clear();
         /// <inheritdoc />
@@ -405,7 +415,8 @@ namespace YLFramework.Events
         /// <inheritdoc cref="EventChannel.Register(Action)"/>
         public IUnregister Register(Action<T1, T2, T3, T4, T5, T6, T7> callback) => _listeners.Register(callback);
         /// <inheritdoc cref="EventChannel.RegisterOnce(Action)"/>
-        public IUnregister RegisterOnce(Action<T1, T2, T3, T4, T5, T6, T7> callback) => _listeners.Register(callback, true);
+        public IUnregister RegisterOnce(Action<T1, T2, T3, T4, T5, T6, T7> callback) =>
+            _listeners.Register(callback, once: true);
         /// <inheritdoc cref="EventChannel.Unregister(Action)"/>
         public void Unregister(Action<T1, T2, T3, T4, T5, T6, T7> callback) => _listeners.Unregister(callback);
         /// <summary>同步传入七个事件参数，首个回调异常立即中断后续监听。</summary>
@@ -417,11 +428,13 @@ namespace YLFramework.Events
         /// <param name="p6">本轮发送的第六个值。</param>
         /// <param name="p7">本轮发送的第七个值。</param>
         /// <exception cref="ObjectDisposedException">通道已永久关闭。</exception>
-        public void Trigger(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7) => _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5, p6, p7), false);
+        public void Trigger(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7) =>
+            _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5, p6, p7), continueOnError: false);
         /// <summary>监听抛错时继续通知其余监听，最后抛出单个原异常或汇总异常。</summary>
         /// <inheritdoc cref="Trigger"/>
         /// <exception cref="AggregateException">多个监听抛出异常，按调用顺序汇总。</exception>
-        public void TriggerAll(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7) => _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5, p6, p7), true);
+        public void TriggerAll(T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7) =>
+            _listeners.Dispatch(new Invocation(p1, p2, p3, p4, p5, p6, p7), continueOnError: true);
         /// <inheritdoc />
         protected override void ClearListenersCore() => _listeners.Clear();
         /// <inheritdoc />

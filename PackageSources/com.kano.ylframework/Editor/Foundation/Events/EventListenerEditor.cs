@@ -96,8 +96,10 @@ namespace YLFramework.Editor.Foundation
 
         private void DrawCallbacks()
         {
+            const int PointerTab = 0;
+            const int First2DField = 3;
             var fields = _eventFields[_tab];
-            if (_tab == 0)
+            if (_tab == PointerTab)
             {
                 EditorGUILayout.Space(3);
                 EditorGUILayout.LabelField(_pointer, EditorStyles.boldLabel);
@@ -105,9 +107,9 @@ namespace YLFramework.Editor.Foundation
 
             for (int i = 0; i < fields.Length; i++)
             {
-                if (_tab != 0 && (i == 0 || i == 3))
+                if (_tab != PointerTab && (i == 0 || i == First2DField))
                 {
-                    ListenerInspectorFields.DrawDimension(i == 3);
+                    ListenerInspectorFields.DrawDimension(is2D: i == First2DField);
                 }
                 using var field = serializedObject.FindProperty(fields[i].Name);
                 EditorGUILayout.PropertyField(field, fields[i].Label, true);

@@ -73,7 +73,7 @@ namespace YLFramework.Events
     {
         #region 数据结构
 
-        private readonly Dictionary<EventType, EventChannelBase> _eventInfoDict = new();
+        private readonly Dictionary<EventType, EventChannelBase> _channelsByType = new();
         private bool _isDestroyed;
 
         #endregion
@@ -103,14 +103,14 @@ namespace YLFramework.Events
                 return EmptyUnregister.Instance;
             }
 
-            if (_eventInfoDict.TryGetValue(eventType, out var easyEvent))
+            if (_channelsByType.TryGetValue(eventType, out var channel))
             {
-                return ((EventChannel<T>)easyEvent).Register(action);
+                return ((EventChannel<T>)channel).Register(action);
             }
 
-            var newEvent = new EventChannel<T>();
-            _eventInfoDict.TryAdd(eventType, newEvent);
-            return newEvent.Register(action);
+            var newChannel = new EventChannel<T>();
+            _channelsByType.TryAdd(eventType, newChannel);
+            return newChannel.Register(action);
         }
 
         /// <summary>按事件种类核对精确的 Unity 参数类型，拒绝非法枚举值或不匹配的泛型声明。</summary>
@@ -154,7 +154,9 @@ namespace YLFramework.Events
             }
             if (typeof(T) != payloadType)
             {
-                throw new ArgumentException($"{eventType} 的 Unity payload 是 {payloadType.FullName}，不能注册 {typeof(T).FullName}。", nameof(eventType));
+                throw new ArgumentException(
+                    $"{eventType} 的 Unity payload 是 {payloadType.FullName}，不能注册 {typeof(T).FullName}。",
+                    nameof(eventType));
             }
         }
 
@@ -169,13 +171,13 @@ namespace YLFramework.Events
         public void Unregister<T>(EventType eventType, Action<T> action)
         {
             ValidatePayload<T>(eventType);
-            if (!_eventInfoDict.TryGetValue(eventType, out var easyEvent))
+            if (!_channelsByType.TryGetValue(eventType, out var channel))
             {
                 return;
             }
-            if (easyEvent is EventChannel<T> e)
+            if (channel is EventChannel<T> typedChannel)
             {
-                e.Unregister(action);
+                typedChannel.Unregister(action);
             }
         }
 
@@ -185,12 +187,12 @@ namespace YLFramework.Events
         /// <param name="eventType">事件类型。</param>
         public void Unregister(EventType eventType)
         {
-            if (!_eventInfoDict.TryGetValue(eventType, out var easyEvent))
+            if (!_channelsByType.TryGetValue(eventType, out var channel))
             {
                 return;
             }
-            easyEvent.Dispose();
-            _eventInfoDict.Remove(eventType);
+            channel.Dispose();
+            _channelsByType.Remove(eventType);
         }
 
         /// <summary>
@@ -203,7 +205,7 @@ namespace YLFramework.Events
             List<Exception> errors = null;
             try
             {
-                SubscriptionCleanup.ReleaseAll(_eventInfoDict, pair => pair.Value.Dispose());
+                SubscriptionCleanup.ReleaseAll(_channelsByType, pair => pair.Value.Dispose());
             }
             catch (Exception error)
             {
@@ -326,14 +328,14 @@ namespace YLFramework.Events
         /// <summary>仅向已存在且参数匹配的代码通道同步发布，不为未监听的消息建立通道。</summary>
         private void TriggerEvent<T>(EventType eventType, T eventData)
         {
-            if (!_eventInfoDict.TryGetValue(eventType, out var easyEvent))
+            if (!_channelsByType.TryGetValue(eventType, out var channel))
             {
                 return;
             }
 
-            if (easyEvent is EventChannel<T> e)
+            if (channel is EventChannel<T> typedChannel)
             {
-                e.Trigger(eventData);
+                typedChannel.Trigger(eventData);
             }
         }
 

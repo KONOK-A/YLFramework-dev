@@ -22,9 +22,9 @@ namespace YLFramework.Pooling
         }
 
         /// <summary>结束本次借用，清理对象并尝试缓存。默认租约、已结束的租约及其副本均不会重复归还对象。</summary>
-        public void Dispose() => _pool?.EndLease(_item, _entry, _generation, true);
+        public void Dispose() => _pool?.EndLease(_item, _entry, _generation, allowCache: true);
 
         /// <summary>结束当前借用并永久丢弃；仍执行原池的清理，不能再次结束或重放失败清理。</summary>
-        public void Discard() => _pool?.EndLease(_item, _entry, _generation, false);
+        public void Discard() => _pool?.EndLease(_item, _entry, _generation, allowCache: false);
     }
 }

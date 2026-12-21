@@ -69,7 +69,7 @@ namespace YLFramework.Pooling
         /// <param name="capacity">本次借用的最小容量。</param>
         /// <exception cref="ArgumentOutOfRangeException">capacity 为负数。</exception>
         /// <returns>使用默认键比较器的空字典，用完后由调用方归还本池。</returns>
-        public static Dictionary<TKey, TValue> Allocate(int capacity) => Allocate(capacity, false, out _);
+        public static Dictionary<TKey, TValue> Allocate(int capacity) => Allocate(capacity, scoped: false, out _);
 
         /// <summary>作用域借用并保证最小容量，必须通过返回的租约结束，不接纳外部比较器。</summary>
         /// <param name="dictionary">采用默认键比较器的空字典。租约结束后停止使用。</param>
@@ -78,7 +78,7 @@ namespace YLFramework.Pooling
         /// <exception cref="ArgumentOutOfRangeException">最小容量为负数。</exception>
         public static PoolLease<Dictionary<TKey, TValue>> Rent(out Dictionary<TKey, TValue> dictionary, int capacity = 0)
         {
-            dictionary = Allocate(capacity, true, out var rental);
+            dictionary = Allocate(capacity, scoped: true, out var rental);
             return rental;
         }
 
@@ -117,7 +117,10 @@ namespace YLFramework.Pooling
                         _pool.Discard(dictionary);
                     }
                 }
-                catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
+                catch (Exception cleanup)
+                {
+                    throw new AggregateException(error, cleanup);
+                }
                 throw;
             }
         }

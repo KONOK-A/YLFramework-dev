@@ -27,11 +27,11 @@ namespace YLFramework.Timing.Internal
         {
             if (!_owner || !this)
             {
-                Notify(true, false);
+                Notify(destroyed: true, reportErrors: false);
             }
             else if (!_owner.activeInHierarchy)
             {
-                Notify(false, false);
+                Notify(destroyed: false, reportErrors: false);
             }
         }
 
@@ -41,11 +41,11 @@ namespace YLFramework.Timing.Internal
             // 只禁用监听组件不代表 owner GameObject 已停用。
             if (!gameObject.activeInHierarchy)
             {
-                Notify(false);
+                Notify(destroyed: false);
             }
         }
         /// <summary>监听器销毁时按销毁边界通知其持有的全部绑定。</summary>
-        private void OnDestroy() => Notify(true);
+        private void OnDestroy() => Notify(destroyed: true);
 
         /// <summary>遍历绑定快照逐项通知，允许取消回调修改原集合；按调用边界记录或汇总异常。</summary>
         private void Notify(bool destroyed, bool reportErrors = true)

@@ -88,16 +88,16 @@ namespace YLFramework.Singletons
 
             DontDestroyOnLoad(this.gameObject);
 
-            var check = FindObjectsByType<T>(FindObjectsSortMode.InstanceID);
-            foreach (var searched in check)
+            var candidates = FindObjectsByType<T>(FindObjectsSortMode.InstanceID);
+            foreach (var candidate in candidates)
             {
-                if (searched == this)
+                if (candidate == this)
                 {
                     continue;
                 }
-                if (searched._creationOrder < _creationOrder)
+                if (candidate._creationOrder < _creationOrder)
                 {
-                    Destroy(searched.gameObject);
+                    Destroy(candidate.gameObject);
                 }
             }
 

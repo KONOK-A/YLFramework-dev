@@ -36,8 +36,12 @@ namespace YLFramework.Update
         private bool IsCurrent => !_isReleased && ReferenceEquals(_instance, this) &&
             ReferenceEquals(_session, SingletonSessionState.ExecutionSession);
         /// <summary>取得指定相位的独立订阅通道。</summary>
-        private EventChannel Channel(Phase phase) => phase == Phase.Update ? _update :
-            phase == Phase.FixedUpdate ? _fixedUpdate : _lateUpdate;
+        private EventChannel Channel(Phase phase) => phase switch
+        {
+            Phase.Update => _update,
+            Phase.FixedUpdate => _fixedUpdate,
+            _ => _lateUpdate
+        };
 
         /// <summary>注册 Update，无效输入或退出期间返回空句柄，不创建宿主。</summary>
         /// <param name="action">每帧在该相位同步调用的监听。传入 null 不创建宿主。</param>

@@ -473,9 +473,9 @@ namespace YLFramework.Binding
         /// <summary>仅在键存在且值按默认值比较器相等时移除并通知，否则返回 false。</summary>
         bool ICollection<KeyValuePair<TKey, TValue>>.Remove(KeyValuePair<TKey, TValue> item)
         {
-            if (TryGetValue(item.Key, out var v))
+            if (TryGetValue(item.Key, out var currentValue))
             {
-                if (EqualityComparer<TValue>.Default.Equals(v, item.Value))
+                if (EqualityComparer<TValue>.Default.Equals(currentValue, item.Value))
                 {
                     Remove(item.Key);
                     return true;
