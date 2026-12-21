@@ -315,7 +315,8 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 Sha256 = record.Sha256,
                 Address = HybridCLRManifest.PayloadAddress(record.Name, aot),
                 References = record.References,
-                Dependencies = aot ? Array.Empty<string>() : record.References.Select(r => new AssemblyName(r).Name).Where(hotNames.Contains).ToArray()
+                Dependencies = aot ? Array.Empty<string>() :
+                    record.References.Select(r => new AssemblyName(r).Name).Where(hotNames.Contains).ToArray()
             };
             var manifest = new HybridCLRManifest
             {
@@ -323,8 +324,10 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 AppContentCompatibilityId = profile.appContentCompatibilityId,
                 UnityVersion = Application.unityVersion,
                 Development = profile.development,
-                HotUpdateAssemblies = assemblies.HotUpdate.Select(a => Payload(a, false)).ToArray(),
-                AotMetadata = HybridCLRAssemblyAnalysis.CollectRequiredAotMetadata(assemblies, Math.Min(20, Settings.instance.maxGenericReferenceIteration)).Select(a => Payload(a, true)).ToArray()
+                HotUpdateAssemblies = assemblies.HotUpdate.Select(a => Payload(a, aot: false)).ToArray(),
+                AotMetadata = HybridCLRAssemblyAnalysis.CollectRequiredAotMetadata(assemblies,
+                        Math.Min(20, Settings.instance.maxGenericReferenceIteration))
+                    .Select(a => Payload(a, aot: true)).ToArray()
             };
             manifest.Seal();
             return manifest;

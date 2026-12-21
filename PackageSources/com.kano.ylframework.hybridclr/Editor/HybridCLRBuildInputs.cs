@@ -14,7 +14,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
     {
         private readonly AssetInput _profile;
         private readonly string _settings;
-        private AssetInput[] _authoring;
+        private AssetInput[] _authoringInputs;
 
         private HybridCLRBuildInputs(HybridCLRBuildProfile profile)
         {
@@ -34,7 +34,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             {
                 throw new InvalidDataException("构建期间已保存的 HybridCLR 执行输入或原生设置发生变化。");
             }
-            foreach (var input in _authoring ?? Array.Empty<AssetInput>())
+            foreach (var input in _authoringInputs ?? Array.Empty<AssetInput>())
             {
                 input.Reload<UnityEngine.Object>();
             }
@@ -45,13 +45,13 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         internal void BeginResourceWrite()
         {
             Reload();
-            _authoring = null;
+            _authoringInputs = null;
         }
 
         internal void CaptureAuthoring(HybridCLRBuildProfile profile)
         {
             var settings = profile.addressableSettings;
-            _authoring = settings.groups.Where(group => group).Select(group => (UnityEngine.Object)group)
+            _authoringInputs = settings.groups.Where(group => group).Select(group => (UnityEngine.Object)group)
                 .Concat(settings.groups.Where(group => group).SelectMany(group => group.Schemas).Where(schema => schema))
                 .Prepend(settings).Distinct().Select(asset => new AssetInput(asset)).ToArray();
         }

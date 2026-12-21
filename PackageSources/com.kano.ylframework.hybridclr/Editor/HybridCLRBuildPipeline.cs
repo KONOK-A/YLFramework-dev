@@ -158,7 +158,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     }
 
                     string strippedWithLink = null;
-                    using (HybridCLRPlayerBuildGuard.Enter(profile, true))
+                    using (HybridCLRPlayerBuildGuard.Enter(profile, strip: true))
                     {
                         if (!Run(report, "StripAot", () =>
                         {
@@ -208,7 +208,8 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                         profile = inputs.Reload();
                         var contentWorkspace = Path.Combine(workspace, "content-" + attempt);
                         Directory.CreateDirectory(contentWorkspace);
-                        HybridCLRResourcePublisher.PublishResources(report, profile, cancellation, null, contentWorkspace);
+                        HybridCLRResourcePublisher.PublishResources(report, profile, cancellation,
+                            baseline: null, workspace: contentWorkspace);
                         inputs.CaptureAuthoring(profile);
                         profile = inputs.Reload();
                         addressablesLink = HybridCLRBuildFingerprint.AddressablesLinkFingerprint();
@@ -226,7 +227,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     }
                 }
 
-                using (HybridCLRPlayerBuildGuard.Enter(profile, false, addressablesLink))
+                using (HybridCLRPlayerBuildGuard.Enter(profile, strip: false, addressablesLink))
                 {
                     if (!Run(report, "Player", () =>
                     {

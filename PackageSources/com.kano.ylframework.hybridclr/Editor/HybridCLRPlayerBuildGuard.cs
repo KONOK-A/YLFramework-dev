@@ -55,7 +55,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             if (!_scriptsOnly)
             {
                 HybridCLRBuildEnvironment.ValidateExecutableBuildMode(UnityEditor.EditorUserBuildSettings.buildScriptsOnly,
-                UnityEditor.WindowsStandalone.UserBuildSettings.createSolution);
+                    UnityEditor.WindowsStandalone.UserBuildSettings.createSolution);
             }
 #endif
             if (report.summary.platform != _profile.target ||
