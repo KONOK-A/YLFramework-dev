@@ -283,6 +283,7 @@ HybridCLR 的官方 SDK
         'com.kano.ylframework/Runtime/Core/Resources/YLFramework/Core/Canvas.prefab.meta',
         'com.kano.ylframework/Runtime/Core/Analyzers/YLFramework.Analyzers.dll',
         'com.kano.ylframework/Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs',
+        'com.kano.ylframework/Samples~/ResourceStartup/Runtime/ResourcePreparationExample.cs',
         'com.kano.ylframework.hybridclr/Samples~/HybridCLR/Host/HybridCLRExample.cs')) {
         Case "Required payload cannot disappear: $relative" {
             $path = Join-Path $sources $relative; $backup = Join-Path $run.path 'removed'

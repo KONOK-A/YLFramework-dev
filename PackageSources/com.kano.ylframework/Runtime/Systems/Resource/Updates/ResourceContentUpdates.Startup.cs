@@ -512,7 +512,7 @@ namespace YLFramework.Resource
                 }
             }
 
-            private HashSet<string> GetArtifactRoutes(IEnumerable<string> keys)
+            internal HashSet<string> GetArtifactRoutes(IEnumerable<string> keys)
             {
                 var pending = new Stack<IResourceLocation>();
                 foreach (var key in keys)

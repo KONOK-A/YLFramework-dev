@@ -664,6 +664,15 @@ namespace YLFramework.Testing
                 var session = starting.GetAwaiter().GetResult();
                 Require(!session.IsRemoteReady && keys.Opens == 0 && session.Provider.Creates == 0 && session.EmbeddedCipherHashBytes == 0,
                     "Local readiness touched bundle bytes, mounted content, or prepared remote.");
+                using var startup = mixed && scenario == "layout-online"
+                    ? new ResourceStartup(bindCoreResourceProvider: false) : null;
+                if (startup != null)
+                {
+                    using var start = startup.StartAsync();
+                    yield return Until(() => start.IsDone);
+                    Require(ReferenceEquals(start.TakeResult(), startup) && startup.Resources.IsAvailable,
+                        "The mixed content probe could not start its own YL service.");
+                }
                 long transfer = mixed ? description.Bundles.Where(row => row.Binding.Mode == EncryptedBundleDeliveryMode.RemoteHttps).Sum(row => row.CipherLength) : 0;
                 var barrier = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
                 System.Threading.Tasks.Task preparing = null;
@@ -686,6 +695,17 @@ namespace YLFramework.Testing
                         _row.refusedUnpreparedRemote = true;
                     }
                     finally { Addressables.Release(blocked); }
+                    if (startup != null)
+                    {
+                        using var unprepared = startup.Resources.PrepareDependenciesAsync(new[] { ProtectedTwinKey });
+                        yield return Until(() => unprepared.IsDone);
+                        Require(unprepared.Status == ResourceRequestStatus.Failed &&
+                            unprepared.DownloadProgress.Stage != ResourcePreparationStage.Completed &&
+                            unprepared.Error?.ToString().Contains("not ready") == true &&
+                            !session.IsRemoteReady && !Directory.Exists(cache) &&
+                            keys.Opens == 0 && session.Provider.Creates == 0,
+                            "YL preparation bypassed the explicit remote gate or reported a false success.");
+                    }
                     if (offline)
                     {
                         var blockedPreparation = session.PrepareRemoteAsync();
@@ -746,6 +766,21 @@ namespace YLFramework.Testing
                     var download = Addressables.DownloadDependenciesAsync(ProtectedTwinKey, false);
                     try
                     {
+                        // 保留官方句柄，让两个入口观察同一笔密文传输。外层验收另查服务端只收到一次 GET。
+                        if (startup != null)
+                        {
+                            using var request = startup.Resources.PrepareDependenciesAsync(
+                                new[] { ProtectedTwinKey, ProtectedTwinKey });
+                            yield return Until(() => request.IsDone);
+                            Require(request.TakeResult() && startup.Resources.GetDiagnostics().LeaseCount == 0,
+                                "YL preparation failed or retained a business lease.");
+                            var progress = request.DownloadProgress;
+                            Debug.Log($"[YLResource.Prepare] mixed expected={transfer}, " +
+                                $"received={progress.DownloadedBytes}, total={progress.TotalBytes}");
+                            Require(progress.Stage == ResourcePreparationStage.Completed && progress.Percent == 1f &&
+                                progress.TotalBytes == transfer && progress.DownloadedBytes == transfer,
+                                "YL preparation did not report the single protected Bundle transfer.");
+                        }
                         yield return Until(() => download.IsDone);
                         Require(download.Status == AsyncOperationStatus.Succeeded && keys.Opens == 1 && session.Provider.Creates == 1,
                             "A remote prefetch borrowed the peer key or mounted its bundle.");
@@ -796,6 +831,11 @@ namespace YLFramework.Testing
                 if (!session.IsRemoteReady)
                     Require(!Directory.Exists(cache) || (mixed && offline && Directory.GetFiles(cache).Select(Path.GetFileName).SequenceEqual(new[] { ".yl-cache.lock" })),
                         "Content not using the protected CDN wrote remote cache bytes.");
+                if (startup != null)
+                {
+                    yield return Stop(startup);
+                    Require(!startup.OwnsResourceSystem, "The mixed content probe left a YL owner active.");
+                }
                 var close = session.CloseAsync();
                 yield return Until(() => close.IsCompleted);
                 close.GetAwaiter().GetResult();

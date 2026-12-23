@@ -355,13 +355,26 @@ namespace YLFramework.Resource
                 throw new ArgumentNullException(nameof(artifactRoutes));
             }
             string[] routes = artifactRoutes.ToArray();
-            return Task.Run(() => PrepareActiveCoreAsync(routes, cancellation), cancellation);
+            return Task.Run(() =>
+            {
+                var serving = RequireServing();
+                var expanded = ExpandArtifactRoutes(serving.Manifest, routes, cancellation);
+                return PrepareActiveCoreAsync(serving, expanded, null, cancellation);
+            }, cancellation);
         }
 
-        private async Task PrepareActiveCoreAsync(string[] artifactRoutes, CancellationToken cancellation)
+        internal Task PrepareActiveKeysAsync(string[] keys, ResourceDownloadTracker tracker, CancellationToken cancellation)
         {
+            // 定位和扩展路由必须在主线程完成，只将已展开的签名依赖交给文件工作线程。
             var serving = RequireServing();
-            var routes = ExpandArtifactRoutes(serving.Manifest, artifactRoutes, cancellation);
+            var routes = serving.GetArtifactRoutes(keys);
+            serving.CheckUnchanged();
+            return Task.Run(() => PrepareActiveCoreAsync(serving, routes, tracker, cancellation), cancellation);
+        }
+
+        private async Task PrepareActiveCoreAsync(Boot serving, HashSet<string> routes,
+            ResourceDownloadTracker tracker, CancellationToken cancellation)
+        {
 
             using var directory = ResourceContentFileIO.PinDirectory(_store.Root, create: false);
             using var writer = AcquireWriter();
@@ -371,7 +384,7 @@ namespace YLFramework.Resource
             try
             {
                 using var objects = ResourceContentFileIO.PinDirectory(ObjectsRoot, create: true);
-                await PrepareFileSetAsync(serving.Manifest, routes, recordReserve: 0, cancellation)
+                await PrepareFileSetAsync(serving.Manifest, routes, recordReserve: 0, cancellation, tracker)
                     .ConfigureAwait(false);
             }
             catch (IOException error) when (IsDiskFull(error))
@@ -521,11 +534,12 @@ namespace YLFramework.Resource
             path.Equals(directory, StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith(directory.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-        private async Task DownloadWholeCiphertextAsync(ResourceContentArtifact artifact, string path, CancellationToken cancellation)
+        private async Task DownloadWholeCiphertextAsync(ResourceContentArtifact artifact, string path,
+            CancellationToken cancellation, ResourceDownloadTracker tracker)
         {
             if (_extension is IResourceContentCiphertextTransfer transport)
             {
-                await DownloadExtensionCiphertextAsync(transport, artifact, path, cancellation).ConfigureAwait(false);
+                await DownloadExtensionCiphertextAsync(transport, artifact, path, cancellation, tracker).ConfigureAwait(false);
                 return;
             }
             var uri = new Uri(artifact.Source, UriKind.Absolute);
@@ -548,6 +562,7 @@ namespace YLFramework.Resource
                     {
                         throw new InvalidDataException("The remote artifact ended before its signed length.");
                     }
+                    tracker?.Receive(bytes);
                     ArtifactReceived?.Invoke(uri, bytes);
                     BeforeArtifactWrite?.Invoke(uri, output, bytes);
                     await output.WriteAsync(buffer, 0, bytes, timeout.Token).ConfigureAwait(false);

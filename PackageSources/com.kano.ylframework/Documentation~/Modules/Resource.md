@@ -112,6 +112,12 @@ foreach (var text in batch.Assets)
 
 显式地址和官方 Labels 按结果并集加载，同一个官方 location 不重复交付，不承诺 Label 内部顺序。Editor Fast Mode 为同一条目创建的等价 location 也会合并；无法证明等价的共享身份视为歧义，不用依赖哈希判断相等。每个 key 必须有符合类型的结果；任一加载失败就不交付部分结果。`AssetBatchLease<T>` 归还一个官方批量引用，也可用 `Scope.Own(batch)` 转交已有责任。取消是本方退出等待；在途官方工作继续排空，不影响其他调用者。
 
+## 准备依赖与查看进度
+
+已启动的 `resources` 可以用 `await resources.PrepareDependenciesAsync(new[] { label }, cancellation)` 显式准备当前版本。普通与签名交付均接受已发布的地址或标签。每个键必须有结果。准备成功后再通过 Scope 或独立 Lease 加载业务资产。
+
+要显示下载进度，保留返回的 `ResourcePreparationRequest`，读取 `DownloadProgress` 的字节数、比例和阶段。准备完成以等待成功为准。详见[按业务键准备当前内容](Resource/Delivery.md#按业务键准备当前内容)和[可选的资源准备示例](Resource/Authoring.md#可选的资源准备示例)。
+
 ## Audio 与 Core 预热
 
 | 目标 | 调用 | 成功后持有什么 |

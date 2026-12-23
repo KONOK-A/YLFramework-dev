@@ -73,7 +73,7 @@ await startup.StartAsync();
 // 两次启动均成功后，才向业务开放 startup.Resources。
 ```
 
-`StartAsync` 不下载、解密或挂载业务资产。纯随包布局允许传 `null`，不接触远端缓存；纯远端布局要等专用缓存占有及无钥扫描完成。混合布局先开放本地章节，缓存路径无效或被另一 Player 占用也不阻止读取。在 Unity 主线程 `await delivery.PrepareRemoteAsync(token)` 成功后，`IsRemoteReady` 才为 `true`，并允许保护远端组预下载和加载。准备失败可以显式重试；取消某个等待者不取消其他等待者。普通远端组不由此开关管理。
+`StartAsync` 不下载、解密或挂载业务资产。纯随包布局允许传 `null`，不接触远端缓存；纯远端布局要等专用缓存占有及无钥扫描完成。混合布局先开放本地章节，缓存路径无效或被另一 Player 占用也不阻止读取。在 Unity 主线程 `await delivery.PrepareRemoteAsync(token)` 成功后，`IsRemoteReady` 才为 `true`，并允许保护远端组预下载和加载。准备失败可以显式重试；取消某个等待者不取消其他等待者。普通远端组不由此开关管理。借用 YL 服务时，`resources.PrepareDependenciesAsync(keys)` 同样遵守此前置条件。可以通过返回请求的 `DownloadProgress` 观察 Provider 报告的密文字节。
 
 应用按精确 `keyId` 在 `OpenReadKey` 提供 `EncryptedBundleKeyLease`（复制一份 32 字节密钥），缺失时返回 `null`。要让第一章离线，应用须能不联网提供该章及其保护依赖的密钥。取钥和归还均可能在工作线程发生，不在其中请求网络、调用 Unity API 或记录密钥。
 
@@ -109,7 +109,7 @@ startup = new ResourceStartup(configuration: null, bindCoreResourceProvider: tru
 await startup.StartAsync();
 ```
 
-- `CheckAsync` 返回可准备的候选后，将结果传给 `PrepareAsync`。准备受保护项时只收取密文、核对长度和 SHA-256，当前会话继续读取原内容。可用 `PrepareActiveAsync` 传入当前版本的签名制品路由，按需补齐可选章节。
+- `CheckAsync` 返回可准备的候选后，将结果传给 `PrepareAsync`。准备受保护项时只收取密文、核对长度和 SHA-256，当前会话继续读取原内容。按需补齐当前版本的可选章节时，可用 `startup.Resources.PrepareDependenciesAsync(keys)` 传业务地址或 Label，也可将签名制品路由交给 `PrepareActiveAsync`。两者都保留冻结版本。
 - 重启时先绑定清单、描述和 Catalog，按目标版本的 `keyId` 认证所有必需密文的完整明文摘要。此时尚未挂载 Bundle。应用提供的钥租约在启动验证期间归还，Provider 使用该次启动捕获的同一钥快照。缺少仅供可选章节使用的钥时仍可启动，提供钥后重启以取得新快照。
 - 候选激活或回滚缺钥、认证失败时，启动尝试使用原已提交版本。`updates.LastStartup` 报告本次启动结果，`updates.ReadState()` 读取已提交状态。修复候选钥后可用已准备的制品再次验证。显式回滚先调用 `RequestRollbackAsync` 排定下一次启动。回滚时仍须提供上一版本所需的钥，成功后最高已激活序号保持原值。
 - `KeyRents`、`KeyReturns`、`AuthenticatedBundles` 和 `MountAttempts` 可用于诊断启动与挂载。内容钥由应用按 `keyId` 提供，签名私钥留在发布端。停止时先释放业务 Scope、Lease 和直接持有的 Addressables 句柄，再等待 `startup.StopAsync()`。重新选版在新进程中完成。

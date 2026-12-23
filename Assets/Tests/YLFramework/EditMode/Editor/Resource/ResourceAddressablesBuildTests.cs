@@ -1197,13 +1197,21 @@ namespace YLFramework.Tests.Resource
                 Addresses = new Dictionary<string, string> { [collision.guid] = FolderKey }
             };
             var draft = ResourceEntryEdits.Capture(_settings, new[] { collision.guid });
-            var conflicts = draft.Preview(edit).Errors;
-            Assert.That(conflicts, Has.Count.EqualTo(2));
-            Assert.That(conflicts, Has.All.Contains(FolderKey));
+            // 预览按键汇总，构建预检仍需逐一定位两个不同的文件夹成员。
+            var preview = draft.Preview(edit);
+            var conflict = preview.Errors.Single();
+            Assert.That(conflict, Does.Contain(FolderKey).And.Contain("3 个发布条目").And.Contain(collision.AssetPath));
+            Assert.That(conflict.Contains(childPath) || conflict.Contains(peerPath), Is.True);
+            Assert.Throws<InvalidOperationException>(() => draft.Apply(edit, preview));
+            Assert.That(collision.address, Is.EqualTo("packed/other"));
+
             collision.SetAddress(FolderKey);
             var errors = ResourceAddressablesAuthoring.Validate(_settings);
             Assert.That(errors, Has.Length.EqualTo(2));
             Assert.That(errors, Has.All.Contains(FolderKey));
+            Assert.That(errors, Has.All.Contains(collision.AssetPath));
+            Assert.That(errors, Has.Some.Contains(childPath));
+            Assert.That(errors, Has.Some.Contains(peerPath));
         }
 
         [Test]
@@ -1932,6 +1940,39 @@ namespace YLFramework.Tests.Resource
                 }
             }
             return settings;
+        }
+
+        [Test]
+        [Category(PackedContract)]
+        public void CollectedRelativeAddressesAndLabelResolveInTheBuiltCatalog()
+        {
+            const string Label = "chapter-one";
+            var group = Group("Collected text");
+            _settings.AddLabel(Label);
+            string folder = AssetDatabase.CreateFolder(_root, "Content");
+            AssetDatabase.CreateFolder(_root + "/Content", "Nested");
+            var first = WriteText("Content/Intro", "first");
+            var second = WriteText("Content/Nested/Intro", "second");
+            var result = ResourceEntryCollector.Collect(new[] { folder },
+                ResourceEntryCollector.Mode.RecursiveAssets, ResourceEntryCollector.Filter.TextAsset);
+            var draft = ResourceEntryEdits.Capture(_settings, result.Items.Select(item => item.Guid));
+            var edit = new ResourceEntryEdits.Edit
+            {
+                TargetGroup = group,
+                Addresses = result.NewAddresses(draft.Selection, ResourceEntryCollector.AddressRule.Relative,
+                    keepExtension: false, prefix: "story/"),
+                AddLabels = new[] { Label },
+                SkipRegistered = true
+            };
+            Assert.That(draft.Apply(edit, draft.Preview(edit)), Is.EqualTo(2));
+            SaveSettings();
+            WithPackedLocator(BuildOfficialOracle(), locator =>
+            {
+                AssertLocations(locator, "story/Intro", typeof(TextAsset), first);
+                AssertLocations(locator, "story/Nested/Intro", typeof(TextAsset), second);
+                AssertLocations(locator, Label, typeof(TextAsset), first, second);
+                AssertLocations(locator, "story/Intro.txt", typeof(TextAsset));
+            });
         }
 
         [Test]

@@ -22,6 +22,7 @@
         "Plugins/BouncyCastle/SOURCE.txt",
         "Runtime/Core/Analyzers/YLFramework.Analyzers.dll",
         "Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs",
+        "Samples~/ResourceStartup/Runtime/ResourcePreparationExample.cs",
         "Samples~/ResourceStartup/Editor/ResourceStartupExampleEditor.cs",
         "Samples~/BasicPanels/BasicPanels.unity",
         "Samples~/BasicPanels/Prefabs/GuidePanel.prefab",

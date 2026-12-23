@@ -204,6 +204,18 @@ namespace YLFramework.Testing
                 {
                     AddScopeCloseContent(settings, assets);
                 }
+                else if (!encryptedRemoteGroup)
+                {
+                    // 独立远端组使预下载无法提前填充直接加载所用的缓存。
+                    var prepared = settings.CreateGroup("AcceptancePrepared", false, false, false, null,
+                        typeof(BundledAssetGroupSchema), typeof(ContentUpdateGroupSchema));
+                    ConfigureGroup(settings, prepared, "AcceptanceRemoteBuild", "AcceptanceRemoteLoad");
+                    var path = assets + "/Prepared.txt";
+                    WriteNew(Path.GetFullPath(path), "prepared:" + token);
+                    AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                    Add(settings, prepared, path, ResourceAddressablesPlayerProbe.PreparedKey);
+                    AddUnionContent(settings, assets, token);
+                }
                 var clean = new GameObject("Acceptance clean Prefab");
                 try
                 {
@@ -396,6 +408,46 @@ namespace YLFramework.Testing
             {
                 string path = folder + "/" + ResourceAddressablesPlayerProbe.ScopeCloseAssetName(index) + ".txt";
                 Add(settings, group, path, ResourceAddressablesPlayerProbe.ScopeCloseKey(index));
+            }
+        }
+
+        private static void AddUnionContent(AddressableAssetSettings settings, string assets, string token)
+        {
+            // 两个入口和共用网格分别打包。只有第二个入口带标签，漏掉任一键都会缺少一个远端包。
+            var group = settings.CreateGroup("AcceptanceUnion", false, false, false, null,
+                typeof(BundledAssetGroupSchema), typeof(ContentUpdateGroupSchema));
+            ConfigureGroup(settings, group, "AcceptanceRemoteBuild", "AcceptanceRemoteLoad");
+            var schema = group.GetSchema<BundledAssetGroupSchema>();
+            schema.BundleMode = BundledAssetGroupSchema.BundlePackingMode.PackSeparately;
+            var mesh = new Mesh
+            {
+                name = "shared-" + token,
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                triangles = new[] { 0, 1, 2 }
+            };
+            var meshPath = assets + "/Shared.asset";
+            AssetDatabase.CreateAsset(mesh, meshPath);
+            Add(settings, group, meshPath, "acceptance/union/shared");
+            AddPrefab("Login", ResourceAddressablesPlayerProbe.LoginKey);
+            var shop = AddPrefab("Shop", ResourceAddressablesPlayerProbe.ShopKey);
+            const string Label = ResourceAddressablesPlayerProbe.ShopLabel;
+            settings.AddLabel(Label);
+            Require(shop.SetLabel(Label, true), "The second preparation key must be a published label.");
+
+            AddressableAssetEntry AddPrefab(string name, string key)
+            {
+                var root = new GameObject(name);
+                try
+                {
+                    root.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    string path = assets + "/" + name + ".prefab";
+                    Require(PrefabUtility.SaveAsPrefabAsset(root, path), "Failed to create " + name);
+                    return Add(settings, group, path, key);
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(root);
+                }
             }
         }
 

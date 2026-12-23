@@ -366,6 +366,32 @@ foreach ($change in @(
 $bad = Clone $scopeBuild; $bad.scopeCloseBenchmark = $false
 Reject { Assert-YLResourceAddressablesPlayerReport -Report $scopeReport -Build $bad -Process $process -Quit $scopeQuit -Round 5 }
 
+# 以独立的下载清单校验多键准备回执，漏包、重复下载和暖缓存虚报均须失败。
+$builtBundles = @(foreach ($i in 1..5) {
+    @{ area = 'remote'; path = "$i.bundle"; bytes = $i * 100; sha256 = "$i" * 64 }
+})
+$coldGets = @(foreach ($item in $builtBundles) {
+    @{ path = $item.path; bytes = $item.bytes; sha256 = $item.sha256; round = 1; method = 'GET'; status = 200 }
+})
+$coldUnion = @{ unionBundles = @('3.bundle', '4.bundle', '5.bundle'); unionBytes = 1200 }
+$warmUnion = Clone $coldUnion
+$warmUnion.unionBytes = 0
+Assert-YLResourceColdTransfers $builtBundles $coldGets $coldUnion $warmUnion
+$checks++
+Reject { Assert-YLResourceColdTransfers $builtBundles ($coldGets + $coldGets[4]) $coldUnion $warmUnion } 'exactly once'
+Reject { Assert-YLResourceColdTransfers $builtBundles $coldGets[0..3] $coldUnion $warmUnion } 'exactly once'
+$duplicate = Clone $coldGets
+$duplicate[4] = $duplicate[3]
+Reject { Assert-YLResourceColdTransfers $builtBundles $duplicate $coldUnion $warmUnion } 'published Bundle'
+$bad = Clone $coldUnion
+$bad.unionBytes++
+Reject { Assert-YLResourceColdTransfers $builtBundles $coldGets $bad $warmUnion } 'dependency union'
+$bad = Clone $warmUnion
+$bad.unionBundles[0] = '2.bundle'
+Reject { Assert-YLResourceColdTransfers $builtBundles $coldGets $coldUnion $bad } 'dependency union'
+Reject { Assert-YLResourceColdTransfers $builtBundles $coldGets $coldUnion $coldUnion } 'dependency union'
+Reject { Assert-YLResourceColdTransfers $builtBundles $coldGets $coldUnion @{} } 'Missing dependency union'
+
 $serverSource = Join-Path $PSScriptRoot '../ResourceAddressablesContentServer.cs'
 Check ([IO.File]::Exists($serverSource)) 'The owned loopback content fixture is missing.'
 Add-Type -Path $serverSource

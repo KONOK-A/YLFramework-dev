@@ -14,14 +14,17 @@ namespace YLFramework.Editor.Resource
 {
     internal static partial class ResourceEntryEdits
     {
+        internal static HashSet<string> EnabledScenePaths() =>
+            new(EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path),
+                StringComparer.OrdinalIgnoreCase);
+
         private static void CheckNewConflicts(AddressableAssetSettings settings,
             Dictionary<string, EntryState> before, Dictionary<string, EntryState> after,
             HashSet<string> beforeLabels, HashSet<string> afterLabels, List<string> errors, string requestedAddress = null)
         {
             // 记录文件和 GUID，避免为预览创建官方隐式条目或临时 Settings。
             var folderAssets = new Dictionary<string, EntryState>(StringComparer.Ordinal);
-            var builtInScenes = new HashSet<string>(EditorBuildSettings.scenes.Where(scene => scene.enabled)
-                .Select(scene => scene.path), StringComparer.OrdinalIgnoreCase);
+            var builtInScenes = EnabledScenePaths();
             var allFolders = before.Values.Concat(after.Values).Where(row => row.IsFolder)
                 .Select(row => row.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var rootFolders = allFolders.Where(path => !allFolders.Any(parent =>
@@ -63,17 +66,22 @@ namespace YLFramework.Editor.Resource
             AddBuiltInKeys(settings, beforeLabels, beforeKeys);
             AddBuiltInKeys(settings, afterLabels, afterKeys);
 #endif
-            // 只阻止本批新引入的冲突。用键和双方归属比较，避免同名键换了冲突对象却被当作旧问题。
-            var existing = new HashSet<(string Key, string First, string Second, bool BuiltIn)>();
-            foreach (var conflict in FindConflicts(beforeKeys))
+            foreach (var (key, matches) in afterKeys)
             {
-                existing.Add(conflict.Identity);
-            }
-            foreach (var conflict in FindConflicts(afterKeys))
-            {
-                if (existing.Add(conflict.Identity))
+                if (matches.Count < 2 || matches.All(match => match.IsShared))
                 {
-                    errors.Add($"资源目录键“{conflict.Key}”同时由{Describe(conflict.First)}与{Describe(conflict.Second)}发布。");
+                    continue;
+                }
+                beforeKeys.TryGetValue(key, out var previous);
+                if (FindNewConflict(previous, matches) is { } conflict)
+                {
+                    // 同一条目的地址和标签可能同名。按发布条目计数，只列出一对实际新增冲突的双方。
+                    int count = matches.Select(match => (match.Entry.Guid, match.BuiltIn)).Distinct().Count();
+                    var first = Describe(conflict.First);
+                    var second = Describe(conflict.Second);
+                    errors.Add(count == 2
+                        ? $"资源目录键“{key}”同时由{first}与{second}发布。"
+                        : $"资源目录键“{key}”共有 {count} 个发布条目。其中{first}与{second}发生新冲突。");
                 }
             }
 
@@ -223,33 +231,37 @@ namespace YLFramework.Editor.Resource
             matches.Add(publication);
         }
 
-        private static IEnumerable<KeyConflict> FindConflicts(Dictionary<string, List<PublishedKey>> keys)
+        private static (PublishedKey First, PublishedKey Second)? FindNewConflict(
+            List<PublishedKey> previous, List<PublishedKey> matches)
         {
-            foreach (var (key, matches) in keys)
+            var before = previous?.ToLookup(match => match.Entry.Guid, StringComparer.Ordinal);
+            var exclusive = matches.Where(match => !match.IsShared).ToList();
+            foreach (var first in matches)
             {
-                if (matches.Count < 2)
+                // 路径在同一轮预览中固定。新增冲突至少有一方是新发布者，或从共享键转成了独占键。
+                if (before != null && before[first.Entry.Guid].Any(old =>
+                    old.BuiltIn == first.BuiltIn && (first.IsShared || !old.IsShared)))
                 {
                     continue;
                 }
-                // 标签和文件夹键允许共享。只从独占键出发检查冲突，两个独占键之间只需比较一次。
-                for (var i = 0; i < matches.Count; i++)
+                // 同名标签可由大量资产共享，共享键只需和独占键比较。
+                foreach (var second in first.IsShared ? exclusive : matches)
                 {
-                    var single = matches[i];
-                    if (single.IsShared)
+                    if (!first.Owner.ConflictsWith(second.Owner))
                     {
                         continue;
                     }
-                    for (var j = 0; j < matches.Count; j++)
+                    // 旧冲突按双方 GUID 和是否涉及内置内容识别，不能只看键名或冲突数量。
+                    if (before != null && before[first.Entry.Guid].Any(left => before[second.Entry.Guid].Any(right =>
+                        (left.BuiltIn || right.BuiltIn) == (first.BuiltIn || second.BuiltIn) &&
+                        left.Owner.ConflictsWith(right.Owner))))
                     {
-                        var other = matches[j];
-                        if ((!other.IsShared && j <= i) || !single.Owner.ConflictsWith(other.Owner))
-                        {
-                            continue;
-                        }
-                        yield return new KeyConflict(key, single, other);
+                        continue;
                     }
+                    return (first, second);
                 }
             }
+            return null;
         }
 
         private static string Describe(PublishedKey key)
@@ -283,34 +295,6 @@ namespace YLFramework.Editor.Resource
             {
                 get;
             }
-        }
-
-        private readonly struct KeyConflict
-        {
-            internal KeyConflict(string key, PublishedKey first, PublishedKey second)
-            {
-                Key = key;
-                First = first;
-                Second = second;
-            }
-
-            internal string Key
-            {
-                get;
-            }
-            internal PublishedKey First
-            {
-                get;
-            }
-            internal PublishedKey Second
-            {
-                get;
-            }
-
-            internal (string Key, string First, string Second, bool BuiltIn) Identity =>
-                string.CompareOrdinal(First.Entry.Guid, Second.Entry.Guid) <= 0
-                    ? (Key, First.Entry.Guid, Second.Entry.Guid, First.BuiltIn || Second.BuiltIn)
-                    : (Key, Second.Entry.Guid, First.Entry.Guid, First.BuiltIn || Second.BuiltIn);
         }
     }
 }

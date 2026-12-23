@@ -3,9 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-#if YL_ADDRESSABLES_5
 using System.Reflection;
-#endif
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -23,6 +21,7 @@ using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.AddressableAssets.ResourceProviders;
 using UnityEngine.ResourceManagement;
+using UnityEngine.ResourceManagement.AsyncOperations;
 using UnityEngine.ResourceManagement.Exceptions;
 using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
@@ -477,6 +476,111 @@ namespace YLFramework.Tests.ResourceBuild
         }
 
         [UnityTest]
+        public IEnumerator OptionalPreparationCanCancelRetryAndBorrowTheExistingStartup()
+        {
+            PreparePlay();
+            yield return new EnterPlayMode();
+            yield return ExercisePreparation();
+            yield return new ExitPlayMode();
+        }
+
+        private static IEnumerator ExercisePreparation()
+        {
+            var owner = Example();
+            using var startup = new ResourceStartup(bindCoreResourceProvider: false);
+            using var start = startup.StartAsync();
+            yield return start;
+            var resources = _lastSystem = start.TakeResult().Resources;
+            var sample = owner.gameObject.AddComponent<ResourcePreparationExample>();
+            sample.key = owner.contentProjectId + "/audio-warmup";
+            sample.textAddress = owner.contentProjectId + "/message";
+            sample.QuerySize();
+            yield return Wait(() => !sample.IsRunning, "sample estimate");
+            Assert.That(sample.LastFailure, Is.Null);
+            Assert.That(sample.EstimatedBytes, Is.Not.Null);
+            sample.Prepare();
+            Assert.That(sample.IsRunning, Is.True);
+            sample.Cancel();
+            yield return Wait(() => !sample.IsRunning, "canceled sample");
+            Assert.That(sample.LastFailure, Is.InstanceOf<OperationCanceledException>());
+            Assert.That(sample.PreparedText, Is.Null);
+
+            yield return FailPreparationOnRelease(sample);
+            var lastSnapshot = DisplayedProgress(sample);
+            sample.key = "missing/" + Guid.NewGuid().ToString("N");
+            sample.Prepare();
+            yield return Wait(() => !sample.IsRunning, "missing sample key");
+            Assert.That(sample.LastFailure, Is.InstanceOf<ResourceException>());
+            Assert.That(((ResourceException)sample.LastFailure).Kind, Is.EqualTo(ResourceError.AddressNotFound));
+            sample.key = owner.contentProjectId + "/audio-warmup";
+            sample.Prepare();
+            yield return Wait(() => !sample.IsRunning, "retry with actual imported sample keys");
+            Assert.That(sample.LastFailure, Is.Null);
+            Assert.That(sample.PreparedText, Is.EqualTo("Hello from official Addressables"));
+            Assert.That(resources.GetDiagnostics().LeaseCount, Is.Zero);
+
+            sample.Prepare();
+            sample.enabled = false;
+            yield return Wait(() => !sample.IsRunning, "disabled sample");
+            Assert.That(sample.LastFailure, Is.InstanceOf<OperationCanceledException>());
+            Assert.That(ResourceSystem.Current, Is.SameAs(resources));
+            using var stop = startup.StopAsync();
+            yield return stop;
+            Assert.That(stop.TakeResult(), Is.True);
+            AssertClosed(resources);
+            Assert.That(lastSnapshot.DownloadedBytes, Is.EqualTo(100));
+            Assert.That(lastSnapshot.Stage, Is.Not.EqualTo(ResourcePreparationStage.Completed));
+
+            sample.enabled = true;
+            sample.QuerySize();
+            yield return Wait(() => !sample.IsRunning, "estimate after service shutdown");
+            Assert.That(sample.LastFailure, Is.InstanceOf<InvalidOperationException>());
+            Assert.That(sample.EstimatedBytes, Is.Null, "A failed query must clear the previous estimate.");
+        }
+
+        private static ResourceDownloadProgress DisplayedProgress(ResourcePreparationExample sample)
+        {
+            var field = typeof(ResourcePreparationExample).GetField("_progress",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            return (ResourceDownloadProgress)field.GetValue(sample);
+        }
+
+        private static IEnumerator FailPreparationOnRelease(ResourcePreparationExample sample)
+        {
+            var key = Guid.NewGuid().ToString("N");
+            var provider = new GatedPreviewProvider { ThrowOnRelease = true };
+            var locator = new ResourceLocationMap(key);
+            var bundle = new ResourceLocationBase(key, key + ".bundle", provider.ProviderId, typeof(IAssetBundleResource));
+            locator.Add(key, new ResourceLocationBase(key, key, provider.ProviderId, typeof(TextAsset), bundle));
+            Addressables.ResourceManager.ResourceProviders.Add(provider);
+            Addressables.AddResourceLocator(locator);
+            try
+            {
+                sample.key = key;
+                sample.Prepare();
+                yield return Wait(() => provider.Pending.HasValue, "sample download");
+                var handle = provider.Pending.Value;
+                handle.SetDownloadProgressCallbacks(() => new DownloadStatus { TotalBytes = 100, DownloadedBytes = 25 });
+                yield return Wait(() => DisplayedProgress(sample).DownloadedBytes == 25, "in-flight sample");
+                // 完成后官方报告 100 字节，但归还句柄时报错。下一次 Update 之前请求已经结束。
+                provider.FinishBundle();
+                yield return Wait(() => !sample.IsRunning, "release after sample download");
+                Assert.That(sample.LastFailure?.ToString(), Does.Contain("sample-final-release"));
+                Assert.That(provider.Releases, Is.EqualTo(1));
+            }
+            finally
+            {
+                if (provider.Pending.HasValue)
+                {
+                    provider.ThrowOnRelease = false;
+                    provider.FinishBundle();
+                }
+                Addressables.RemoveResourceLocator(locator);
+                Addressables.ResourceManager.ResourceProviders.Remove(provider);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator CueDownloadAndBatchDoNotWarmTheExactAudioKey()
         {
             PreparePlay();
@@ -836,7 +940,7 @@ namespace YLFramework.Tests.ResourceBuild
             }
         }
 
-        private sealed class GatedPreviewProvider : ResourceProviderBase
+        private sealed class GatedPreviewProvider : ResourceProviderBase, IAssetBundleResource
         {
             public GatedPreviewProvider() => Initialize(Guid.NewGuid().ToString("N"), null);
 
@@ -844,6 +948,15 @@ namespace YLFramework.Tests.ResourceBuild
             public int Releases;
             public bool ThrowOnRelease;
             public override void Provide(ProvideHandle handle) => Pending = handle;
+
+            public AssetBundle GetAssetBundle() => null;
+
+            public void FinishBundle()
+            {
+                var handle = Pending.Value;
+                Pending = null;
+                handle.Complete<IAssetBundleResource>(this, true, null);
+            }
 
             public void Finish(Object asset)
             {

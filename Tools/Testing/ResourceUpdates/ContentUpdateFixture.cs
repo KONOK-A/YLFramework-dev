@@ -447,6 +447,10 @@ namespace YLFramework.Testing
             {
                 AddMaterial(settings, material, "B-Material", address, newValue, newDependency);
                 AddMaterial(settings, optional, "Optional-Material", optionalAddress, optionalValue, optionalText);
+                const string Label = ContentUpdatePlayerProbe.OptionalChapterLabel;
+                settings.AddLabel(Label);
+                var entry = settings.FindAssetEntry(AssetDatabase.AssetPathToGUID(Root + "/Optional-Material.asset"));
+                Require(entry.SetLabel(Label, true), "The newly authored optional chapter must publish the test label.");
             }
             receipt["newAddress"] = address;
             receipt["newGuid"] = AssetDatabase.AssetPathToGUID(Root + "/B-Material.asset");

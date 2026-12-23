@@ -8,11 +8,12 @@ using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
+using AddressRule = YLFramework.Editor.Resource.ResourceEntryCollector.AddressRule;
 using Object = UnityEngine.Object;
 
 namespace YLFramework.Editor.Resource
 {
-    internal sealed class ResourceEntryEditView
+    internal sealed partial class ResourceEntryEditView
     {
         internal enum Operation
         {
@@ -24,6 +25,7 @@ namespace YLFramework.Editor.Resource
         }
 
         private const int PreviewDelayMs = 175;
+        private const int MaxVisibleErrors = 8;
         private const int InputFocusRetryMs = 16;
         private const double InputFocusTimeoutSeconds = 1;
         private const EventModifiers ReturnModifiers =
@@ -112,10 +114,12 @@ namespace YLFramework.Editor.Resource
                     var settingsIdentity = Styled(Wrapped($"资源设置  {settingsPath}"), "yl-muted");
                     settingsIdentity.name = "workbench-add-settings-path";
                     BuildSourceSelector(body);
+                    BuildCollectionFields(body);
                     body.Add(Styled(LiteralLabel("登记设置"), "yl-card-title", "yl-form-section"));
                     body.Add(settingsIdentity);
                     BuildTargetSelector(body, groups, target);
                     BuildAddAddressSelector(body);
+                    BuildCollectionOptions(body, labels);
                     break;
                 case Operation.Move:
                     BuildTargetSelector(body, groups, target);
@@ -347,8 +351,7 @@ namespace YLFramework.Editor.Resource
         private void SourcesChanged()
         {
             RefreshSourceList();
-            _draft = null;
-            InvalidatePreview();
+            CollectionChanged();
         }
 
         private void BuildTargetSelector(VisualElement root, ResourceWorkbenchQuery.Group[] groups, AddressableAssetGroup target)
@@ -375,20 +378,27 @@ namespace YLFramework.Editor.Resource
 
         private void BuildAddAddressSelector(VisualElement root)
         {
-            _addressMode = new ResourceWorkbenchMenu.SelectField<string>("新条目地址",
-                new List<string> { "完整资产路径", "文件名" }, "完整资产路径", name => name)
+            _addAddressRule = new ResourceWorkbenchMenu.SelectField<AddressRule>("新条目地址",
+                _addAddressModes, AddressRule.FullPath, rule => rule switch
+                {
+                    AddressRule.FullPath => "完整资产路径",
+                    AddressRule.Filename => "文件名",
+                    AddressRule.Relative => "相对目录路径",
+                    _ => throw new ArgumentOutOfRangeException(nameof(rule))
+                })
             {
                 name = "workbench-add-address-mode"
             };
             _keepExtension = CreateKeepExtensionToggle();
-            _addressMode.AddToClassList("yl-form-next");
+            _addAddressRule.AddToClassList("yl-form-next");
             _keepExtension.style.display = DisplayStyle.None;
-            _addressMode.RegisterValueChangedCallback(_ =>
+            _addAddressRule.RegisterValueChangedCallback(change =>
             {
-                _keepExtension.style.display = _addressMode.Index == 1 ? DisplayStyle.Flex : DisplayStyle.None;
+                _keepExtension.style.display = change.newValue == AddressRule.FullPath
+                    ? DisplayStyle.None : DisplayStyle.Flex;
                 InvalidatePreview();
             });
-            root.Add(Styled(_addressMode, "yl-form-field"));
+            root.Add(Styled(_addAddressRule, "yl-form-field"));
             root.Add(_keepExtension);
         }
 
@@ -506,7 +516,7 @@ namespace YLFramework.Editor.Resource
                     toggle.userData = label;
                     toggle.text = label;
                     DisableRichText(toggle);
-                    var selection = _draft?.Selection;
+                    var selection = _operation == Operation.Add ? null : _draft?.Selection;
                     var count = selection?.Count(entry => entry.Labels.Contains(label, StringComparer.Ordinal)) ?? 0;
                     var isChecked = _labelChanges.TryGetValue(label, out var value)
                         ? value : count != 0 && count == selection.Count;
@@ -526,6 +536,10 @@ namespace YLFramework.Editor.Resource
             _labelList.style.flexShrink = 0;
             SetLabelListSize(labels.Length);
             root.Add(_labelList);
+            if (_operation == Operation.Add)
+            {
+                return;
+            }
             _newLabel = Watch(new TextField("新建并添加"));
             _newLabel.AddToClassList("yl-form-next");
             root.Add(_newLabel);
@@ -735,7 +749,7 @@ namespace YLFramework.Editor.Resource
             var guids = _guids;
             if (_operation == Operation.Add)
             {
-                guids = RefreshSourceList();
+                guids = CollectSources();
             }
             _draft = ResourceEntryEdits.Capture(_settings, guids);
             if (_addressList != null)
@@ -780,10 +794,14 @@ namespace YLFramework.Editor.Resource
                     {
                         throw new InvalidOperationException("请选择可登记的主资产或文件夹。");
                     }
+                    if (_collection != null)
+                    {
+                        return BuildCollectedEdit();
+                    }
                     return new ResourceEntryEdits.Edit
                     {
                         TargetGroup = RequireTargetGroup(),
-                        UseFilenameForNewEntries = _addressMode.Index == 1,
+                        UseFilenameForNewEntries = _addAddressRule.value == AddressRule.Filename,
                         KeepExtension = _keepExtension.value
                     };
                 case Operation.Move:
@@ -907,6 +925,10 @@ namespace YLFramework.Editor.Resource
                 {
                     CaptureDraft(labels);
                 }
+                if (TryShowEmptyCollection())
+                {
+                    return false;
+                }
                 var edit = BuildEdit();
                 var preview = _draft.Preview(edit);
                 if (preview.IsStale)
@@ -914,6 +936,10 @@ namespace YLFramework.Editor.Resource
                     requiresReview = true;
                     _messages.Add(Styled(Wrapped("所选条目已变化，请核对更新后的预览再确认。"), "yl-muted"));
                     CaptureDraft(labels);
+                    if (TryShowEmptyCollection())
+                    {
+                        return false;
+                    }
                     edit = BuildEdit();
                     preview = _draft.Preview(edit);
                 }
@@ -957,12 +983,22 @@ namespace YLFramework.Editor.Resource
                 _messages.Add(Styled(Wrapped($"标签{names}已从官方设置移除，对应草稿改动已取消。请核对更新后的预览再确认。"),
                     "yl-muted"));
             }
-            foreach (var error in preview.Errors.Distinct())
+            // 错误区不参与列表虚拟化。只展示前几项，整批提交仍由全部校验结果决定。
+            var errors = preview.Errors.Distinct().Take(MaxVisibleErrors + 1).ToArray();
+            foreach (var error in errors.Take(MaxVisibleErrors))
             {
                 _messages.Add(Styled(Wrapped(error), "yl-error"));
             }
+            if (errors.Length > MaxVisibleErrors)
+            {
+                _messages.Add(Wrapped($"仅显示前 {MaxVisibleErrors} 项问题，请先修正后重新预览。"));
+            }
 
             var rows = preview.Rows.Select(row => FormatRow(row, preview, edit.SimplifyAddresses)).ToList();
+            if (_collection != null)
+            {
+                DescribeCollection(edit, preview, rows);
+            }
             _previewList.itemsSource = rows;
             _previewList.style.height = Mathf.Min(rows.Count * 44 + 4, 190);
             _previewList.style.display = rows.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
@@ -1020,9 +1056,13 @@ namespace YLFramework.Editor.Resource
             if (!_isReturnHeld)
             {
                 _isReturnHeld = true;
-                if (isTextInput && _pendingPreview != null && !RefreshPreview())
+                if (isTextInput && _pendingPreview != null)
                 {
-                    return;
+                    // 目录收集的地址可能影响多层条目，先显示新预览，再由用户确认。
+                    if (!RefreshPreview() || _collection != null)
+                    {
+                        return;
+                    }
                 }
                 if (!_applyButton.enabledInHierarchy)
                 {
@@ -1099,6 +1139,7 @@ namespace YLFramework.Editor.Resource
             _applyButton.SetEnabled(false);
             try
             {
+                CheckCollection();
                 _draft.Apply(edit, preview);
             }
             catch (InvalidOperationException error)

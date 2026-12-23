@@ -228,6 +228,7 @@
       "editTests": [
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceAddressablesAuthoringTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchEditingTests.cs",
+        "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchCollectionTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchViewTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchNavigationTests.cs",
         "Assets/Tests/YLFramework/EditMode/Editor/Resource/ResourceWorkbenchGroupPolicyTests.cs",

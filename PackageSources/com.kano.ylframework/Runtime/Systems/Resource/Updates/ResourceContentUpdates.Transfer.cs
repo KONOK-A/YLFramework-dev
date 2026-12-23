@@ -119,7 +119,7 @@ namespace YLFramework.Resource
         }
 
         private async Task PrepareFileSetAsync(ResourceContentManifest manifest, IEnumerable<string> routes,
-            long recordReserve, CancellationToken cancellation)
+            long recordReserve, CancellationToken cancellation, ResourceDownloadTracker tracker = null)
         {
             var reusableFilePins = new List<FileStream>();
             var identitiesByPath = new Dictionary<string, (long Length, string Sha256)>(
@@ -165,6 +165,7 @@ namespace YLFramework.Resource
                     pendingDownloads.Add((artifact, path, checkpoint));
                 }
 
+                tracker?.Begin(bytesNeeded - recordReserve);
                 RequirePreparationSpace(checked(bytesNeeded + (needsCheckpointSpace ? CheckpointReserveBytes : 0)));
                 foreach (var (artifact, path, checkpoint) in pendingDownloads)
                 {
@@ -172,11 +173,12 @@ namespace YLFramework.Resource
                     bytesNeeded -= artifact.Length - (checkpoint?.ObservedOffset ?? 0);
                     if (artifact.Kind == ResourceContentArtifactKind.Ciphertext)
                     {
-                        await DownloadWholeCiphertextAsync(artifact, path, cancellation).ConfigureAwait(false);
+                        await DownloadWholeCiphertextAsync(artifact, path, cancellation, tracker).ConfigureAwait(false);
                     }
                     else
                     {
-                        await DownloadOrdinaryAsync(artifact, path, checkpoint, bytesNeeded, cancellation).ConfigureAwait(false);
+                        await DownloadOrdinaryAsync(artifact, path, checkpoint, bytesNeeded, cancellation, tracker)
+                            .ConfigureAwait(false);
                     }
                 }
             }
@@ -253,7 +255,7 @@ namespace YLFramework.Resource
             "The target volume ran out of space while preparing signed content.", error);
 
         private async Task DownloadExtensionCiphertextAsync(IResourceContentCiphertextTransfer transport,
-            ResourceContentArtifact artifact, string path, CancellationToken cancellation)
+            ResourceContentArtifact artifact, string path, CancellationToken cancellation, ResourceDownloadTracker tracker)
         {
             var source = new Uri(artifact.Source, UriKind.Absolute);
             _trust.RequireTrustedSource(source);
@@ -270,6 +272,7 @@ namespace YLFramework.Resource
                     {
                         throw new InvalidDataException("The received ciphertext exceeds the signed artifact length.");
                     }
+                    tracker?.Receive(chunk.Length);
                     ArtifactReceived?.Invoke(source, chunk.Length);
                     BeforeArtifactWrite?.Invoke(source, output, chunk.Length);
                     await output.WriteAsync(chunk, transfer).ConfigureAwait(false);
@@ -280,7 +283,7 @@ namespace YLFramework.Resource
         }
 
         private async Task DownloadOrdinaryAsync(ResourceContentArtifact artifact, string path, ResumeCheckpoint checkpoint,
-            long otherBytesNeeded, CancellationToken cancellation)
+            long otherBytesNeeded, CancellationToken cancellation, ResourceDownloadTracker tracker)
         {
             if (checkpoint?.ObservedOffset == artifact.Length)
             {
@@ -308,7 +311,8 @@ namespace YLFramework.Resource
                 {
                     if (TryReadContinuation(response, artifact, checkpoint, out long length))
                     {
-                        await ReceiveOrdinaryAsync(response, uri, path, checkpoint, start, length, deadline, cancellation).ConfigureAwait(false);
+                        await ReceiveOrdinaryAsync(response, uri, path, checkpoint, start, length, deadline, cancellation,
+                            tracker).ConfigureAwait(false);
                         if (checkpoint.Offset < artifact.Length)
                         {
                             continue;
@@ -322,6 +326,7 @@ namespace YLFramework.Resource
                     }
                     // 响应无法证明可以拼接到旧文件。先注销断点，再至多回退一次完整下载。
                     RetireCheckpoint(path, checkpoint, cancellation);
+                    tracker?.RestartFile(start);
                     checkpoint = null;
                     RequirePreparationSpace(checked(otherBytesNeeded + artifact.Length + CheckpointReserveBytes));
                     continue;
@@ -329,6 +334,7 @@ namespace YLFramework.Resource
                 if (checkpoint != null)
                 {
                     RetireCheckpoint(path, checkpoint, cancellation);
+                    tracker?.RestartFile(start);
                     RequirePreparationSpace(checked(otherBytesNeeded + artifact.Length + CheckpointReserveBytes));
                 }
                 response.EnsureSuccessStatusCode();
@@ -342,7 +348,8 @@ namespace YLFramework.Resource
                 checkpoint = IsStrongTag(tag) && !ResumeNamesOccupied(path) &&
                     _utf8.GetByteCount(artifact.Source) + _utf8.GetByteCount(tag.Tag) + 128 <= MaximumCheckpointBytes
                     ? new ResumeCheckpoint(artifact.Source, artifact.Sha256, artifact.Length, tag) : null;
-                await ReceiveOrdinaryAsync(response, uri, path, checkpoint, 0, artifact.Length, deadline, cancellation).ConfigureAwait(false);
+                await ReceiveOrdinaryAsync(response, uri, path, checkpoint, 0, artifact.Length, deadline, cancellation,
+                    tracker).ConfigureAwait(false);
                 if (checkpoint != null)
                 {
                     PublishCheckpoint(path, artifact, checkpoint, cancellation);
@@ -371,7 +378,8 @@ namespace YLFramework.Resource
         }
 
         private async Task ReceiveOrdinaryAsync(HttpResponseMessage response, Uri uri, string path, ResumeCheckpoint checkpoint,
-            long start, long length, CancellationTokenSource deadline, CancellationToken cancellation)
+            long start, long length, CancellationTokenSource deadline, CancellationToken cancellation,
+            ResourceDownloadTracker tracker)
         {
             using var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
             string temporary = checkpoint == null ? TemporaryPath(ObjectsRoot) : ResumePath(path, PartSuffix);
@@ -415,6 +423,7 @@ namespace YLFramework.Resource
                             {
                                 throw new IOException("The patch response ended before its declared bound.");
                             }
+                            tracker?.Receive(count);
                             ArtifactReceived?.Invoke(uri, count);
                             BeforeArtifactWrite?.Invoke(uri, output, count);
                             await output.WriteAsync(buffer, 0, count, cancellation).ConfigureAwait(false);

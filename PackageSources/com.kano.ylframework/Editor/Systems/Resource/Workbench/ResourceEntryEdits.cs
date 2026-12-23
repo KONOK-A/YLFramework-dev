@@ -21,6 +21,7 @@ namespace YLFramework.Editor.Resource
     internal static partial class ResourceEntryEdits
     {
         private const string UndoName = "编辑资源条目";
+        private const string StalePreviewMessage = "预览结果已变化，请核对更新后的预览再确认。";
         private const string UndoOwnerKey = "YLFramework.Resource.EntryEdit.Undo.";
         private static bool _isCommitting;
         private static readonly HashSet<string> _editorExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -39,6 +40,10 @@ namespace YLFramework.Editor.Resource
                 get; set;
             }
             internal bool RequiresExistingEntry
+            {
+                get; set;
+            }
+            internal bool SkipRegistered
             {
                 get; set;
             }
@@ -244,6 +249,7 @@ namespace YLFramework.Editor.Resource
                 }
 
                 bool isStale = false;
+                var settingsFolder = ReadDefaultSettingsFolder();
                 foreach (var captured in _selection)
                 {
                     var current = catalog.Get(captured.Guid);
@@ -251,6 +257,10 @@ namespace YLFramework.Editor.Resource
                     {
                         isStale = true;
                         errors.Add($"条目“{captured.DisplayPath}”已变化，请核对更新后的预览。");
+                        continue;
+                    }
+                    if (edit.SkipRegistered && (current.Group || current.ImplicitSource != null))
+                    {
                         continue;
                     }
                     if (current.ImplicitSource != null)
@@ -285,7 +295,7 @@ namespace YLFramework.Editor.Resource
                         errors.Add($"请为“{current.DisplayPath}”选择目标分组。");
                         continue;
                     }
-                    if (string.IsNullOrEmpty(current.Path) || (!current.Group && !CanRegister(current.Path)))
+                    if (string.IsNullOrEmpty(current.Path) || (!current.Group && !CanRegister(current.Path, null, settingsFolder)))
                     {
                         errors.Add($"“{current.DisplayPath}”无法登记为可编辑的资源条目。");
                         continue;
@@ -378,11 +388,13 @@ namespace YLFramework.Editor.Resource
                 var preview = Preview(edit);
                 if (preview.Errors.Count != 0)
                 {
-                    throw new InvalidOperationException(string.Join("\n", preview.Errors));
+                    // 先前可提交的预览已失效。详情由表单刷新后统一列出，避免在错误横幅重复拼接。
+                    throw new InvalidOperationException(confirmed?.Errors.Count == 0
+                        ? StalePreviewMessage : string.Join("\n", preview.Errors));
                 }
                 if (confirmed != null && !confirmed.Matches(preview))
                 {
-                    throw new InvalidOperationException("预览结果已变化，请核对更新后的预览再确认。");
+                    throw new InvalidOperationException(StalePreviewMessage);
                 }
                 var changed = preview.Rows.Where(row => row.Changed).ToArray();
                 if (changed.Length == 0 && preview.NewLabel == null)
@@ -834,17 +846,20 @@ namespace YLFramework.Editor.Resource
             return true;
         }
 
-        private static string FilenameAddress(string path, bool isFolder, bool keepExtension) =>
+        internal static string FilenameAddress(string path, bool isFolder, bool keepExtension) =>
             isFolder || keepExtension ? Path.GetFileName(path) : Path.GetFileNameWithoutExtension(path);
 
-        private static bool CanRegister(string path, Type assetType = null)
+        private static bool CanRegister(string path, Type assetType = null) =>
+            CanRegister(path, assetType, ReadDefaultSettingsFolder());
+
+        internal static bool CanRegister(string path, Type assetType, string settingsFolder)
         {
             if (!path.StartsWith("Assets/", StringComparison.Ordinal) || IsEditorPath(path) ||
                 HasSegment(path, "Resources") || HasSegment(path, "StreamingAssets"))
             {
                 return false;
             }
-            if (IsInFolder(path, ReadDefaultSettingsFolder()))
+            if (IsInFolder(path, settingsFolder))
             {
                 return false;
             }

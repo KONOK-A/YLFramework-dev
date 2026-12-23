@@ -4,9 +4,11 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using Unity.Profiling;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Build;
@@ -77,6 +79,7 @@ namespace YLFramework.Tests.Resource
                 ResourceEventHistory.SetRecording(false);
                 ResourceEventHistory.Clear();
                 _provider?.CompleteDownload();
+                _provider?.CompleteSecond();
                 _provider?.CompleteHashes();
                 for (var i = _owned.Count - 1; i >= 0; i--) _owned[i].Dispose();
                 _owned.Clear();
@@ -503,6 +506,444 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator PrepareFreezesKeysAndPreparesAUnionWithoutTakingALease()
+        {
+            yield return Start(true);
+            var system = _startup.Resources;
+            var keys = new List<string> { "ownership/message", "ownership/batch-texts", "ownership/message" };
+            using var preparing = system.PrepareDependenciesAsync(keys);
+            keys.Clear();
+            yield return Wait(preparing);
+            Assert.That(preparing.TakeResult(), Is.True);
+            Assert.That(system.GetDiagnostics().LeaseCount, Is.Zero);
+
+            var mixed = new[] { "ownership/message", "missing/" + Guid.NewGuid().ToString("N") };
+            using var missing = system.PrepareDependenciesAsync(mixed);
+            yield return Wait(missing);
+            Assert.That(missing.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(missing.Error.Kind, Is.EqualTo(ResourceError.AddressNotFound));
+            using var invalid = system.PrepareDependenciesAsync(new[] { " " });
+            Assert.That(invalid.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(invalid.Error.Kind, Is.EqualTo(ResourceError.InvalidAddress));
+            using var empty = system.PrepareDependenciesAsync(Array.Empty<string>());
+            Assert.That(empty.Error.Kind, Is.EqualTo(ResourceError.InvalidAddress));
+
+            using var canceled = system.PrepareDependenciesAsync(new[] { "ownership/message" }, new CancellationToken(true));
+            Assert.That(canceled.Status, Is.EqualTo(ResourceRequestStatus.Canceled));
+            var canceledError = Assert.Throws<ResourceException>(() => canceled.TakeResult());
+            Assert.That(canceledError.Kind, Is.EqualTo(ResourceError.Canceled));
+            using var apply = system.ApplyCatalogUpdatesAsync(new[] { "unknown-explicit-id" });
+            yield return Wait(apply);
+            Assert.That(apply.Error.Kind, Is.EqualTo(ResourceError.AddressNotFound));
+        }
+
+        [UnityTest]
+        public IEnumerator CancelingPreparationLetsAnExistingOfficialConsumerFinish()
+        {
+            yield return Start();
+            const string Key = "updates/prepare-shared";
+            AddGatedDownload(Key);
+            var system = _startup.Resources;
+            var preparing = Own(system.PrepareDependenciesAsync(new[] { Key, Key }));
+            var other = Own(system.DownloadDependenciesAsync(new[] { Key }));
+            yield return Until(() => _provider.DownloadPending);
+            preparing.Cancel();
+            Assert.That(preparing.Status, Is.EqualTo(ResourceRequestStatus.Canceled));
+            Assert.That(_provider.DownloadReleases, Is.Zero);
+            _provider.CompleteDownload();
+            yield return Wait(other);
+            Assert.That(other.TakeResult(), Is.True);
+            yield return Until(() => _provider.DownloadReleases == 1);
+            Assert.That(preparing.Status, Is.EqualTo(ResourceRequestStatus.Canceled));
+        }
+
+        [UnityTest]
+        public IEnumerator StopInvalidatesPreparationAndWaitsForTheOfficialHandle()
+        {
+            yield return Start();
+            const string Key = "updates/prepare-stop";
+            AddGatedDownload(Key);
+            _provider.ReportBytes = true;
+            var request = Own(_startup.Resources.PrepareDependenciesAsync(new[] { Key }));
+            yield return Until(() => _provider.DownloadPending && request.DownloadProgress.TotalBytes == 1);
+            var beforeStop = request.DownloadProgress;
+            using var stop = _startup.StopAsync();
+            Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Invalidated));
+            Assert.That(stop.IsDone, Is.False);
+            Assert.That(_provider.DownloadReleases, Is.Zero);
+            _provider.CompleteDownload();
+            yield return Wait(stop);
+            Assert.That(stop.TakeResult(), Is.True);
+            Assert.That(_provider.DownloadReleases, Is.EqualTo(1));
+            Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Invalidated));
+            Assert.That(request.DownloadProgress, Is.EqualTo(beforeStop));
+
+            yield return Start();
+            using var next = _startup.Resources.PrepareDependenciesAsync(new[] { "ownership/message" });
+            yield return Wait(next);
+            Assert.That(next.TakeResult(), Is.True);
+            Assert.That(next.DownloadProgress.Stage, Is.EqualTo(ResourcePreparationStage.Completed));
+            Assert.That(request.DownloadProgress, Is.EqualTo(beforeStop));
+        }
+
+        [UnityTest]
+        public IEnumerator PreparingKeysCannotSubmitAfterAnEnumeratorStopsTheSession()
+        {
+            yield return Start();
+            var system = _startup.Resources;
+            ResourceRequest<bool> stopping = null;
+            IEnumerable<string> Keys()
+            {
+                yield return "ownership/message";
+                stopping = Own(_startup.StopAsync());
+                throw new InvalidOperationException("stop during key enumeration");
+            }
+
+            using var request = system.PrepareDependenciesAsync(Keys());
+            Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Invalidated));
+            Assert.That(request.Error.Kind, Is.EqualTo(ResourceError.SessionUnavailable));
+            Assert.That(stopping, Is.Not.Null);
+            yield return Wait(stopping);
+            Assert.That(stopping.TakeResult(), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator PreparationSamplesByteWeightsAndFreezesTheLastReportOnCancel()
+        {
+            yield return Start();
+            const string Key = "updates/unequal-sizes";
+            AddGatedDownload(Key, twoBundles: true);
+            var request = Own(_startup.Resources.PrepareDependenciesAsync(new[] { Key, Key }));
+            Assert.That(request.DownloadProgress.TotalBytes, Is.Null);
+            Assert.That(request.DownloadProgress.Percent, Is.Null);
+            yield return Until(() => _provider.DownloadPending && _provider.SecondPending);
+            Assert.That(request.DownloadProgress.Percent, Is.Null);
+            _provider.ReportBytes = true;
+            yield return Until(() => request.DownloadProgress.TotalBytes == 100);
+            _provider.CompleteDownload();
+            yield return Until(() => request.DownloadProgress.DownloadedBytes == 1);
+            var sample = request.DownloadProgress;
+            Assert.That(sample.Stage, Is.EqualTo(ResourcePreparationStage.Downloading));
+            Assert.That(sample.TotalBytes, Is.EqualTo(100));
+            Assert.That(sample.Percent, Is.EqualTo(0.01f).Within(0.0001f));
+            var queries = _provider.DownloadSamples;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            const int Iterations = 10000;
+            long sum = 0;
+            for (var i = 0; i < Iterations; i++)
+            {
+                sum += request.DownloadProgress.DownloadedBytes.Value;
+            }
+            watch.Stop();
+            Assert.That(sum, Is.EqualTo(Iterations));
+            long allocations = CountAllocations(() =>
+            {
+                for (var i = 0; i < Iterations; i++)
+                {
+                    sum += request.DownloadProgress.DownloadedBytes.Value;
+                }
+            });
+            Assert.That(sum, Is.EqualTo(Iterations * 2));
+            Assert.That(allocations, Is.Zero);
+            Assert.That(_provider.DownloadSamples, Is.EqualTo(queries), "Reading a snapshot must not resample the Provider.");
+            Debug.Log($"{Iterations} preparation snapshots in {watch.Elapsed.TotalMilliseconds:F3} ms, {allocations} allocations.");
+
+            request.Cancel();
+            _provider.CompleteSecond();
+            yield return Until(() => _provider.DownloadReleases == 2);
+            Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Canceled));
+            Assert.That(request.DownloadProgress, Is.EqualTo(sample));
+        }
+
+        [UnityTest]
+        public IEnumerator MixedProvidersCannotReportMoreThanTheirCombinedKnownSizeAsFullProgress()
+        {
+            yield return Start();
+            const string Key = "updates/unknown-total";
+            AddGatedDownload(Key, twoBundles: true);
+            _provider.ReportBytes = true;
+            _provider.LargeDownload = new DownloadStatus { TotalBytes = 0, DownloadedBytes = 10 };
+            var request = Own(_startup.Resources.PrepareDependenciesAsync(new[] { Key }));
+            yield return Until(() => _provider.DownloadPending && _provider.SecondPending &&
+                request.DownloadProgress.DownloadedBytes == 10);
+            Assert.That(request.DownloadProgress.TotalBytes, Is.Null);
+            Assert.That(request.DownloadProgress.Percent, Is.Null);
+
+            _provider.LargeDownload = new DownloadStatus { TotalBytes = 99, DownloadedBytes = -1 };
+            yield return Until(() => request.DownloadProgress.TotalBytes == 100);
+            Assert.That(request.DownloadProgress.DownloadedBytes, Is.Null);
+            Assert.That(request.DownloadProgress.Percent, Is.Null);
+
+            _provider.LargeDownload = new DownloadStatus { TotalBytes = 99, DownloadedBytes = 32 };
+            yield return Until(() => request.DownloadProgress.DownloadedBytes == 32);
+            Assert.That(request.DownloadProgress.Percent, Is.EqualTo(0.32f).Within(0.0001f));
+            _provider.CompleteDownload();
+            _provider.CompleteSecond();
+            yield return Wait(request);
+            Assert.That(request.TakeResult(), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator PreparationCompletionReportsTheFinalBytesBeforeTheHandleIsReturned()
+        {
+            yield return Start();
+            const string Key = "updates/final-bytes";
+            AddGatedDownload(Key);
+            _provider.ReportBytes = true;
+            var request = Own(_startup.Resources.PrepareDependenciesAsync(new[] { Key }));
+            yield return Until(() => _provider.DownloadPending && request.DownloadProgress.TotalBytes == 1);
+            _provider.CompleteDownload();
+            yield return Wait(request);
+            Assert.That(request.TakeResult(), Is.True);
+            var progress = request.DownloadProgress;
+            Assert.That(progress.DownloadedBytes, Is.EqualTo(1));
+            Assert.That(progress.TotalBytes, Is.EqualTo(1));
+            Assert.That(progress.Percent, Is.EqualTo(1f));
+            Assert.That(progress.Stage, Is.EqualTo(ResourcePreparationStage.Completed));
+            Assert.That(_provider.DownloadReleases, Is.EqualTo(1));
+        }
+
+        private static long CountAllocations(Action action)
+        {
+            // 先用已知分配校准。部分 Unity 运行时的线程字节计数器会始终返回零。
+            const ProfilerRecorderOptions Options = ProfilerRecorderOptions.SumAllSamplesInFrame |
+                ProfilerRecorderOptions.CollectOnlyOnCurrentThread;
+            using (var control = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "GC.Alloc", 1, Options))
+            {
+                GC.KeepAlive(new byte[4096]);
+                control.Stop();
+                Assert.That(control.Valid && control.Count > 0 && control.GetSample(0).Count > 0, Is.True);
+            }
+            using var recorder = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "GC.Alloc", 1, Options);
+            action();
+            recorder.Stop();
+            return recorder.Count == 0 ? 0 : recorder.GetSample(0).Count;
+        }
+
+        [UnityTest]
+        public IEnumerator MeasureOfficialPreparationSamplingAcrossSharedDownloads()
+        {
+            yield return Start();
+            const int BundleCount = 64;
+            const int Frames = 30;
+            const int Samples = 500;
+            const string Label = "updates/measure-sampling";
+            _provider = new HashProvider { ReportBytes = true };
+            Addressables.ResourceManager.ResourceProviders.Add(_provider);
+            var locator = new ResourceLocationMap(Label);
+            _locators.Add(locator);
+            for (var i = 0; i < BundleCount; i++)
+            {
+                var path = Label + "/" + i;
+                var bundle = new ResourceLocationBase(path, path, _provider.ProviderId, typeof(IAssetBundleResource));
+                locator.Add(Label, new ResourceLocationBase(path, path + ".asset", _provider.ProviderId,
+                    typeof(TextAsset), bundle));
+            }
+            Addressables.AddResourceLocator(locator);
+
+            // 共用真实 Addressables 下载操作。仅用受控 Provider 延迟完成，避免将网络波动计入采样耗时。
+            var handle = Addressables.DownloadDependenciesAsync(Label, false);
+            try
+            {
+                yield return Until(() => _provider.PendingDownloads == BundleCount);
+                using var probe = new ResourcePreparationRequest();
+                probe.SampleOfficial(handle);
+                Assert.That(probe.DownloadProgress.TotalBytes, Is.EqualTo(BundleCount));
+                var initial = _provider.DownloadSamples;
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                SampleBatch();
+                watch.Stop();
+                Assert.That(_provider.DownloadSamples - initial, Is.EqualTo(Samples * BundleCount));
+                long allocations = CountAllocations(SampleBatch);
+
+                void SampleBatch()
+                {
+                    for (var i = 0; i < Samples; i++)
+                    {
+                        probe.SampleOfficial(handle);
+                    }
+                }
+
+                var keys = new[] { Label };
+                var first = Own(_startup.Resources.PrepareDependenciesAsync(keys));
+                var second = Own(_startup.Resources.PrepareDependenciesAsync(keys));
+                yield return null;
+                yield return null;
+                int start = _provider.DownloadSamples;
+                double startedAt = Time.realtimeSinceStartupAsDouble;
+                for (var frame = 0; frame < Frames; frame++)
+                {
+                    yield return null;
+                }
+                double elapsedSeconds = Time.realtimeSinceStartupAsDouble - startedAt;
+                int callbacks = _provider.DownloadSamples - start;
+                Debug.Log($"Official sampling: {Samples} samples of {BundleCount} bundles, " +
+                    $"{watch.Elapsed.TotalMilliseconds:F3} ms, {allocations} allocations. " +
+                    $"Two unobserved requests over {Frames} frames ({elapsedSeconds:F3} s): {callbacks} provider callbacks.");
+                // 采样窗口可能恰好从一次采样前开始。按实际耗时计上界，以兼容低帧率宿主。
+                int maxSamplesPerRequest = 1 + (int)(elapsedSeconds * 10);
+                Assert.That(callbacks, Is.LessThanOrEqualTo(2 * BundleCount * maxSamplesPerRequest));
+                // 批处理宿主可能在一次采样间隔内跑完 30 帧。额外跨过多个实际间隔确认仍有更新。
+                start = _provider.DownloadSamples;
+                startedAt = Time.realtimeSinceStartupAsDouble;
+                int startFrame = Time.frameCount;
+                yield return new WaitForSecondsRealtime(0.5f);
+                elapsedSeconds = Time.realtimeSinceStartupAsDouble - startedAt;
+                callbacks = _provider.DownloadSamples - start;
+                Debug.Log($"In-flight automatic sampling: {Time.frameCount - startFrame} frames " +
+                    $"({elapsedSeconds:F3} s), {callbacks} provider callbacks for two requests.");
+                Assert.That(callbacks, Is.GreaterThanOrEqualTo(2 * BundleCount));
+                Assert.That(callbacks, Is.LessThanOrEqualTo(2 * BundleCount * (1 + (int)(elapsedSeconds * 10))));
+                Assert.That(first.IsDone || second.IsDone, Is.False);
+                _provider.CompleteDownload();
+                yield return Wait(first);
+                yield return Wait(second);
+                Assert.That(first.TakeResult(), Is.True);
+                Assert.That(second.TakeResult(), Is.True);
+                Assert.That(first.DownloadProgress.DownloadedBytes, Is.EqualTo(BundleCount));
+                Assert.That(second.DownloadProgress.DownloadedBytes, Is.EqualTo(BundleCount));
+            }
+            finally
+            {
+                Addressables.Release(handle);
+            }
+            yield return Until(() => _provider.DownloadReleases == BundleCount);
+        }
+
+        private enum DownloadOutcome
+        {
+            Success,
+            DownloadFailure,
+            ReleaseFailure
+        }
+
+        [UnityTest]
+        public IEnumerator BrokenDownloadStatisticsDoNotFailSuccessfulPreparation() =>
+            CheckBrokenStatistics(DownloadOutcome.Success);
+
+        [UnityTest]
+        public IEnumerator BrokenDownloadStatisticsDoNotHideDownloadFailure() =>
+            CheckBrokenStatistics(DownloadOutcome.DownloadFailure);
+
+        [UnityTest]
+        public IEnumerator BrokenDownloadStatisticsDoNotHideReleaseFailure() =>
+            CheckBrokenStatistics(DownloadOutcome.ReleaseFailure);
+
+        private IEnumerator CheckBrokenStatistics(DownloadOutcome outcome)
+        {
+            yield return Start();
+            const string Key = "updates/broken-statistics";
+            AddGatedDownload(Key);
+            _provider.ReportBytes = true;
+            var request = Own(_startup.Resources.PrepareDependenciesAsync(new[] { Key }));
+            yield return Until(() => request.DownloadProgress.TotalBytes == 1);
+            var samples = _provider.DownloadSamples;
+            int warnings = 0;
+            void ObserveWarning(string message, string stack, LogType type)
+            {
+                if (type == LogType.Warning && message == "Resource download progress unavailable (InvalidOperationException).")
+                {
+                    warnings++;
+                }
+            }
+            Application.logMessageReceived += ObserveWarning;
+            try
+            {
+                _provider.BeforeSample = () => throw new InvalidOperationException("ignored-provider-detail");
+                yield return Until(() => _provider.DownloadSamples > samples);
+                yield return new WaitForSecondsRealtime(0.2f);
+            }
+            finally
+            {
+                Application.logMessageReceived -= ObserveWarning;
+            }
+            Assert.That(request.IsDone, Is.False, "A statistics failure must not complete the download.");
+            Assert.That(request.DownloadProgress.TotalBytes, Is.Null);
+            Assert.That(request.DownloadProgress.DownloadedBytes, Is.Null);
+            Assert.That(request.DownloadProgress.Percent, Is.Null);
+            Assert.That(request.DownloadProgress.Stage, Is.EqualTo(ResourcePreparationStage.Downloading));
+            Assert.That(_provider.DownloadReleases, Is.Zero);
+            Assert.That(warnings, Is.EqualTo(1));
+            float frozenProgress = request.Progress;
+            Assert.That(request.Progress, Is.EqualTo(frozenProgress));
+            Assert.That(_provider.DownloadSamples, Is.EqualTo(samples + 1),
+                "Reading Progress must not re-enter a broken Provider after sampling is disabled.");
+
+            if (outcome == DownloadOutcome.DownloadFailure)
+            {
+                LogAssert.Expect(LogType.Error, new Regex(@"^System\.InvalidOperationException: actual-download-fault$"));
+                LogAssert.Expect(LogType.Error, new Regex(@"^OperationException : GroupOperation failed[\s\S]*actual-download-fault"));
+                LogAssert.Expect(LogType.Error, new Regex(@"^ResourceManagerException : ProvideResources failed[\s\S]*actual-download-fault"));
+                LogAssert.Expect(LogType.Error, new Regex(@"^OperationException : ChainOperation failed[\s\S]*actual-download-fault"));
+                _provider.FailDownload();
+                yield return Wait(request);
+                Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+                Assert.That(request.Error.Kind, Is.EqualTo(ResourceError.LoadFailed));
+                Assert.That(request.Error.ToString(), Does.Contain("actual-download-fault"));
+                Assert.That(request.DownloadProgress.Stage, Is.Not.EqualTo(ResourcePreparationStage.Completed));
+                yield break;
+            }
+
+            if (outcome == DownloadOutcome.ReleaseFailure)
+            {
+                _provider.DownloadReleaseFault = new InvalidOperationException("release-after-statistics-failure");
+            }
+            _provider.CompleteDownload();
+            yield return Wait(request);
+            Assert.That(_provider.DownloadReleases, Is.EqualTo(1));
+            Assert.That(request.DownloadProgress.TotalBytes, Is.Null);
+            if (outcome == DownloadOutcome.ReleaseFailure)
+            {
+                Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+                Assert.That(request.Error.ToString(), Does.Contain("release-after-statistics-failure"));
+                Assert.That(request.DownloadProgress.Stage, Is.Not.EqualTo(ResourcePreparationStage.Completed));
+            }
+            else
+            {
+                Assert.That(request.TakeResult(), Is.True);
+                Assert.That(request.DownloadProgress.Stage, Is.EqualTo(ResourcePreparationStage.Completed));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ReentrantDownloadStatusCannotPublishBytesAfterCancel()
+        {
+            yield return Start();
+            const string Key = "updates/cancel-from-progress";
+            AddGatedDownload(Key);
+            var request = Own(_startup.Resources.PrepareDependenciesAsync(new[] { Key }));
+            yield return Until(() => _provider.DownloadPending);
+            var before = request.DownloadProgress;
+            _provider.ReportBytes = true;
+            _provider.BeforeSample = request.Cancel;
+            yield return Wait(request);
+            Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Canceled));
+            Assert.That(request.DownloadProgress, Is.EqualTo(before));
+            _provider.CompleteDownload();
+            yield return Until(() => _provider.DownloadReleases == 1);
+        }
+
+        [Test]
+        public void SignedResumeAddsOnlyTheDiscardedPrefixOnFallback()
+        {
+            var tracker = new ResourceDownloadTracker();
+            Assert.That(tracker.Read().Percent, Is.Null);
+            // 第一个文件已有 40 字节，剩余 60。第二个文件 100 字节，均只计实际将接收的部分。
+            tracker.Begin(160);
+            tracker.Receive(10);
+            Assert.That(tracker.Read().DownloadedBytes, Is.EqualTo(10));
+            tracker.RestartFile(50);
+            Assert.That(tracker.Read().TotalBytes, Is.EqualTo(210));
+            Assert.That(tracker.Read().DownloadedBytes, Is.EqualTo(10));
+            tracker.Receive(100);
+            Assert.That(tracker.Read().Stage, Is.EqualTo(ResourcePreparationStage.Downloading));
+            tracker.Receive(100);
+            var last = tracker.Read();
+            Assert.That(last.Percent, Is.EqualTo(1f));
+            Assert.That(last.Stage, Is.EqualTo(ResourcePreparationStage.Verifying));
+        }
+
+        [UnityTest]
         public IEnumerator CanceledDownload_ObservesOfficialResultAndReturnsPinAfterProviderCompletes()
         {
             yield return Start();
@@ -521,14 +962,17 @@ namespace YLFramework.Tests.Resource
             AssertLateDelivery(download.EventTrace.Id, ResourceEventSource.Download);
         }
 
-        private void AddGatedDownload(string key, Action onLocate = null)
+        private void AddGatedDownload(string key, Action onLocate = null, bool twoBundles = false)
         {
             _provider = new HashProvider();
             Addressables.ResourceManager.ResourceProviders.Add(_provider);
             var locator = new DownloadLocationMap(key, onLocate);
             _locators.Add(locator);
             var bundle = new ResourceLocationBase(key + "/bundle", key + "/bundle", _provider.ProviderId, typeof(IAssetBundleResource));
-            locator.Add(key, new ResourceLocationBase(key, key, _provider.ProviderId, typeof(TextAsset), bundle));
+            var dependencies = twoBundles
+                ? new[] { bundle, new ResourceLocationBase(key + "/large", key + "/large", _provider.ProviderId, typeof(IAssetBundleResource)) }
+                : new[] { bundle };
+            locator.Add(key, new ResourceLocationBase(key, key, _provider.ProviderId, typeof(TextAsset), dependencies));
             Addressables.AddResourceLocator(locator);
         }
 
@@ -900,6 +1344,10 @@ namespace YLFramework.Tests.Resource
             using var afterCancel = system.AcquireAssetAsync<TextAsset>("ownership/message");
             Assert.That(afterCancel.Status, Is.EqualTo(ResourceRequestStatus.Failed));
             Assert.That(afterCancel.Error.Kind, Is.EqualTo(ResourceError.Busy));
+            using var preparation = system.PrepareDependenciesAsync(new[] { "ownership/message" });
+            Assert.That(preparation.Status, Is.EqualTo(ResourceRequestStatus.Failed));
+            Assert.That(preparation.Error.Kind, Is.EqualTo(ResourceError.Busy));
+            Assert.That(preparation.DownloadProgress.DownloadedBytes, Is.Null);
             Assert.That(system.IsAvailable, Is.False);
             _provider.CompleteHashes();
             yield return Until(() => system.IsAvailable && system.GetDiagnostics().PendingWorkCount == 0);
@@ -1096,21 +1544,44 @@ namespace YLFramework.Tests.Resource
 
         private sealed class HashProvider : ResourceProviderBase, IAssetBundleResource
         {
-            private ProvideHandle? _download;
-            internal bool DownloadPending => _download.HasValue;
+            private readonly Queue<ProvideHandle> _downloads = new();
+            private ProvideHandle? _second;
+            internal bool DownloadPending => _downloads.Count != 0;
+            internal int PendingDownloads => _downloads.Count;
+            internal bool SecondPending => _second.HasValue;
+            internal bool ReportBytes;
+            internal DownloadStatus? LargeDownload;
+            internal int DownloadSamples;
+            internal Action BeforeSample;
+
+            internal void CompleteSecond()
+            {
+                if (_second.HasValue)
+                {
+                    var handle = _second.Value;
+                    _second = null;
+                    handle.Complete<IAssetBundleResource>(this, true, null);
+                }
+            }
             internal int DownloadReleases;
             internal Exception DownloadReleaseFault;
             internal Exception HashReleaseFault;
             internal Action BeforeHashRelease;
             public AssetBundle GetAssetBundle() => null;
 
+            internal void FailDownload()
+            {
+                var handle = _downloads.Dequeue();
+                handle.Complete<IAssetBundleResource>(null, false, new InvalidOperationException("actual-download-fault"));
+            }
+
             internal void CompleteDownload()
             {
-                if (!_download.HasValue)
-                    return;
-                var handle = _download.Value;
-                _download = null;
-                handle.Complete<IAssetBundleResource>(this, true, null);
+                while (_downloads.Count != 0)
+                {
+                    var handle = _downloads.Dequeue();
+                    handle.Complete<IAssetBundleResource>(this, true, null);
+                }
             }
 
             private readonly Queue<ProvideHandle> _pending = new();
@@ -1126,7 +1597,27 @@ namespace YLFramework.Tests.Resource
             public override void Provide(ProvideHandle handle)
             {
                 if (handle.Type == typeof(IAssetBundleResource))
-                    _download = handle;
+                {
+                    bool large = handle.Location.InternalId.EndsWith("/large", StringComparison.Ordinal);
+                    if (large)
+                    {
+                        _second = handle;
+                    }
+                    else
+                    {
+                        _downloads.Enqueue(handle);
+                    }
+                    handle.SetDownloadProgressCallbacks(() =>
+                    {
+                        DownloadSamples++;
+                        BeforeSample?.Invoke();
+                        if (large && LargeDownload.HasValue)
+                        {
+                            return LargeDownload.Value;
+                        }
+                        return ReportBytes ? new DownloadStatus { TotalBytes = large ? 99 : 1 } : default;
+                    });
+                }
                 else if (handle.Type == typeof(string))
                 {
                     Provides++;
