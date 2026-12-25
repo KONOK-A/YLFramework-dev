@@ -472,7 +472,10 @@ namespace YLFramework.Tests.Resource
             var drop = dialog.Q("workbench-atlas-drop");
             var add = dialog.Q("workbench-atlas-add-source");
             var title = add.parent.Q<Label>(className: "yl-card-title");
-            var hint = dialog.Q(className: "yl-form-hint");
+            Assert.That(address.tooltip, Does.Contain("文件名").And.Contain("手动"));
+            Assert.That(dialog.Q(className: "yl-form-hint"), Is.Null);
+            var feedback = dialog.Q<Label>("workbench-atlas-feedback");
+            Assert.That(feedback.text, Does.Contain("撤销").And.Contain("保留"));
             var originalWidth = dialog.style.width;
             foreach (int width in new[] { 680, 380 })
             {
@@ -483,7 +486,7 @@ namespace YLFramework.Tests.Resource
                 float right = drop.worldBound.xMax;
                 Assert.That(groupBox.worldBound.xMin, Is.EqualTo(left).Within(1), "目标分组");
                 Assert.That(addressBox.worldBound.xMin, Is.EqualTo(left).Within(1), "登记地址");
-                Assert.That(hint.worldBound.xMin, Is.EqualTo(left).Within(1), "地址说明");
+                Assert.That(feedback.worldBound.yMin, Is.GreaterThanOrEqualTo(addressBox.worldBound.yMax - 1), "撤销提示");
                 Assert.That(title.worldBound.center.y, Is.EqualTo(add.worldBound.center.y).Within(1), "来源标题");
                 Assert.That(browse.worldBound.center.y, Is.EqualTo(pathBox.worldBound.center.y).Within(1), "浏览按钮");
                 foreach (var control in new[] { add, browse, groupBox, addressBox,

@@ -17,33 +17,45 @@ namespace YLFramework.Editor.Resource
         {
             private void CheckBuild(bool validateConfiguration)
             {
-                ShowPreflight(ResourceEditorOperations.InspectBuild(_settings, validateConfiguration), validateConfiguration);
+                ShowPreflight(ResourceEditorOperations.InspectBuild(_settings, validateConfiguration));
             }
 
-            private void ShowPreflight(ResourceEditorOperations.BuildPreflight state, bool validateConfiguration)
+            internal void RefreshFromValidation(BuildCheck configuration)
             {
-                if (_preflight != null && (!SameBuildContext(_preflight, state) ||
-                    !SavedAuthoringChecks(_preflight).SequenceEqual(SavedAuthoringChecks(state))))
+                ShowPreflight(ResourceEditorOperations.InspectBuild(_settings, validateConfiguration: false), configuration);
+            }
+
+            private void ShowPreflight(ResourceEditorOperations.BuildPreflight state, BuildCheck configuration = null)
+            {
+                bool contextChanged = _preflight != null && (!SameBuildContext(_preflight, state) ||
+                    !SavedAuthoringChecks(_preflight).SequenceEqual(SavedAuthoringChecks(state)));
+                if (contextChanged)
                 {
                     _window._buildRevision++;
-                    InvalidateConfiguration();
                 }
 
                 _preflight = state;
-                if (validateConfiguration)
+                configuration ??= state.CompletedConfiguration;
+                if (configuration != null)
                 {
-                    _configuredCheck = state.Checks.FirstOrDefault(check => check.Kind == BuildCheckKind.Configuration);
-                    _isConfigurationStale = false;
+                    _window.SetConfigurationResult(configuration);
+                }
+                else if (contextChanged && _window._configurationCheck != null)
+                {
+                    _window._isValidationStale = true;
+                    _window.ShowProblems();
                 }
 
-                // 定时检查不遍历全部发布键。无输入变化时沿用上次完整检查的展示结果，用户确认构建时仍会重查。
+                // 顶栏和交付页只共享配置检查的展示结果，正式构建仍使用本次预检的原始检查项。
+                var current = _window._isValidationStale ? null : _window._configurationCheck;
                 var checks = state.Checks.Select(check =>
-                    check.Kind == BuildCheckKind.Configuration ? _configuredCheck ?? check : check).ToArray();
-                if (validateConfiguration || _renderedChecks == null || _isRenderedConfigurationStale != _isConfigurationStale ||
+                    check.Kind == BuildCheckKind.Configuration ? current ?? check : check).ToArray();
+                if (configuration != null || _renderedChecks == null ||
+                    _isRenderedConfigurationStale != _window._isValidationStale ||
                     !_renderedChecks.Select(CheckIdentity).SequenceEqual(checks.Select(CheckIdentity)))
                 {
                     _renderedChecks = checks;
-                    _isRenderedConfigurationStale = _isConfigurationStale;
+                    _isRenderedConfigurationStale = _window._isValidationStale;
                     ShowChecks(checks);
                 }
 
@@ -75,29 +87,19 @@ namespace YLFramework.Editor.Resource
                 }
                 else if (hasBlocker)
                 {
-                    commonBlocker = "请处理受阻的构建前预检项。";
-                }
-
-                var fullBlocker = commonBlocker;
-                if (fullBlocker == null && string.IsNullOrWhiteSpace(_fullPath.value))
-                {
-                    fullBlocker = "请选择新的状态归档路径。";
+                    commonBlocker = "请先处理上方受阻项。";
                 }
 
                 var isRemoteCatalogDisabled = _settings && !_preflight.IsRemoteCatalogEnabled;
-                var updateBlocker = commonBlocker;
-                if (isRemoteCatalogDisabled)
-                {
-                    updateBlocker = UpdateRequiresRemoteCatalog;
-                }
-                else if (updateBlocker == null && string.IsNullOrWhiteSpace(_updatePath.value))
-                {
-                    updateBlocker = "请选择目标 Player 的历史归档。";
-                }
-
+                var updateBlocker = isRemoteCatalogDisabled ? UpdateRequiresRemoteCatalog : commonBlocker;
                 var isBusy = _window._pendingDeliveryBuild != null;
-                _fullBuild.SetEnabled(!isBusy && fullBlocker == null);
-                _updateBuild.SetEnabled(!isBusy && updateBlocker == null);
+                var fullBlocker = commonBlocker;
+                if (!isBusy && fullBlocker == null && IsPreviousArchive(_session.LastFullArchivePath, _fullPath.value))
+                {
+                    fullBlocker = "上次全量构建已使用此归档，请选择新路径。";
+                }
+                _fullBuild.SetEnabled(!isBusy && fullBlocker == null && !string.IsNullOrWhiteSpace(_fullPath.value));
+                _updateBuild.SetEnabled(!isBusy && updateBlocker == null && !string.IsNullOrWhiteSpace(_updatePath.value));
                 ShowMessage(_fullAvailability, fullBlocker, isNeutral: true);
                 ShowMessage(_updateAvailability, updateBlocker, isError: isRemoteCatalogDisabled, isNeutral: true);
             }
@@ -134,10 +136,12 @@ namespace YLFramework.Editor.Resource
                     BuildCheckState.Ready => "通过",
                     BuildCheckState.Warning => "提示",
                     BuildCheckState.Blocked => "受阻",
-                    _ when check.Kind == BuildCheckKind.Configuration && _isConfigurationStale => "已过期",
+                    _ when check.Kind == BuildCheckKind.Configuration && _window._isValidationStale => "已过期",
                     _ => "待检查"
                 };
-                var row = StatusRow("workbench-build-check-" + id, check.Title, result + " · " + check.Detail,
+                var status = check.State == BuildCheckState.Pending && check.Kind == BuildCheckKind.Configuration && _settings
+                    ? result : result + " · " + check.Detail;
+                var row = StatusRow("workbench-build-check-" + id, check.Title, status,
                     check.State.ToString().ToLowerInvariant());
                 row.tooltip = check.Kind switch
                 {
@@ -174,7 +178,7 @@ namespace YLFramework.Editor.Resource
                 else if (check.Kind == BuildCheckKind.Configuration &&
                     (check.State == BuildCheckState.Blocked || check.State == BuildCheckState.Warning))
                 {
-                    AddAction(actions, "workbench-build-locate-" + id, "查看问题", _window.ValidateSettings);
+                    AddAction(actions, "workbench-build-locate-" + id, "查看问题", _window.OpenProblems);
                 }
                 else if (check.State == BuildCheckState.Blocked && check.Target)
                 {

@@ -5,12 +5,14 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.U2D;
 using UnityEngine;
 using YLFramework.Audio;
 using YLFramework.Editor.Resource;
 using static YLFramework.Editor.Resource.ResourceEntryCollector;
 using Object = UnityEngine.Object;
+using PackingMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundlePackingMode;
 
 namespace YLFramework.Tests.Resource
 {
@@ -131,6 +133,63 @@ namespace YLFramework.Tests.Resource
             var result = Collect(new[] { _folderGuid, file }, Mode.DirectFolders, Filter.All);
             Assert.That(result.Items.Select(item => item.Guid), Is.EqualTo(new[] { folder }));
             Assert.That(result.Excluded, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void FolderDepthCountsFromEachRootAndPreservesNestedAddresses()
+        {
+            var ui = AssetDatabase.CreateFolder(_content, "UI");
+            var actors = AssetDatabase.CreateFolder(_content, "Characters");
+            var hero = AssetDatabase.CreateFolder(_content + "/Characters", "Hero01");
+            var other = AssetDatabase.CreateFolder(_content + "/Characters", "Hero02");
+            var login = AssetDatabase.CreateFolder(_content + "/UI", "Login");
+            var shop = AssetDatabase.CreateFolder(_content + "/UI", "Shop");
+            var loose = CreateText("Loose");
+            CreateText("UI/Shop/Panel");
+
+            var sources = new[] { _folderGuid, loose };
+            var direct = Collect(sources, Mode.DirectFolders, Filter.All);
+            Assert.That(direct.Items.Select(item => item.Guid), Is.EqualTo(new[] { actors, ui }));
+            Assert.That(At(1).Matches(direct), Is.True);
+            Assert.That(At(0).Matches(direct), Is.True);
+            Assert.That(At(-1).Matches(direct), Is.True);
+            Assert.That(At(3).Items, Is.Empty);
+            Assert.That(At(int.MaxValue).Items, Is.Empty);
+            var second = At(2);
+            Assert.That(second.Excluded, Is.EqualTo(1));
+            Assert.That(second.Items.Select(item => item.Guid), Is.EqualTo(new[] { hero, other, login, shop }));
+            Assert.That(second.Items.All(item => item.IsFolder), Is.True);
+            var roots = Collect(new[] { actors, ui, actors }, Mode.FoldersAtDepth, Filter.All);
+            Assert.That(roots.Items.Select(item => item.RelativePath),
+                Is.EqualTo(new[] { "Hero01", "Hero02", "Login", "Shop" }));
+
+            _settings = AddressableAssetSettings.Create(_root + "/Config", "Settings", true, true);
+            var group = _settings.DefaultGroup;
+            var draft = ResourceEntryEdits.Capture(_settings, second.Items.Select(item => item.Guid));
+            var edit = new ResourceEntryEdits.Edit
+            {
+                TargetGroup = group,
+                SkipRegistered = true,
+                Addresses = second.NewAddresses(draft.Selection, AddressRule.Relative, false, "game/")
+            };
+            Assert.That(edit.Addresses[login], Is.EqualTo("game/UI/Login"));
+            Assert.That(edit.Addresses[hero], Is.EqualTo("game/Characters/Hero01"));
+            Assert.That(draft.Apply(edit, draft.Preview(edit)), Is.EqualTo(4));
+            Assert.That(group.GetAssetEntry(shop).address, Is.EqualTo("game/UI/Shop"));
+            Undo.PerformUndo();
+            Assert.That(group.entries, Is.Empty);
+            Undo.PerformRedo();
+            Assert.That(group.entries, Has.Count.EqualTo(4));
+            AssetDatabase.SaveAssetIfDirty(group);
+            AssetDatabase.SaveAssetIfDirty(_settings);
+            var again = ResourceEntryEdits.Capture(_settings, second.Items.Select(item => item.Guid));
+            edit.Addresses = second.NewAddresses(again.Selection, AddressRule.Relative, false, "game/");
+            Assert.That(again.Apply(edit, again.Preview(edit)), Is.Zero);
+            Assert.That(EditorUtility.IsDirty(group) || EditorUtility.IsDirty(_settings), Is.False);
+            AssetDatabase.CreateFolder(_content + "/UI", "Bag");
+            Assert.That(second.Matches(At(2)), Is.False);
+
+            Result At(int depth) => Collect(sources, Mode.FoldersAtDepth, Filter.All, depth);
         }
 
         [Test]
@@ -273,6 +332,181 @@ namespace YLFramework.Tests.Resource
                 Assert.That(preview.Errors, Is.Empty);
                 return draft.Apply(edit, preview);
             }
+        }
+
+        [Test]
+        public void PackingPreviewCountsEffectiveEntriesAndSplitsScenesFromOtherAssets()
+        {
+            var ui = AssetDatabase.CreateFolder(_content, "UI");
+            var bag = AssetDatabase.CreateFolder(_content, "Bag");
+            var empty = AssetDatabase.CreateFolder(_content, "Empty");
+            var image = CreateText("UI/Skin");
+            CreateText("Bag/Skin");
+            _settings = AddressableAssetSettings.Create(_root + "/Config", "Settings", true, true);
+            var group = _settings.DefaultGroup;
+            var schema = group.GetSchema<BundledAssetGroupSchema>();
+            schema.BundleMode = PackingMode.PackSeparately;
+            var draft = ResourceEntryEdits.Capture(_settings, new[] { ui, bag, empty });
+            var edit = new ResourceEntryEdits.Edit { TargetGroup = group, PreviewPacking = true };
+            var preview = draft.Preview(edit);
+            Assert.That(preview.Errors, Is.Empty);
+            Assert.That(preview.Packing.Summary, Does.Contain("新增 2 份"));
+            Assert.That(preview.Packing.Lines, Has.Some.Contains("空文件夹"));
+            var scenePath = _content + "/UI/Intro.unity";
+            Assert.That(AssetDatabase.CopyAsset(ResourceAddressablesTestContent.Root + "/OwnedScene.unity", scenePath),
+                Is.True);
+            Assert.That(draft.Preview(edit).Packing.Summary, Does.Contain("新增 3 份"));
+            Assert.Throws<InvalidOperationException>(() => draft.Apply(edit, preview));
+            Assert.That(group.entries, Is.Empty);
+            Assert.That(AssetDatabase.DeleteAsset(scenePath), Is.True);
+            var other = CreateText("UI/Background");
+            Assert.Throws<InvalidOperationException>(() => draft.Apply(edit, preview), "Same count, new member");
+            Assert.That(group.entries, Is.Empty);
+            _settings.CreateOrMoveEntry(image, group);
+            _settings.CreateOrMoveEntry(other, group);
+            Assert.That(draft.Preview(edit).Packing.Summary, Does.Contain("新增 1 份"));
+            Assert.That(group.GetAssetEntry(ui), Is.Null);
+        }
+
+        [Test]
+        public void LockingTheTargetAfterPreviewCannotRegisterAnEntry()
+        {
+            _settings = AddressableAssetSettings.Create(_root + "/Config", "Settings", true, true);
+            var target = _settings.DefaultGroup;
+            var guid = CreateText("Shop");
+            var draft = ResourceEntryEdits.Capture(_settings, new[] { guid });
+            var edit = new ResourceEntryEdits.Edit { TargetGroup = target, PreviewPacking = true };
+            var preview = draft.Preview(edit);
+            Assert.That(preview.Errors, Is.Empty);
+            var flags = target.hideFlags;
+            try
+            {
+                target.hideFlags |= HideFlags.NotEditable;
+                Assert.Throws<InvalidOperationException>(() => draft.Apply(edit, preview));
+                Assert.That(target.GetAssetEntry(guid), Is.Null);
+            }
+            finally
+            {
+                target.hideFlags = flags;
+            }
+            Assert.That(draft.Apply(edit, draft.Preview(edit)), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void PackingPreviewRequiresAnotherConfirmationForChangedPathsModesProfilesAndOtherLabels()
+        {
+            _settings = AddressableAssetSettings.Create(_root + "/Config", "Settings", true, true);
+            var group = _settings.DefaultGroup;
+            var schema = group.GetSchema<BundledAssetGroupSchema>();
+            var guid = CreateText("Login");
+            var existing = _settings.CreateOrMoveEntry(CreateText("Shop"), group);
+            var draft = ResourceEntryEdits.Capture(_settings, new[] { guid });
+            var edit = new ResourceEntryEdits.Edit { TargetGroup = group, PreviewPacking = true };
+            Assert.That(draft.Preview(edit).Packing.Summary, Does.Contain("合入已有包"));
+            RejectAfter(() => schema.BundleMode = PackingMode.PackSeparately);
+            var alternate = _settings.profileSettings.AddProfile("Preview", _settings.activeProfileId);
+            RejectAfter(() => _settings.activeProfileId = alternate);
+            RejectAfter(() => _settings.profileSettings.SetValue(alternate,
+                AddressableAssetSettings.kLocalLoadPath, "Other/[BuildTarget]"));
+            schema.BundleMode = PackingMode.PackTogetherByLabel;
+            _settings.AddLabel("Menu");
+            _settings.AddLabel("Shop");
+            Assert.That(draft.Preview(edit).Packing.Lines, Has.Some.Contains("无标签"));
+            RejectAfter(() => existing.SetLabel("Menu", true));
+            Assert.That(draft.Preview(edit).Packing.Summary, Does.Contain("新增 1 份"));
+            edit.AddLabels = new[] { "Menu" };
+            Assert.That(draft.Preview(edit).Packing.Summary, Does.Contain("合入已有包"));
+            existing.SetLabel("Shop", true);
+            Assert.That(draft.Preview(edit).Packing.Summary, Does.Contain("标签").And.Contain("顺序"));
+            Assert.That(draft.Apply(edit, draft.Preview(edit)), Is.EqualTo(1));
+            Assert.That(group.GetAssetEntry(guid).labels, Is.EquivalentTo(new[] { "Menu" }));
+
+            void RejectAfter(Action change)
+            {
+                var before = draft.Preview(edit);
+                Assert.That(before.Errors, Is.Empty);
+                change();
+                Assert.Throws<InvalidOperationException>(() => draft.Apply(edit, before));
+                Assert.That(group.GetAssetEntry(guid), Is.Null);
+            }
+        }
+
+        [TestCase("Profile")]
+        [TestCase("BuildPath")]
+        [TestCase("LoadPath")]
+        [TestCase("BundleMode")]
+        [TestCase("Labels")]
+        public void SpecialGroupRequiresReviewBeforeRegistrationWhenPackingChanges(string change)
+        {
+            _settings = AddressableAssetSettings.Create(_root + "/Config", "Settings", true, true);
+            var group = _settings.DefaultGroup;
+            group.AddSchema<PlayerDataGroupSchema>();
+            var schema = group.GetSchema<BundledAssetGroupSchema>();
+            schema.BundleMode = PackingMode.PackTogetherByLabel;
+            _settings.AddLabel("Menu");
+            var existing = _settings.CreateOrMoveEntry(CreateText("Shop"), group);
+            var guid = CreateText("Login");
+            var profile = _settings.activeProfileId;
+            var profiles = _settings.profileSettings;
+            var alternate = profiles.AddProfile("Preview", profile);
+            var draft = ResourceEntryEdits.Capture(_settings, new[] { guid });
+            var edit = new ResourceEntryEdits.Edit { TargetGroup = group, PreviewPacking = true };
+            var preview = draft.Preview(edit);
+            Assert.That(preview.Errors, Is.Empty);
+            Assert.That(preview.Packing.Summary, Does.Contain("无法准确预计分包"));
+
+            switch (change)
+            {
+                case "Profile":
+                    _settings.activeProfileId = alternate;
+                    break;
+                case "BuildPath":
+                    profiles.SetValue(profile, AddressableAssetSettings.kLocalBuildPath, "Other/[BuildTarget]");
+                    break;
+                case "LoadPath":
+                    profiles.SetValue(profile, AddressableAssetSettings.kLocalLoadPath, "Other/[BuildTarget]");
+                    break;
+                case "BundleMode":
+                    schema.BundleMode = PackingMode.PackSeparately;
+                    break;
+                case "Labels":
+                    Assert.That(existing.SetLabel("Menu", true), Is.True);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(change));
+            }
+
+            var error = Assert.Throws<InvalidOperationException>(() => draft.Apply(edit, preview));
+            Assert.That(error.Message, Does.Contain("核对更新后的预览"));
+            Assert.That(group.GetAssetEntry(guid), Is.Null);
+            Assert.That(draft.Apply(edit, draft.Preview(edit)), Is.EqualTo(1));
+            Assert.That(group.GetAssetEntry(guid), Is.Not.Null);
+        }
+
+        [Test]
+        public void PackingPreviewMergesThirtyEntriesAndShowsMovesAndSkips()
+        {
+            _settings = AddressableAssetSettings.Create(_root + "/Config", "Settings", true, true);
+            var group = _settings.DefaultGroup;
+            var source = _settings.CreateGroup("Source", false, false, false, null, typeof(BundledAssetGroupSchema));
+            var existing = CreateText("Existing");
+            _settings.CreateOrMoveEntry(existing, group);
+            var guids = Enumerable.Range(0, 30).Select(i => CreateText("Page-" + i)).ToArray();
+            var edit = new ResourceEntryEdits.Edit { TargetGroup = group, PreviewPacking = true };
+            var batch = ResourceEntryEdits.Capture(_settings, guids);
+            var preview = batch.Preview(edit);
+            Assert.That(preview.Packing.Summary, Does.Contain("合入已有包").And.Not.Contain("新增 30 份"));
+            Assert.That(preview.Packing.Lines, Has.Count.EqualTo(30));
+            _settings.CreateOrMoveEntry(guids[0], source);
+            var move = ResourceEntryEdits.Capture(_settings, guids);
+            var before = move.Preview(edit);
+            Assert.That(before.Packing.Lines, Has.Some.Contains("移出"));
+            source.GetSchema<BundledAssetGroupSchema>().BundleMode = PackingMode.PackSeparately;
+            Assert.Throws<InvalidOperationException>(() => move.Apply(edit, before));
+            edit.SkipRegistered = true;
+            Assert.That(move.Preview(edit).Packing.Summary, Does.Contain("跳过 1"));
+            Assert.That(source.GetAssetEntry(guids[0]), Is.Not.Null);
+            Assert.That(group.entries, Has.Count.EqualTo(1));
         }
 
         private Result Scan(Filter filter) => Collect(new[] { _folderGuid }, Mode.RecursiveAssets, filter);

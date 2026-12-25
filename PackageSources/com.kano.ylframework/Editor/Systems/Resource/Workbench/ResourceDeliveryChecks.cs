@@ -16,6 +16,25 @@ namespace YLFramework.Editor.Resource
     {
         internal const string UpdateRequiresRemoteCatalog = "内容更新需要在当前 Settings 中开启并保存远端 Catalog。";
 
+        internal static bool IsPreviousArchive(string lastFullArchive, string path)
+        {
+            if (string.IsNullOrEmpty(lastFullArchive) || string.IsNullOrWhiteSpace(path))
+            {
+                return false;
+            }
+
+            try
+            {
+                // 只检查已知的本机回执。其他路径在确认和执行前统一校验。
+                return string.Equals(Path.GetFullPath(path), lastFullArchive, StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(lastFullArchive);
+            }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException or IOException)
+            {
+                return false;
+            }
+        }
+
         internal static string ReviewDirectory(string directory)
         {
             if (string.IsNullOrWhiteSpace(directory))

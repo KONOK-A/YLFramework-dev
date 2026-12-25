@@ -33,11 +33,14 @@ namespace YLFramework.Editor.Resource
             internal readonly Dictionary<string, ResourceCodeGenerator.ReferencePreview> ReviewedCodeByDirectory =
                 new(_directoryComparer);
             internal string FullArchivePath = "";
+            internal string LastFullArchivePath;
             internal string UpdateArchivePath = "";
             internal bool IsConstantsSectionOpen;
             internal (string Text, bool IsError) FullBuildResult;
             internal (string Text, bool IsError) UpdateBuildResult;
             internal (ResourceEditorBuildReport Report, DateTimeOffset CompletedAt) LastReceipt;
+            internal ResourceBuildAnalysis Analysis;
+            internal string ReportNotice;
         }
 
         private DeliverySession GetDeliverySession(AddressableAssetSettings selected)
@@ -56,10 +59,16 @@ namespace YLFramework.Editor.Resource
             return session;
         }
 
-        internal void RecordBuildReceipt(AddressableAssetSettings selected, ResourceEditorBuildReport report, DateTimeOffset completedAt)
+        internal void RecordBuildReceipt(AddressableAssetSettings selected, ResourceEditorBuildReport report,
+            DateTimeOffset completedAt, string[] before = null)
         {
             var session = GetDeliverySession(selected);
             session.LastReceipt = (report, completedAt);
+            if (!report.IsContentUpdate)
+            {
+                session.LastFullArchivePath = report.ContentStatePath;
+            }
+            session.Analysis = ResourceBuildLayoutReader.Associate(selected, report, before, out session.ReportNotice);
             _delivery?.RefreshReceipt(session);
         }
 
@@ -165,6 +174,9 @@ namespace YLFramework.Editor.Resource
             private readonly VisualElement _checks;
             private readonly Foldout _passedChecks;
             private readonly VisualElement _report;
+            private readonly ScrollView _page;
+            private ResourceWorkbenchAnalysisView _analysis;
+            private Button _analysisTrigger;
             private readonly VisualElement _preview;
             private readonly VisualElement _extensionSlot;
             private readonly VisualElement _fullNoticeSlot;
@@ -199,10 +211,8 @@ namespace YLFramework.Editor.Resource
             private bool _isCodeHighlightDark;
             private bool _isCodeExpanded;
             private BuildPreflight _preflight;
-            private BuildCheck _configuredCheck;
             private IReadOnlyList<BuildCheck> _renderedChecks;
             private bool _isRenderedConfigurationStale;
-            private bool _isConfigurationStale;
             private VisualElement _confirmation;
             private VisualElement _confirmationNoticeSlot;
             private Button _confirmationOwner;
@@ -215,8 +225,12 @@ namespace YLFramework.Editor.Resource
                 _settings = window.settings;
                 _session = window.GetDeliverySession(_settings);
                 var page = window.NewPage();
+                _page = page.GetFirstAncestorOfType<ScrollView>();
 
-                var preflight = Card(page, "workbench-delivery-preflight", "构建前预检");
+                var preflight = Card(page, "workbench-delivery-preflight", "构建前检查");
+                var heading = Styled(new VisualElement(), "yl-form-row", "yl-form-heading");
+                heading.Add(preflight.Q<Label>(className: "yl-card-title"));
+                preflight.Add(heading);
                 _context = Styled(LiteralLabel(""), "yl-card-copy");
                 _context.name = "workbench-delivery-context";
                 preflight.Add(_context);
@@ -224,13 +238,8 @@ namespace YLFramework.Editor.Resource
                 _controlledDelivery = deliveryStatus.Q<Label>(className: "yl-delivery-check-detail");
                 deliveryStatus.tooltip = "Catalog 的签名与信任由应用及发布流程配置。";
                 preflight.Add(deliveryStatus);
-                _recheck = AddAction(ActionRow(preflight), "workbench-delivery-recheck", "重新检查",
-                    () => TryShow(_preflightMessage, () =>
-                    {
-                        ShowMessage(_preflightMessage, null);
-                        CheckBuild(validateConfiguration: true);
-                        RefreshExtensions();
-                    }), tooltip: "重新检查当前构建环境、保存状态和资源配置，并刷新可选扩展的交付提示。");
+                _recheck = AddAction(heading, "workbench-delivery-recheck", "重新检查", Recheck,
+                    tooltip: "重新检查当前构建环境、保存状态和资源配置，并刷新可选扩展的交付提示。");
                 _preflightMessage = Message(preflight, "workbench-delivery-preflight-message");
                 _checks = Styled(new VisualElement(), "yl-delivery-list");
                 preflight.Add(_checks);
@@ -244,14 +253,12 @@ namespace YLFramework.Editor.Resource
                 var content = new VisualElement { name = "workbench-delivery-content" };
                 page.Add(content);
 
-                var full = Card(content, "workbench-delivery-full", "全量构建并归档状态");
+                var full = Card(content, "workbench-delivery-full", "全量构建");
                 _fullHeading = BuildHeading(full, "workbench-full-build-heading");
                 AddSectionHelp(full, _fullHeading, "workbench-help-build",
-                    "每次全量构建都要使用新的 .bin 路径。覆盖旧归档会丢失为已发 Player 制作更新的基线。" +
-                    "内容更新读取目标 Player 对应的可信历史归档，" +
-                    "需要开启并保存远端 Catalog。请核对归档与目标 Player 的 Unity、Addressables、平台、Profile 和远端 Catalog。");
+                    "每次使用新的 .bin 路径。覆盖旧归档会丢失为已发 Player 制作更新的基线。");
                 _fullPath = ArchiveField(full, isUpdate: false);
-                _fullBuild = AddAction(ActionRow(full), "workbench-full-build", "全量构建并归档状态",
+                _fullBuild = AddAction(ActionRow(full), "workbench-full-build", "构建并归档",
                     () => ConfirmBuild(isUpdate: false), "yl-primary",
                     "复核预检并确认构建环境，执行 Addressables 全量构建并写入新的 .bin 状态归档。");
                 _fullAvailability = Message(full, "workbench-full-availability");
@@ -259,10 +266,13 @@ namespace YLFramework.Editor.Resource
                 _fullNoticeSlot = new VisualElement();
                 full.Add(_fullNoticeSlot);
 
-                var update = Card(content, "workbench-delivery-update", "从历史归档构建内容更新");
+                var update = Card(content, "workbench-delivery-update", "内容更新");
                 _updateHeading = BuildHeading(update, "workbench-update-build-heading");
+                AddSectionHelp(update, _updateHeading, "workbench-help-update",
+                    "开启并保存远端 Catalog，选择目标 Player 的可信历史归档。" +
+                    "请核对 Unity、Addressables、平台、Profile 和 Catalog 地址。");
                 _updatePath = ArchiveField(update, isUpdate: true);
-                _updateBuild = AddAction(ActionRow(update), "workbench-update-build", "从历史归档构建内容更新",
+                _updateBuild = AddAction(ActionRow(update), "workbench-update-build", "构建更新",
                     () => ConfirmBuild(isUpdate: true), "yl-primary",
                     "复核预检并确认所选归档，使用该归档执行 Addressables 内容更新。");
                 _updateAvailability = Message(update, "workbench-update-availability");
@@ -347,21 +357,16 @@ namespace YLFramework.Editor.Resource
 
             internal void MarkChanged()
             {
-                InvalidateConfiguration();
+                _analysis?.CheckReport();
                 UpdateDirectoryLocation();
                 CheckBuild(validateConfiguration: false);
                 RefreshExtensions();
             }
 
-            private void InvalidateConfiguration()
-            {
-                _isConfigurationStale |= _configuredCheck != null;
-                _configuredCheck = null;
-            }
-
             public void Dispose()
             {
                 _refresh.Pause();
+                _analysis?.Dispose();
                 CloseConfirmation();
                 _extensions.Dispose();
             }
@@ -392,6 +397,7 @@ namespace YLFramework.Editor.Resource
                     return;
                 }
 
+                UpdateBuildActions();
                 _report.Clear();
                 var (report, completedAt) = session.LastReceipt;
                 if (report != null)
@@ -399,7 +405,85 @@ namespace YLFramework.Editor.Resource
                     AddBuildReceipt(_report, report, completedAt, null, folder => Application.OpenURL(new Uri(folder).AbsoluteUri),
                         text => EditorGUIUtility.systemCopyBuffer = text);
                 }
+                var card = _report.Q("workbench-delivery-report") ??
+                    Card(_report, "workbench-report-options", "构建分析");
+                var actions = card.Q<Button>("workbench-delivery-open-output")?.parent ?? ActionRow(card);
+                if (session.Analysis != null)
+                {
+                    AddAction(actions, "workbench-open-analysis", "查看构建分析",
+                        () => ShowAnalysis(session.Analysis), "yl-primary");
+                }
+                else
+                {
+                    var notice = Styled(Wrapped(session.ReportNotice ?? "暂无构建报告"), "yl-muted");
+                    notice.name = "workbench-analysis-notice";
+                    card.Insert(card.IndexOf(actions), notice);
+                    AddSectionHelp(card, card.Q<Label>(className: "yl-card-title"), "workbench-help-analysis",
+                        "在 Preferences → Addressables 勾选 Debug Build Layout，构建后从回执点「查看构建分析」。" +
+                        "从文件打开的报告仅供查看。");
+                }
+                AddAction(actions, "workbench-import-analysis", "打开已有报告…", BrowseReport);
             }
+
+            private void BrowseReport()
+            {
+                var path = EditorUtility.OpenFilePanel("打开 Addressables 构建报告",
+                    "Library/com.unity.addressables/BuildReports", "json");
+                if (string.IsNullOrEmpty(path))
+                {
+                    return;
+                }
+                ShowAnalysis(null, path);
+            }
+
+            private void ShowAnalysis(ResourceBuildAnalysis analysis, string path = null)
+            {
+                if (_analysis == null)
+                {
+                    _analysisTrigger = _report.Q<Button>(analysis == null ? "workbench-import-analysis" : "workbench-open-analysis");
+                    _page.style.display = DisplayStyle.None;
+                    _refresh.Pause();
+                    _analysis = new ResourceWorkbenchAnalysisView(_settings, BackToDelivery, BrowseReport,
+                        _window.SetModalActive);
+                    _window._content.Add(_analysis.Root);
+                }
+                if (analysis != null)
+                {
+                    _analysis.Show(analysis);
+                }
+                else
+                {
+                    _analysis.Read(path);
+                }
+            }
+
+            private void BackToDelivery()
+            {
+                bool checkChanges = _analysis.HasExtracted;
+                _analysis.Dispose();
+                _analysis.Root.RemoveFromHierarchy();
+                _analysis = null;
+                _page.style.display = DisplayStyle.Flex;
+                _refresh.Resume();
+                if (!checkChanges)
+                {
+                    _analysisTrigger?.Focus();
+                    return;
+                }
+
+                Recheck();
+                _page.scrollOffset = Vector2.zero;
+                var save = _checks.Q<Button>("workbench-build-save-GroupsAndSchemasSaved") ??
+                    _checks.Q<Button>("workbench-build-save-SettingsSaved");
+                (save ?? _recheck).Focus();
+            }
+
+            private void Recheck() => TryShow(_preflightMessage, () =>
+            {
+                ShowMessage(_preflightMessage, null);
+                CheckBuild(validateConfiguration: true);
+                RefreshExtensions();
+            });
 
             private static void TryShow(Label message, Action action)
             {
@@ -481,21 +565,31 @@ namespace YLFramework.Editor.Resource
         internal static void AddBuildReceipt(VisualElement parent, ResourceEditorBuildReport report, DateTimeOffset completedAt,
             Action<string> onError, Action<string> revealDirectory, Action<string> copySummary)
         {
-            var card = Card(parent, "workbench-delivery-report", "最近一次成功构建 · 历史回执");
+            var card = Card(parent, "workbench-delivery-report", "历史回执 · 最近一次成功构建");
             var output = report.Result.OutputPath;
-            var fields = new[]
+            var time = completedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture);
+            var type = report.IsContentUpdate ? "普通内容更新" : "普通全量构建";
+            var target = BuildTargetName(report.Target);
+            var summary = new[]
             {
-                ("完成时间", completedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)),
-                ("构建类型", report.IsContentUpdate ? "普通内容更新" : "普通全量构建"),
-                ("构建目标", BuildTargetName(report.Target)),
-                ("构建 Profile", ProfileLabel(report.ProfileName, report.ProfileId)),
+                ("完成时间", time),
+                ("构建类型", type),
+                ("构建目标", target),
+                ("构建 Profile", report.ProfileName)
+            };
+            var files = new[]
+            {
+                ("Profile ID", report.ProfileId),
                 ("设置资产 GUID", report.SettingsGuid),
                 ("输出文件", output),
                 (report.IsContentUpdate ? "使用的输入归档" : "本次新建归档", report.ContentStatePath)
             };
-            AddFacts(card, fields);
-            const string Scope = "仅完成本地内容构建，未执行上传、部署或 Player 验证。";
+            AddFacts(card, new[] { (type, time), ("构建环境", $"{target} · {report.ProfileName ?? "未记录 Profile"}") });
+            const string Scope = "仅本地构建，未执行上传、部署或 Player 验证。";
             AddCopy(card, Scope);
+            var details = new Foldout { name = "workbench-receipt-details", text = "构建详情", value = false };
+            AddFacts(details, files);
+            card.Add(details);
             var feedback = Message(card, "workbench-delivery-receipt-message");
             var actions = ActionRow(card);
             var open = AddButton(actions, "打开输出目录", () =>
@@ -513,7 +607,8 @@ namespace YLFramework.Editor.Resource
             }, "yl-secondary");
             open.name = "workbench-delivery-open-output";
             AddCopyAction(actions, "workbench-delivery-copy-report", "复制摘要", "已复制构建回执摘要",
-                () => copySummary(string.Join("\n", fields.Select(field => $"{field.Item1}  {field.Item2}")) + "\n" + Scope));
+                () => copySummary(string.Join("\n", summary.Concat(files).Select(field => $"{field.Item1}  {field.Item2}")) +
+                    "\n" + Scope));
         }
 
         internal static Button AddCopyAction(VisualElement actions, string name, string caption, string confirmation, Action copy)

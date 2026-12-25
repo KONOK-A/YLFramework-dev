@@ -107,7 +107,8 @@ namespace YLFramework.Editor.Resource
 
         internal sealed class BuildCheck
         {
-            internal BuildCheck(BuildCheckKind kind, BuildCheckState state, string title, string detail, string buildError, Object target)
+            internal BuildCheck(BuildCheckKind kind, BuildCheckState state, string title, string detail, string buildError,
+                Object target, IReadOnlyList<ResourceAuthoringIssue> issues = null)
             {
                 Kind = kind;
                 State = state;
@@ -115,6 +116,7 @@ namespace YLFramework.Editor.Resource
                 Detail = detail;
                 BuildError = buildError;
                 Target = target;
+                Issues = issues;
             }
 
             internal BuildCheckKind Kind
@@ -138,6 +140,10 @@ namespace YLFramework.Editor.Resource
                 get;
             }
             internal Object Target
+            {
+                get;
+            }
+            internal IReadOnlyList<ResourceAuthoringIssue> Issues
             {
                 get;
             }
@@ -190,6 +196,8 @@ namespace YLFramework.Editor.Resource
             {
                 get;
             }
+            internal BuildCheck CompletedConfiguration => Checks.FirstOrDefault(check =>
+                check.Kind == BuildCheckKind.Configuration && check.State != BuildCheckState.Pending);
             internal bool CanBuild => Checks.All(check => check.State is BuildCheckState.Ready or BuildCheckState.Warning);
         }
 
@@ -198,6 +206,21 @@ namespace YLFramework.Editor.Resource
         /// <remarks>一般警告不阻断构建。此检查不验证本地归档路径或旧内容状态。</remarks>
         /// <exception cref="InvalidOperationException">存在阻断项，或尚未完成必要检查。</exception>
         public static void ValidateBuild(AddressableAssetSettings settings) => RequireBuild(settings);
+
+        internal static BuildCheck InspectConfiguration(AddressableAssetSettings settings)
+        {
+            var validation = ResourceAddressablesAuthoring.Inspect(settings, validateStartup: true);
+            var state = validation.Errors.Count > 0 ? BuildCheckState.Blocked :
+                validation.Warnings.Count > 0 ? BuildCheckState.Warning : BuildCheckState.Ready;
+            var detail = state switch
+            {
+                BuildCheckState.Blocked => $"发现 {validation.Errors.Count} 项错误，请打开配置校验结果。",
+                BuildCheckState.Warning => $"发现 {validation.Warnings.Count} 项警告，仍可构建。",
+                _ => "配置检查通过"
+            };
+            return new BuildCheck(BuildCheckKind.Configuration, state, "资源配置检查", detail,
+                validation.Errors.Count == 0 ? null : string.Join("\n", validation.Errors), null, validation.Issues);
+        }
 
         internal static BuildPreflight InspectBuild(AddressableAssetSettings settings, bool validateConfiguration = true)
         {
@@ -221,17 +244,7 @@ namespace YLFramework.Editor.Resource
 
             if (isDefault && isEditorReady && validateConfiguration)
             {
-                var validation = ResourceAddressablesAuthoring.Inspect(settings, validateStartup: true);
-                var state = validation.Errors.Count > 0 ? BuildCheckState.Blocked :
-                    validation.Warnings.Count > 0 ? BuildCheckState.Warning : BuildCheckState.Ready;
-                var detail = state switch
-                {
-                    BuildCheckState.Blocked => $"发现 {validation.Errors.Count} 项错误，请打开配置校验结果。",
-                    BuildCheckState.Warning => $"发现 {validation.Warnings.Count} 项警告，仍可构建。",
-                    _ => "配置检查通过"
-                };
-                checks.Add(new BuildCheck(BuildCheckKind.Configuration, state, "资源配置检查", detail,
-                    validation.Errors.Count == 0 ? null : string.Join("\n", validation.Errors), null));
+                checks.Add(InspectConfiguration(settings));
             }
             else
             {

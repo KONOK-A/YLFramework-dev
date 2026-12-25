@@ -43,11 +43,19 @@ namespace YLFramework.Editor.Resource
             {
                 get; set;
             }
+            internal bool PreviewPacking
+            {
+                get; set;
+            }
             internal bool SkipRegistered
             {
                 get; set;
             }
             internal bool UseFilenameForNewEntries
+            {
+                get; set;
+            }
+            internal string NewAddressPrefix
             {
                 get; set;
             }
@@ -113,12 +121,14 @@ namespace YLFramework.Editor.Resource
         {
             private readonly Dictionary<AddressableAssetGroup, string> _groupNames;
 
-            internal Preview(List<Row> rows, List<string> errors, string newLabel, bool isStale = false)
+            internal Preview(List<Row> rows, List<string> errors, string newLabel, bool isStale = false,
+                PackingPreview packing = null)
             {
                 Rows = rows;
                 Errors = errors;
                 NewLabel = newLabel;
                 IsStale = isStale;
+                Packing = packing;
                 _groupNames = rows.Where(row => row.OldGroup != row.NewGroup)
                     .SelectMany(row => new[] { row.OldGroup, row.NewGroup }).Where(group => group).Distinct()
                     .ToDictionary(group => group, group => ResourceAddressablesAuthoring.ReadGroupIdentity(group).Name);
@@ -140,6 +150,10 @@ namespace YLFramework.Editor.Resource
             {
                 get;
             }
+            internal PackingPreview Packing
+            {
+                get;
+            }
             internal bool HasChanges => NewLabel != null || Rows.Any(row => row.Changed);
 
             internal string GroupName(AddressableAssetGroup group) =>
@@ -148,6 +162,7 @@ namespace YLFramework.Editor.Resource
             internal bool Matches(Preview current)
             {
                 if (NewLabel != current.NewLabel || Rows.Count != current.Rows.Count ||
+                    (Packing == null ? current.Packing != null : !Packing.Matches(current.Packing)) ||
                     _groupNames.Count != current._groupNames.Count ||
                     _groupNames.Any(pair => !current._groupNames.TryGetValue(pair.Key, out var name) || name != pair.Value))
                 {
@@ -309,6 +324,10 @@ namespace YLFramework.Editor.Resource
                     {
                         address = FilenameAddress(current.Path, current.IsFolder, edit.KeepExtension);
                     }
+                    if (!current.Group && !string.IsNullOrEmpty(edit.NewAddressPrefix))
+                    {
+                        address = edit.NewAddressPrefix + address;
+                    }
                     if (address != current.Address && !IsKey(address))
                     {
                         errors.Add($"“{current.DisplayPath}”的新地址不能为空，也不能包含控制字符或成对的方括号。");
@@ -338,6 +357,7 @@ namespace YLFramework.Editor.Resource
                     }
                 }
 #endif
+                PackingPreview packing = null;
                 if (errors.Count == 0 && (newLabel != null || rows.Any(row => row.Changed)))
                 {
                     // 先在副本中应用整批变动再检查发布键，允许两个条目交换地址而不被中间状态误判。
@@ -353,9 +373,18 @@ namespace YLFramework.Editor.Resource
                             future[row.Guid] = row.After;
                         }
                     }
-                    CheckNewConflicts(_settings, catalog.Entries, future, registeredLabels, finalLabels, errors);
+                    if (edit.PreviewPacking && edit.TargetGroup)
+                    {
+                        packing = new PackingPreview(edit.TargetGroup, rows);
+                    }
+                    CheckNewConflicts(_settings, catalog.Entries, future, registeredLabels, finalLabels, errors,
+                        packing: packing);
+                    if (errors.Count == 0)
+                    {
+                        packing?.Describe(catalog.Entries, future, rows, _selection.Length - rows.Count);
+                    }
                 }
-                return new Preview(rows, errors, newLabel, isStale);
+                return new Preview(rows, errors, newLabel, isStale, errors.Count == 0 ? packing : null);
 
                 bool CanWrite(AddressableAssetGroup group)
                 {
@@ -394,7 +423,8 @@ namespace YLFramework.Editor.Resource
                 }
                 if (confirmed != null && !confirmed.Matches(preview))
                 {
-                    throw new InvalidOperationException(StalePreviewMessage);
+                    throw new InvalidOperationException(confirmed.Packing == null ? StalePreviewMessage :
+                        "条目、分组策略、路径或打包成员已变化，请核对更新后的预览再确认。");
                 }
                 var changed = preview.Rows.Where(row => row.Changed).ToArray();
                 if (changed.Length == 0 && preview.NewLabel == null)
@@ -800,7 +830,7 @@ namespace YLFramework.Editor.Resource
 
         private static bool IsWritableGroup(AddressableAssetSettings settings, AddressableAssetGroup group)
         {
-            if (!group || !settings.groups.Contains(group) || group.ReadOnly ||
+            if (!group || !settings.groups.Contains(group) || group.ReadOnly || (group.hideFlags & HideFlags.NotEditable) != 0 ||
                 (EditorUtility.IsPersistent(group) && !AssetDatabase.IsOpenForEdit(group)))
             {
                 return false;

@@ -80,7 +80,8 @@ namespace YLFramework.Editor.Resource
                     continue;
                 }
                 // 输入列表的行会被虚拟化。Tab 先把整个列表视作一个目标，再由列表负责滚动和选中首末输入框。
-                if (child is ListView list && list.ClassListContains("yl-entry-input-list"))
+                if (child is ListView list && (list.ClassListContains("yl-entry-input-list") ||
+                    list.ClassListContains("yl-modal-selection-list")))
                 {
                     if (list.itemsSource?.Count > 0)
                     {

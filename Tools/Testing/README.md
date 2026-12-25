@@ -185,6 +185,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Special
 - `Special/StateMachine` 先生成并绑定用户程序集，重开验证后删除本轮资产。生成和清理各须一次真实域重载，清理使用增量编译并检查程序集已卸载。IL2CPP 与 Mono 每次构建前都按本轮 `selection.json` 比对当前编译图的 DLL 路径和 SHA-256，输入新增、缺失或内容变化会在创建构建目录前报错。通过预检仍须完成每个后端的两次独立 Player 运行与 CLI 最终完整输入校验。
 - `Special/PoolingPlayer` 和 `Special/PoolingIL2CPP` 分别用 Mono 与 IL2CPP 测同一负载。Release 记录耗时，Development 记录校准后的 `GC.Alloc` 事件数。详见[Pooling 验收夹具](../../Assets/Tests/YLFramework/Fixtures/Pooling/Editor/PoolingPlayerTests.cs)。
 - 实建 Catalog 合同（`ResourcePackedCatalog`）覆盖 Unity 2022 Packed 的 JSON 和 Unity 6 Schema Driven 的二进制编码。Unity 2022 的显式二进制用 `Special/ResourcePackedCatalogBinary`。
+- 核对工作台分包时，检查 `Special/ResourcePackedCatalog` 的结果目录。一个 `Packing-*/` 目录保存两份独立的 `A/`、`B/` 构建，另一个保存 `Labels/`。每份包含状态归档、官方布局、Bundle、Catalog 和 `summary.json`。A 使用 Login、Shop 直接引用未登记背景图，B 在调用工作台提取及撤销、重做后构建。按各包成员和官方定位器复核引用与依赖。Labels 单独比较空标签、枚举顺序、拼接歧义、文件夹和显式例外。
 
 ### UI 窗口与原生输入
 
@@ -217,6 +218,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Invoke-YLTests.ps1 -
 ### Resource Addressables Win64 Player
 
 [Player 入口](Invoke-YLResourceAddressablesPlayer.ps1)默认执行 Win64 Release IL2CPP。`-Profile Unity2022` 和 `-Profile Unity6` 各自配对应 Editor。`-ScopeCloseBenchmark` 和 `-EncryptedRemoteGroup` 都使用 `Release -Graphics`。加密交付按需选后端与布局。Unity 2022.3 还可单独传 `-BinaryCatalog` 验证启用 `ENABLE_BINARY_CATALOG` 后的实际 Player，默认 JSON 仍需单独运行。
+
+普通资源 Player 在独立宿主中先构建共享 Mesh 尚未登记的 A，再按工作台提取预览登记并构建 B。核对结果目录的 `SharedExtraction/A/summary.json`、`SharedExtraction/extraction.json` 和 `SharedExtraction/B/summary.json`。B 的 `contentHash` 必须与 `build.json`、实际运行及退出回执一致。冷启动的直接加载、单键准备各请求一个远端包，多键准备合计三个。对照 `player-content-http.json`、`player-1.json` 和 `player-2.json` 验证五次 GET 和暖启动零重复下载。两轮都要求 `shopRetainedSharedMesh` 和 `sharedScopesDrained` 为真，分别验证先关 Login 后 Shop 仍能读原 Mesh，以及两方退出后的资源清理。加密交付与独立关闭基准保留各自的夹具。
 
 固定提交验收在干净 worktree 中同时给 `-ReleaseManifest` 和完整 `-SourceCommit`。安装和移除用 [Invoke-P0NativeDelivery.ps1](Invoke-P0NativeDelivery.ps1)，未提交诊断包用[本地打包入口](ResourceEncryption/Invoke-LocalEncryptionPack.ps1)。性能回放、读流测量和原生互读分别见[暖载门禁](ResourceEncryption/Compare-FrozenRemotePerformance.ps1)、[读流脚本](ResourceEncryption/Measure-EncryptionStreams.ps1)和[原生合同](ResourceEncryption/Invoke-Contracts.ps1)。暖载对照须匹配输入、环境和受控串行窗口。固定历史对照使用 Addressables 2.10.3。当前工具链与其比较时应得到 `NotComparable`，只能单独报告本次预算和测量值。恢复跨提交比较需先采集并登记同工具链的基准，保留历史回执原始身份。
 

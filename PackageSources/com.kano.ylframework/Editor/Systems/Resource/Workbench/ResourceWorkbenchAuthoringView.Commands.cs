@@ -95,13 +95,13 @@ namespace YLFramework.Editor.Resource
                 var message = operation switch
                 {
                     ResourceGroupLifecycleEdits.Operation.Create => "已创建标准分组。",
-                    ResourceGroupLifecycleEdits.Operation.Delete => "已删除分组并取消其 Addressables 登记。项目中的原始资源文件已保留。",
+                    ResourceGroupLifecycleEdits.Operation.Delete => "已删除分组并取消登记，原文件已保留。",
                     ResourceGroupLifecycleEdits.Operation.Rename => "已重命名分组。",
                     _ => "已切换默认分组并保存资源设置。"
                 };
                 if (operation != ResourceGroupLifecycleEdits.Operation.SetDefault && ResourceGroupLifecycleEdits.HasOpenGroupsWindow)
                 {
-                    message += " 若官方 Groups 窗口仍显示原有分组结构，请重新打开。";
+                    message += " 若 Groups 仍显示旧分组，请重新打开该窗口。";
                 }
                 _showStatus?.Invoke(message);
             }, CloseEditor));
@@ -120,7 +120,7 @@ namespace YLFramework.Editor.Resource
                 Refresh();
                 FocusEntry(ResourceAddressablesAuthoring.ReadGroupIdentity(group).Guid, guid);
                 _changed(true);
-                _showStatus?.Invoke("图集已创建并登记。撤销可取消条目登记，已创建的 .spriteatlasv2 文件会保留。");
+                _showStatus?.Invoke("图集已创建并登记。撤销仅取消登记，保留 .spriteatlasv2 文件。");
             }, CloseEditor));
         }
 

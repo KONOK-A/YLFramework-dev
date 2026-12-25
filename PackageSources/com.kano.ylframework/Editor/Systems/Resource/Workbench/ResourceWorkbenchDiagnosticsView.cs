@@ -212,6 +212,7 @@ namespace YLFramework.Editor.Resource
             private readonly Button _copy;
             private readonly VisualElement _emptyView;
             private readonly Label _empty;
+            private string _noEvents;
             private readonly Button _clearFilters;
             private readonly Label _detail;
             private readonly EventRow _header;
@@ -283,8 +284,8 @@ namespace YLFramework.Editor.Resource
                 _detail.selection.isSelectable = true;
                 _detail.RegisterCallback<CustomStyleResolvedEvent>(HandleSelectionStyle);
                 Root.Add(_detail);
-                RefreshEvents();
                 RefreshControls();
+                RefreshEvents();
             }
 
             private VisualElement CreateRow()
@@ -350,16 +351,28 @@ namespace YLFramework.Editor.Resource
                 if (!isPlaying)
                 {
                     _status.text = controls.IsArmed ? "已预约录制" : "未预约";
+                    _noEvents = controls.IsArmed ? "下次运行时，资源服务启动后自动录制。" : "暂无请求事件";
                 }
                 else if (isActivelyRecording)
                 {
                     _status.text = "录制中";
+                    _noEvents = "等待新的请求事件…";
+                }
+                else if (isWaiting)
+                {
+                    _status.text = "本轮等待资源会话";
+                    _noEvents = "资源服务启动后自动录制。";
                 }
                 else
                 {
-                    _status.text = isWaiting ? "本轮等待资源会话" : "已停止";
+                    _status.text = "已停止";
+                    _noEvents = controls.HasService ? "暂无请求事件" : "启动资源服务后可录制。";
                 }
                 ApplyStatus(_status, isSuccess: isActivelyRecording, isWarning: controls.IsArmed || isWaiting);
+                if (_state.Events.Length == 0)
+                {
+                    _empty.text = _noEvents;
+                }
             }
 
             internal void RefreshEvents()
@@ -455,16 +468,27 @@ namespace YLFramework.Editor.Resource
                     }
                 }
 
-                _counts.text = $"命中 {_shown.Count} 条 · 保留 {_state.Events.Length} 条 · 淘汰 {_state.Dropped} 条";
+                bool filtered = _state.IsFailureFilterEnabled || _state.Query.Length > 0;
+                if (filtered)
+                {
+                    _counts.text = $"命中 {_shown.Count} 条 · 保留 {_state.Events.Length} 条 · 淘汰 {_state.Dropped} 条";
+                }
+                else if (_state.Dropped > 0)
+                {
+                    _counts.text = $"保留 {_state.Events.Length} 条 · 淘汰 {_state.Dropped} 条";
+                }
+                else
+                {
+                    _counts.text = _state.Events.Length == 0 ? "" : $"保留 {_state.Events.Length} 条";
+                }
                 int selectedIndex = _shown.IndexOf(_state.Selected);
                 _list.SetSelectionWithoutNotify(selectedIndex < 0 ? Array.Empty<int>() : new[] { selectedIndex });
                 _list.RefreshItems();
                 ShowDetail(selectedIndex < 0 ? null : _shown[selectedIndex]);
                 _copy.SetEnabled(_shown.Count != 0);
-                _empty.text = _state.Events.Length == 0 ? "暂无事件。可在运行前预约，或在活动资源会话中开始录制。" : "没有匹配的事件。";
+                _empty.text = _state.Events.Length == 0 ? _noEvents : "没有匹配的事件。";
                 _emptyView.style.display = _shown.Count == 0 ? DisplayStyle.Flex : DisplayStyle.None;
-                _clearFilters.style.display = _state.IsFailureFilterEnabled || _state.Query.Length > 0
-                    ? DisplayStyle.Flex : DisplayStyle.None;
+                _clearFilters.style.display = filtered ? DisplayStyle.Flex : DisplayStyle.None;
                 _list.style.display = _shown.Count == 0 ? DisplayStyle.None : DisplayStyle.Flex;
                 _header.style.display = _list.style.display;
                 if (_shown.Count == 0)

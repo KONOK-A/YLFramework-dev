@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.CompilerServices;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -220,6 +221,21 @@ namespace YLFramework.Editor.Resource
         {
             scope.EnableInClassList(Keyboard, isKeyboard);
             scope.EnableInClassList(Pointer, isPointer);
+        }
+
+        internal static void BindColumnLayout(VisualElement viewport, Action<float> updateColumns)
+        {
+            // Unity 2022 在本轮布局里仍会按原列索引派发表头尺寸事件。等派发完成后再切换可见列。
+            var update = viewport.schedule.Execute(() =>
+            {
+                // 隐藏页的宽度为零，保留上次列布局，避免重新显示时先复用已失效的行。
+                if (viewport.layout.width > 0)
+                {
+                    updateColumns(viewport.layout.width);
+                }
+            });
+            update.Pause();
+            viewport.RegisterCallback<GeometryChangedEvent>(_ => update.ExecuteLater(0));
         }
 
         internal static void BindCollection(VisualElement list)

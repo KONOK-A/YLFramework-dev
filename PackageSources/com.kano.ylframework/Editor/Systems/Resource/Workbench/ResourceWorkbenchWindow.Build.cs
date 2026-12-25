@@ -76,6 +76,16 @@ namespace YLFramework.Editor.Resource
                     var body = Styled(new VisualElement(), "yl-entry-edit-content");
                     scroll.Add(body);
                     dialog.Add(scroll);
+                    if (ResourceBuildLayoutReader.IsReportEnabled() == false)
+                    {
+                        var notice = ActionRow(body);
+                        notice.Add(Styled(Wrapped("未开启构建报告，本次无法分析重复资源。"), "yl-warning"));
+                        AddAction(notice, "workbench-open-layout-preferences", "打开设置", () =>
+                        {
+                            CloseConfirmation();
+                            SettingsService.OpenUserPreferences("Preferences/Addressables");
+                        }, tooltip: "在 Addressables 中勾选 Debug Build Layout，再回来确认构建。");
+                    }
                     AddFacts(body, new[]
                     {
                         ("构建目标", BuildTargetName(context.Target)),
@@ -216,7 +226,14 @@ namespace YLFramework.Editor.Resource
                     // 执行入口负责重新完整检查；界面用同一份结果更新检查项和核对已确认的上下文。
                     void Verify(BuildPreflight preflight)
                     {
-                        _window._delivery?.ShowPreflight(preflight, validateConfiguration: true);
+                        if (_window._delivery != null)
+                        {
+                            _window._delivery.ShowPreflight(preflight);
+                        }
+                        else if (preflight.CompletedConfiguration is { } configuration)
+                        {
+                            _window.SetConfigurationResult(configuration);
+                        }
                         var blocker = BuildBlocker(isUpdate, _settings, preflight, "构建条件已变化。请处理受阻项后重新检查。");
                         if (blocker != null)
                         {
@@ -229,14 +246,16 @@ namespace YLFramework.Editor.Resource
                         {
                             throw new InvalidOperationException(ContextChanged);
                         }
+                        _session.Analysis?.Invalidate();
                         hasStarted = true;
                     }
 
+                    var before = ResourceBuildLayoutReader.CaptureReports();
                     var report = isUpdate
                         ? ResourceEditorOperations.BuildContentUpdate(_settings, path, expectedArchiveHash, default, Verify)
                         : ResourceEditorOperations.BuildContent(_settings, path, default, Verify);
-                    _window.RecordBuildReceipt(_settings, report, DateTimeOffset.Now);
-                    ReportBuildStatus(isUpdate, isUpdate ? "已完成内容更新。" : "已完成全量构建并归档状态。");
+                    _window.RecordBuildReceipt(_settings, report, DateTimeOffset.Now, before);
+                    ReportBuildStatus(isUpdate, isUpdate ? "已完成内容更新。" : "已构建并归档。");
                 }
                 catch (Exception error) when (error is not ExitGUIException)
                 {
@@ -245,11 +264,14 @@ namespace YLFramework.Editor.Resource
                 }
                 finally
                 {
-                    var current = _window._delivery;
-                    if (hasStarted && current != null && current._settings == _settings)
+                    if (hasStarted && _window._shell != null && _window.settings == _settings)
                     {
-                        current.InvalidateConfiguration();
-                        current.CheckBuild(validateConfiguration: false);
+                        if (!_settings || revision.Events != _window._buildRevision || revision.Content != _settings.currentHash)
+                        {
+                            _window._isValidationStale = true;
+                            _window.ShowProblems();
+                        }
+                        _window._delivery?.CheckBuild(validateConfiguration: false);
                     }
                 }
             }

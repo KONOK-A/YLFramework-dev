@@ -16,14 +16,16 @@ namespace YLFramework.Editor.Resource
             KeepFolders,
             DirectFolders,
             DirectAssets,
-            RecursiveAssets
+            RecursiveAssets,
+            FoldersAtDepth
         }
 
         internal enum AddressRule
         {
             FullPath,
             Filename,
-            Relative
+            Relative,
+            Custom
         }
 
         internal enum Filter
@@ -97,16 +99,7 @@ namespace YLFramework.Editor.Resource
             internal Dictionary<string, string> NewAddresses(IReadOnlyList<ResourceEntryEdits.EntryState> selection,
                 AddressRule rule, bool keepExtension, string prefix)
             {
-                prefix = (prefix ?? "").Trim().Replace('\\', '/').TrimEnd('/');
-                if (prefix.Length != 0)
-                {
-                    if (prefix.Split('/').Any(part => string.IsNullOrWhiteSpace(part) || part == "." || part == ".."))
-                    {
-                        throw new InvalidOperationException("地址前缀不能包含空段、当前目录或上级目录。");
-                    }
-                    prefix += "/";
-                }
-
+                prefix = NormalizePrefix(prefix);
                 var registered = selection.Where(entry => entry.Group || entry.ImplicitSource != null)
                     .Select(entry => entry.Guid).ToHashSet(StringComparer.Ordinal);
                 var addresses = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -135,14 +128,30 @@ namespace YLFramework.Editor.Resource
             }
         }
 
+        internal static string NormalizePrefix(string prefix)
+        {
+            prefix = (prefix ?? "").Trim().Replace('\\', '/').TrimEnd('/');
+            if (prefix.Length == 0)
+            {
+                return "";
+            }
+            if (prefix.Split('/').Any(part => string.IsNullOrWhiteSpace(part) || part == "." || part == ".."))
+            {
+                throw new InvalidOperationException("地址前缀不能包含空段、当前目录或上级目录。");
+            }
+            return prefix + "/";
+        }
+
         /// <summary>仅展开批量来源。保留文件夹时返回 null，由原添加流程按选区顺序登记。</summary>
-        internal static Result Collect(IEnumerable<string> guids, Mode mode, Filter filter)
+        internal static Result Collect(IEnumerable<string> guids, Mode mode, Filter filter, int folderDepth = 1)
         {
             if (mode == Mode.KeepFolders)
             {
                 return null;
             }
 
+            bool foldersOnly = mode is Mode.DirectFolders or Mode.FoldersAtDepth;
+            int depth = mode == Mode.FoldersAtDepth ? Math.Max(1, folderDepth) : 1;
             var items = new Dictionary<string, Item>(StringComparer.Ordinal);
             var excluded = new HashSet<string>(StringComparer.Ordinal);
             int typeMismatches = 0;
@@ -159,7 +168,7 @@ namespace YLFramework.Editor.Resource
                 }
 
                 bool isFolder = AssetDatabase.IsValidFolder(source);
-                if (!isFolder && mode == Mode.DirectFolders)
+                if (!isFolder && foldersOnly)
                 {
                     excluded.Add(guid);
                     continue;
@@ -170,11 +179,16 @@ namespace YLFramework.Editor.Resource
                     continue;
                 }
 
-                if (mode == Mode.DirectFolders)
+                if (foldersOnly)
                 {
-                    foreach (var folder in AssetDatabase.GetSubFolders(source))
+                    var level = AssetDatabase.GetSubFolders(source);
+                    for (int i = 1; i < depth && level.Length != 0; i++)
                     {
-                        Add(AssetDatabase.AssetPathToGUID(folder), folder, Path.GetFileName(folder), isFolder: true);
+                        level = level.SelectMany(AssetDatabase.GetSubFolders).ToArray();
+                    }
+                    foreach (var folder in level)
+                    {
+                        Add(AssetDatabase.AssetPathToGUID(folder), folder, folder.Substring(source.Length + 1), isFolder: true);
                     }
                     continue;
                 }

@@ -61,7 +61,7 @@ namespace YLFramework.Editor.Resource
         private ResourceWorkbenchAuthoringView _refreshedAuthoring;
         private bool _isDarkTheme;
         private bool _isValidationStale;
-        private IReadOnlyList<ResourceAuthoringIssue> _issues;
+        private ResourceEditorOperations.BuildCheck _configurationCheck;
         private AddressableAssetGroup _pendingGroup;
         private string _pendingGroupGuid;
         private string _pendingAssetGuid;
@@ -315,10 +315,7 @@ namespace YLFramework.Editor.Resource
                 }
                 else
                 {
-                    _authoring?.CloseDrawer();
-                    _isResultOpen = true;
-                    ShowProblems();
-                    FocusProblems();
+                    OpenProblems();
                 }
             };
             BindSearch();
@@ -329,10 +326,6 @@ namespace YLFramework.Editor.Resource
                 _page = Page.Overview;
             }
             CreateTabs(_shell.Q("workbench-tabs"));
-            if (_issues != null)
-            {
-                AppendIssues(0);
-            }
             DisplayPage();
             if (_pendingError != null)
             {
@@ -350,7 +343,7 @@ namespace YLFramework.Editor.Resource
             }
             CancelPendingDeliveryBuild();
             settings = selected;
-            _issues = null;
+            _configurationCheck = null;
             _isValidationStale = false;
             _isResultOpen = false;
             _pendingGroup = null;
@@ -501,6 +494,8 @@ namespace YLFramework.Editor.Resource
         {
             // 确认和真正构建之间有延迟回调，通知到达时立即让旧确认失效。
             _buildRevision++;
+            // 只使通知前的结果过期。等待刷新期间主动完成的新检查仍有效。
+            _isValidationStale = _configurationCheck != null;
             // 本地编辑可能已同步重建列表。之后收到外部变更时，即使已排队也必须重新读取。
             _refreshedAuthoring = null;
             if (_isRefreshQueued || _shell == null)
@@ -520,7 +515,6 @@ namespace YLFramework.Editor.Resource
             }
             var refreshed = _refreshedAuthoring;
             _refreshedAuthoring = null;
-            _isValidationStale = _issues != null;
             ObserveSelectedSettings();
             UpdateTopbarContext();
             if (_authoring != refreshed)

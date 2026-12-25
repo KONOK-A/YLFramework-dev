@@ -19,6 +19,7 @@ namespace YLFramework.Editor.Resource
         private readonly string _groupAssetGuid;
         private readonly Operation _operation;
         private readonly Action<AddressableAssetGroup> _applied;
+        private readonly Action<ResourceGroupLifecycleEdits.Preview> _beforeCreate;
         private readonly TextField _name;
         private readonly ResourceWorkbenchMenu.SelectField<PathTemplate> _path;
         private readonly ResourceWorkbenchMenu.SelectField<PackingMode> _packing;
@@ -28,8 +29,9 @@ namespace YLFramework.Editor.Resource
         private ResourceGroupLifecycleEdits.Preview _preview;
 
         internal static VisualElement Create(AddressableAssetSettings settings, AddressableAssetGroup group,
-            Operation operation, Action<AddressableAssetGroup> applied, Action cancel) =>
-            new ResourceGroupLifecycleView(settings, group, operation, applied, cancel).Root;
+            Operation operation, Action<AddressableAssetGroup> applied, Action cancel,
+            Action<ResourceGroupLifecycleEdits.Preview> beforeCreate = null) =>
+            new ResourceGroupLifecycleView(settings, group, operation, applied, cancel, beforeCreate).Root;
 
         private VisualElement Root
         {
@@ -37,13 +39,15 @@ namespace YLFramework.Editor.Resource
         }
 
         private ResourceGroupLifecycleView(AddressableAssetSettings settings, AddressableAssetGroup group,
-            Operation operation, Action<AddressableAssetGroup> applied, Action cancel)
+            Operation operation, Action<AddressableAssetGroup> applied, Action cancel,
+            Action<ResourceGroupLifecycleEdits.Preview> beforeCreate)
         {
             _settings = settings;
             _group = group;
             _groupAssetGuid = group ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(group)) : null;
             _operation = operation;
             _applied = applied;
+            _beforeCreate = beforeCreate;
             var title = operation switch
             {
                 Operation.Create => "新建标准分组",
@@ -92,18 +96,18 @@ namespace YLFramework.Editor.Resource
                 _packing.RegisterValueChangedCallback(_ => Invalidate());
             }
 
-            body.Add(Styled(Wrapped("确认后会立即写入磁盘，无法保证单步撤销。"), "yl-lifecycle-warning"));
+            body.Add(Styled(Wrapped("确认后立即写入磁盘，可能无法一步撤销。"), "yl-lifecycle-warning"));
             if (_operation == Operation.Rename)
             {
-                body.Add(Wrapped("改名可能改变后续 Addressables 构建中的 Bundle 文件名。"));
+                body.Add(Wrapped("改名可能改变下次构建的资源包文件名。"));
             }
             if (_operation == Operation.Delete)
             {
-                body.Add(Wrapped("删除分组会取消其 Addressables 登记，项目中的原始资源文件会保留。"));
+                body.Add(Wrapped("组内条目将取消登记，保留原始资源文件。"));
             }
             if (_operation == Operation.SetDefault)
             {
-                body.Add(Wrapped("之后新增的 Addressables 登记将使用新默认组，已有条目仍留在原组。"));
+                body.Add(Wrapped("新条目默认加入此组，已有条目不移动。"));
             }
 
             _result = new VisualElement { name = "workbench-group-lifecycle-result" };
@@ -142,7 +146,6 @@ namespace YLFramework.Editor.Resource
             _preview = null;
             _apply.SetEnabled(false);
             _result.Clear();
-            _result.Add(Styled(Wrapped("检查后可核对磁盘写入范围。"), "yl-muted"));
         }
 
         private void Recheck()
@@ -176,6 +179,10 @@ namespace YLFramework.Editor.Resource
             AddressableAssetGroup result;
             try
             {
+                if (_operation == Operation.Create)
+                {
+                    _beforeCreate?.Invoke(_preview);
+                }
                 result = ResourceGroupLifecycleEdits.Apply(_preview);
             }
             catch (ResourceGroupLifecycleEdits.BlockedException blocked)
@@ -210,6 +217,10 @@ namespace YLFramework.Editor.Resource
             _result.Clear();
             _apply.SetEnabled(preview.CanApply);
 
+            if (_operation == Operation.Rename && preview.CanApply)
+            {
+                _result.Add(Wrapped($"分组 · {preview.OriginalName} → {preview.Name}"));
+            }
             if (_operation == Operation.Delete && preview.Group)
             {
                 _result.Add(Wrapped($"分组「{preview.Name}」 · {preview.EntryCount} 个显式登记条目"));
@@ -230,7 +241,7 @@ namespace YLFramework.Editor.Resource
 
             if (preview.Problems.Count != 0)
             {
-                AddMessage($"有 {preview.Problems.Count} 项需要处理。处理后可在这里重新检查。", HelpBoxMessageType.Warning);
+                AddMessage($"请处理以下 {preview.Problems.Count} 项后重新检查。", HelpBoxMessageType.Warning);
                 foreach (var problem in preview.Problems)
                 {
                     var row = Styled(new VisualElement(), "yl-lifecycle-problem");
@@ -266,7 +277,14 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 
-            var paths = Styled(new VisualElement { name = "workbench-group-lifecycle-paths" }, "yl-policy-path-block");
+            var paths = new Foldout
+            {
+                name = "workbench-group-lifecycle-paths",
+                text = PathSummary(preview),
+                value = false
+            };
+            var files = Styled(new VisualElement(), "yl-policy-path-block");
+            paths.Add(files);
             AddLocations("workbench-group-lifecycle-settings-asset", _operation == Operation.Rename ? "资源设置" : "更新资源设置",
                 new[] { preview.Paths[0] });
             if (_operation == Operation.Rename)
@@ -289,7 +307,7 @@ namespace YLFramework.Editor.Resource
             void AddLocations(string sectionName, string title, IEnumerable<string> locations)
             {
                 var section = new VisualElement { name = sectionName };
-                if (paths.childCount > 0)
+                if (files.childCount > 0)
                 {
                     section.AddToClassList("yl-form-next");
                 }
@@ -298,8 +316,27 @@ namespace YLFramework.Editor.Resource
                 {
                     section.Add(Styled(Wrapped(path), "yl-policy-path-value"));
                 }
-                paths.Add(section);
+                files.Add(section);
             }
+        }
+
+        private string PathSummary(ResourceGroupLifecycleEdits.Preview preview)
+        {
+            if (!preview.CanApply)
+            {
+                return "查看相关路径";
+            }
+
+            // 第一项是资源设置。重命名只移动分组和 Schema 文件。
+            int fileCount = preview.Paths.Count - 1;
+            var summary = _operation switch
+            {
+                Operation.Create => $"新建 {fileCount} 个文件 · 更新资源设置",
+                Operation.Delete => $"删除 {fileCount} 个文件 · 更新资源设置",
+                Operation.Rename => $"移动 {preview.RenameMoves.Count} 个文件",
+                _ => "更新资源设置"
+            };
+            return preview.NewFolders.Count == 0 ? summary : summary + $" · 新建 {preview.NewFolders.Count} 个目录";
         }
 
         private void AddMessage(string text, HelpBoxMessageType type)

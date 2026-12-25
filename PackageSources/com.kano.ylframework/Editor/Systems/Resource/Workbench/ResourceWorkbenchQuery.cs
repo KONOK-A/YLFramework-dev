@@ -227,10 +227,28 @@ namespace YLFramework.Editor.Resource
         internal int CountMissingAssets(AddressableAssetGroup group) =>
             _explicit.Count(row => row.IsMissingAsset && (!group || row.Group.Asset == group));
 
-        /// <summary>按当前列忽略大小写排序。同值时再按资产 GUID 比较，降序时两个比较都反向。</summary>
-        internal static void Sort(List<Row> rows, string column, bool descending)
+        /// <summary>搜索时来源行紧邻成员并始终在前，同一来源内仍按当前列排序。</summary>
+        internal void Sort(List<Row> rows, string column, bool descending, bool keepSources)
         {
-            rows.Sort((left, right) => descending ? Compare(right, left, column) : Compare(left, right, column));
+            rows.Sort((left, right) =>
+            {
+                if (keepSources && (left.IsInherited || right.IsInherited))
+                {
+                    var leftRoot = left.IsInherited ? ReadSource(left) : left;
+                    var rightRoot = right.IsInherited ? ReadSource(right) : right;
+                    if (leftRoot != rightRoot)
+                    {
+                        return Ordered(leftRoot, rightRoot);
+                    }
+                    if (left.IsInherited != right.IsInherited)
+                    {
+                        return left.IsInherited ? 1 : -1;
+                    }
+                }
+                return Ordered(left, right);
+            });
+
+            int Ordered(Row left, Row right) => descending ? Compare(right, left, column) : Compare(left, right, column);
         }
 
         private static int Compare(Row left, Row right, string column)
@@ -250,6 +268,8 @@ namespace YLFramework.Editor.Resource
             IReadOnlyCollection<(AddressableAssetGroup Group, string Guid)> expandedFolders, bool showMissingOnly = false)
         {
             var rows = new List<Row>();
+            var exactGuid = showMissingOnly ? null : GetExactAssetGuid(query);
+            bool searchMembers = !string.IsNullOrEmpty(query) && string.IsNullOrEmpty(exactGuid);
             foreach (var row in _explicit)
             {
                 if (group && row.Group.Asset != group)
@@ -257,30 +277,35 @@ namespace YLFramework.Editor.Resource
                     continue;
                 }
 
-                if (row.Matches(query, label, showMissingOnly))
+                bool included = row.Matches(query, label, showMissingOnly);
+                if (included)
                 {
                     rows.Add(row);
                 }
 
-                if (!showMissingOnly && row.IsContainer && expandedFolders.Contains((row.Group.Asset, row.AssetGuid)))
+                // 复用展开缓存，仅在有关键词时读取范围内的折叠文件夹，不改写用户的展开状态。
+                bool searchFolder = searchMembers && row.IsFolder;
+                if (showMissingOnly || !row.IsContainer ||
+                    (!searchFolder && !expandedFolders.Contains((row.Group.Asset, row.AssetGuid))))
                 {
-                    foreach (var child in Expand(row)?.Rows ?? Array.Empty<Row>())
+                    continue;
+                }
+                foreach (var child in Expand(row)?.Rows ?? Array.Empty<Row>())
+                {
+                    if (!child.Matches(query, label))
                     {
-                        if (child.Matches(query, label))
-                        {
-                            rows.Add(child);
-                        }
+                        continue;
                     }
+                    if (searchMembers && !included)
+                    {
+                        rows.Add(row);
+                        included = true;
+                    }
+                    rows.Add(child);
                 }
             }
 
-            if (showMissingOnly)
-            {
-                return rows;
-            }
-
-            // 普通文本只查已展开的子项。精确 GUID 或路径还能定位折叠文件夹中的资产，并带出可编辑的来源行。
-            var exactGuid = GetExactAssetGuid(query);
+            // 精确 GUID 或路径按官方来源优先级定位，避免集合和文件夹重叠时显示两次。
             if (!string.IsNullOrEmpty(exactGuid))
             {
                 rows.RemoveAll(row => row.IsInherited && row.AssetGuid == exactGuid);
@@ -319,10 +344,15 @@ namespace YLFramework.Editor.Resource
                 return guid.ToString("N");
             }
 
-            return query.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) ||
-                query.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)
-                ? AssetDatabase.AssetPathToGUID(query, AssetPathToGUIDOptions.OnlyExistingAssets)
-                : null;
+            if (!query.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) &&
+                !query.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            // 子目录没有单独的继承行，完整目录路径仍按路径片段查找其下的文件。
+            return AssetDatabase.IsValidFolder(query) ? null :
+                AssetDatabase.AssetPathToGUID(query, AssetPathToGUIDOptions.OnlyExistingAssets);
         }
 
         internal bool ContainsIdentity(AddressableAssetGroup group, string guid, string sourceGuid) =>

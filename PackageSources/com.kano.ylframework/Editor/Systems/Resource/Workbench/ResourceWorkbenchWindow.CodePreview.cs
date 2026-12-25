@@ -32,7 +32,7 @@ namespace YLFramework.Editor.Resource
             private TextField ArchiveField(VisualElement parent, bool isUpdate)
             {
                 var row = PathRow(parent);
-                var field = PathField(row, isUpdate ? "输入归档" : "新归档路径",
+                var field = PathField(row, isUpdate ? "历史归档 (.bin)" : "新归档 (.bin)",
                     isUpdate ? "workbench-update-path" : "workbench-full-path",
                     isUpdate ? _session.UpdateArchivePath : _session.FullArchivePath,
                     isUpdate ? "填写目标 Player 对应的可信历史 .bin 状态归档。" : "填写即将新建的 .bin 状态归档路径。");

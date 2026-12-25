@@ -373,7 +373,12 @@ $builtBundles = @(foreach ($i in 1..5) {
 $coldGets = @(foreach ($item in $builtBundles) {
     @{ path = $item.path; bytes = $item.bytes; sha256 = $item.sha256; round = 1; method = 'GET'; status = 200 }
 })
-$coldUnion = @{ unionBundles = @('3.bundle', '4.bundle', '5.bundle'); unionBytes = 1200 }
+$coldUnion = @{
+    unionBundles = @('3.bundle', '4.bundle', '5.bundle')
+    unionBytes = 1200
+    shopRetainedSharedMesh = $true
+    sharedScopesDrained = $true
+}
 $warmUnion = Clone $coldUnion
 $warmUnion.unionBytes = 0
 Assert-YLResourceColdTransfers $builtBundles $coldGets $coldUnion $warmUnion
@@ -391,6 +396,12 @@ $bad.unionBundles[0] = '2.bundle'
 Reject { Assert-YLResourceColdTransfers $builtBundles $coldGets $coldUnion $bad } 'dependency union'
 Reject { Assert-YLResourceColdTransfers $builtBundles $coldGets $coldUnion $coldUnion } 'dependency union'
 Reject { Assert-YLResourceColdTransfers $builtBundles $coldGets $coldUnion @{} } 'Missing dependency union'
+$bad = Clone $coldUnion
+$bad.shopRetainedSharedMesh = $false
+Reject { Assert-YLResourceColdTransfers $builtBundles $coldGets $bad $warmUnion } 'independent Scope'
+$bad = Clone $warmUnion
+$bad.Remove('sharedScopesDrained')
+Reject { Assert-YLResourceColdTransfers $builtBundles $coldGets $coldUnion $bad } 'independent Scope'
 
 $serverSource = Join-Path $PSScriptRoot '../ResourceAddressablesContentServer.cs'
 Check ([IO.File]::Exists($serverSource)) 'The owned loopback content fixture is missing.'

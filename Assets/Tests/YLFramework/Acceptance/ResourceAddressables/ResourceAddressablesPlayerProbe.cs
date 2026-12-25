@@ -80,6 +80,8 @@ namespace YLFramework.Acceptance
             public long downloadBytesBefore, downloadBytesAfter;
             public string[] unionBundles;
             public long unionBytes;
+            public bool shopRetainedSharedMesh;
+            public bool sharedScopesDrained;
             public bool isEditor, isBatchMode, cacheBefore, cacheAfter;
             public string buildFlavor;
             public string publishedSourceSha256;
@@ -463,7 +465,7 @@ namespace YLFramework.Acceptance
                 if (!_build.scopeCloseBenchmark)
                 {
                     yield return VerifyPreparedRemoteAsset(a);
-                    yield return VerifySharedPreparation(a);
+                    yield return VerifySharedPreparation();
                 }
                 _checks.Add("OfficialCache");
 
@@ -598,7 +600,7 @@ namespace YLFramework.Acceptance
                 "The prepared remote Bundle did not supply the expected content.");
         }
 
-        private IEnumerator VerifySharedPreparation(ResourceScope scope)
+        private IEnumerator VerifySharedPreparation()
         {
             var keys = new[] { LoginKey, ShopLabel, LoginKey };
             bool cold = _report.round == 1;
@@ -655,8 +657,11 @@ namespace YLFramework.Acceptance
             Require(after.TakeResult() == 0 && versions.All(version => Caching.IsVersionCached(version)) &&
                 _system.GetDiagnostics().LeaseCount == leases,
                 "Preparation did not cache the complete dependency union or retained an asset lease.");
-            using var login = scope.LoadAssetAsync<GameObject>(LoginKey);
-            using var shop = scope.LoadAssetAsync<GameObject>(ShopKey);
+            var initial = _system.GetDiagnostics();
+            using var loginScope = _system.CreateScope("Login");
+            using var shopScope = _system.CreateScope("Shop");
+            using var login = loginScope.LoadAssetAsync<GameObject>(LoginKey);
+            using var shop = shopScope.LoadAssetAsync<GameObject>(ShopKey);
             yield return Wait(login);
             yield return Wait(shop);
             var first = login.TakeResult();
@@ -665,6 +670,28 @@ namespace YLFramework.Acceptance
             Require(first != second && mesh && mesh.vertexCount == 3 &&
                 mesh == second.GetComponent<MeshFilter>().sharedMesh,
                 "The loaded prefabs must be distinct and reference the same Mesh.");
+
+            var shopLease = _system.GetDiagnostics().Leases.Single(lease => lease.Owner == "Shop" && lease.Key == ShopKey);
+            using var closeLogin = loginScope.CloseAsync();
+            yield return Wait(closeLogin);
+            Require(closeLogin.TakeResult() && !shopScope.IsDisposed, "Login closed the independent Shop scope.");
+            // 只读 Shop 已经持有的 Prefab。若再次申请，新的引用可能掩盖提前释放。
+            var remaining = second.GetComponent<MeshFilter>().sharedMesh;
+            var held = _system.GetDiagnostics();
+            _report.shopRetainedSharedMesh = remaining && remaining == mesh && remaining.vertexCount == 3 &&
+                remaining.vertices[1] == Vector3.right && held.ScopeCount == initial.ScopeCount + 1 &&
+                held.LeaseCount == initial.LeaseCount + 1 &&
+                held.Leases.Any(lease => lease.Id == shopLease.Id && lease.Owner == "Shop" && lease.Key == ShopKey);
+            Require(_report.shopRetainedSharedMesh, "Shop lost its original Mesh or its own lease after Login closed.");
+
+            using var closeShop = shopScope.CloseAsync();
+            yield return Wait(closeShop);
+            Require(closeShop.TakeResult(), "Shop scope did not close.");
+            var drained = _system.GetDiagnostics();
+            _report.sharedScopesDrained = drained.ScopeCount == initial.ScopeCount && drained.LeaseCount == initial.LeaseCount &&
+                drained.RequestCount == initial.RequestCount && drained.PendingWorkCount == initial.PendingWorkCount &&
+                drained.DrainingHandleCount == initial.DrainingHandleCount;
+            Require(_report.sharedScopesDrained, "The two shared-mesh owners did not return to their baseline.");
         }
 
         private sealed class ProgressCancelProvider : ResourceProviderBase

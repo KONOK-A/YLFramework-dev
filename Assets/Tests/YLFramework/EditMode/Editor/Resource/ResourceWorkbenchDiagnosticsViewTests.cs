@@ -10,6 +10,7 @@ using UnityEngine.UIElements;
 using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using YLFramework.Resource;
+using static YLFramework.Tests.Resource.ResourceWorkbenchDeliveryTests;
 
 namespace YLFramework.Tests.Resource
 {
@@ -278,6 +279,9 @@ namespace YLFramework.Tests.Resource
                 Assert.That(record.text, Is.EqualTo("下次运行时录制"));
                 Assert.That(record.tooltip, Does.Contain("下次进入 Play Mode").And.Contain("预约也会失效"));
                 Assert.That(status.text, Is.EqualTo("未预约"));
+                var empty = root.Q<Label>("workbench-event-empty");
+                Assert.That(empty.text, Is.EqualTo("暂无请求事件"));
+                Assert.That(root.Q<Label>("workbench-event-counts").text, Is.Empty);
                 var eventsTab = root.Q<Button>("workbench-diagnostics-events-tab");
                 var snapshotsTab = root.Q<Button>("workbench-diagnostics-snapshots-tab");
                 Assert.That(eventsTab.tooltip, Does.Contain("会话指纹"));
@@ -297,10 +301,12 @@ namespace YLFramework.Tests.Resource
                 Assert.That(record.text, Is.EqualTo("取消下次录制"));
                 Assert.That(record.tooltip, Is.Null.Or.Empty);
                 Assert.That(status.text, Is.EqualTo("已预约录制"));
+                Assert.That(empty.text, Does.Contain("下次运行").And.Contain("自动录制"));
                 Submit(record);
                 Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.False);
                 Assert.That(record.text, Is.EqualTo("下次运行时录制"));
                 Assert.That(status.text, Is.EqualTo("未预约"));
+                Assert.That(empty.text, Is.EqualTo("暂无请求事件"));
 
                 Submit(record);
                 yield return null;
@@ -313,6 +319,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 var emptySnapshot = root.Q<Label>("workbench-snapshot-empty");
                 Assert.That(emptySnapshot.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(emptySnapshot.text, Does.Contain("运行模式").And.Contain("资源服务"));
                 Submit(help);
                 Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(root.Q<Label>(emptySnapshot.name), Is.SameAs(emptySnapshot));
@@ -320,6 +327,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.True);
                 Submit(eventsTab);
                 Assert.That(root.Q<Button>("workbench-event-record").text, Is.EqualTo("取消下次录制"));
+                Assert.That(root.Q<Label>("workbench-event-empty").text, Does.Contain("自动录制"));
                 Assert.That(window.DisplayedEvents, Is.SameAs(cached));
             }
             finally
@@ -333,8 +341,37 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
-        public IEnumerator LocalizedStatusAndLateMarkerFilterWithoutChangingClipboardText()
+        public IEnumerator LocalizedStatusAndLateMarkerFilterWithoutChangingClipboardText() =>
+            VerifyDiagnosticCopy(null);
+
+        [UnityTest]
+        public IEnumerator DiagnosticCopyCleanupPreservesNewClipboardContents()
         {
+            const string Replacement = "YL-Diagnostic-External-Copy";
+            string previous = null;
+            try
+            {
+                // 与内层清理共用实际复制前的快照，窗口布局期间仍可能有人复制新内容。
+                yield return VerifyDiagnosticCopy(original =>
+                {
+                    previous = original;
+                    EditorGUIUtility.systemCopyBuffer = Replacement;
+                });
+                yield return AssertClipboardText(Replacement);
+            }
+            finally
+            {
+                if (previous != null)
+                {
+                    RestoreClipboard(previous, Replacement);
+                }
+            }
+        }
+
+        private static IEnumerator VerifyDiagnosticCopy(Action<string> beforeClose)
+        {
+            string previous = null;
+            string expected = null;
             var state = new ResourceWorkbenchDiagnosticsView.State();
             state.RefreshEvents();
             state.UpdateEvents(new[]
@@ -342,7 +379,6 @@ namespace YLFramework.Tests.Resource
                 Row(sequence: 1, requestId: 11, ResourceRequestStatus.Succeeded),
                 Row(sequence: 2, requestId: 12, ResourceRequestStatus.Failed, isLate: true)
             }, dropped: 7);
-            var clipboard = EditorGUIUtility.systemCopyBuffer;
             var window = ScriptableObject.CreateInstance<DiagnosticsWindow>();
             window.Show();
             try
@@ -362,6 +398,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(failures.ClassListContains("yl-tab-active"), Is.False);
                 Assert.That(view.Root.Q<Button>("workbench-event-clear").ClassListContains("yl-danger"), Is.True);
                 Assert.That(list.ClassListContains("yl-selectable-list"), Is.True);
+                Assert.That(counts.text, Is.EqualTo("保留 2 条 · 淘汰 7 条"));
 
                 query.value = "迟到";
                 Assert.That(counts.text, Is.EqualTo("命中 1 条 · 保留 2 条 · 淘汰 7 条"));
@@ -370,8 +407,10 @@ namespace YLFramework.Tests.Resource
                 var copy = view.Root.Q<Button>("workbench-event-copy");
                 yield return WaitFor(() => copy.layout.width > 0);
                 var copyBounds = copy.worldBound;
+                previous = EditorGUIUtility.systemCopyBuffer;
+                expected = cached[0];
                 Submit(copy);
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(cached[0]));
+                yield return AssertClipboardText(expected);
                 Assert.That(cached[0], Does.EndWith("(late)"));
                 var feedback = view.Root.Q<Label>("workbench-copy-feedback");
                 Assert.That(feedback.text, Is.EqualTo("已复制筛选结果"));
@@ -388,17 +427,23 @@ namespace YLFramework.Tests.Resource
 
                 Submit(failures);
                 Assert.That(list.itemsSource, Is.Empty);
+                Assert.That(view.Root.Q<Label>("workbench-event-empty").text, Does.Contain("没有匹配的事件"));
                 var clearFilters = view.Root.Q<Button>("workbench-event-clear-filters");
                 yield return WaitFor(() => clearFilters.layout.height > 0);
                 Submit(clearFilters);
                 Assert.That(query.value, Is.Empty);
                 Assert.That(all.ClassListContains("yl-tab-active"), Is.True);
                 Assert.That(list.itemsSource, Is.EqualTo(state.Events));
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(cached[0]));
+                Assert.That(counts.text, Is.EqualTo("保留 2 条 · 淘汰 7 条"));
+                yield return AssertClipboardText(expected);
+                beforeClose?.Invoke(previous);
             }
             finally
             {
-                EditorGUIUtility.systemCopyBuffer = clipboard;
+                if (expected != null)
+                {
+                    RestoreClipboard(previous, expected);
+                }
                 window.Close();
             }
         }

@@ -95,6 +95,10 @@ namespace YLFramework.Editor.Resource
             var storageStatus = Help("");
             storageStatus.name = "group-policy-storage";
             toolbar.Add(storageStatus);
+            var storageFiles = new Foldout { name = "group-policy-storage-files", value = false };
+            var storagePaths = Help("");
+            storagePaths.name = "group-policy-storage-paths";
+            storageFiles.Add(storagePaths);
             var status = Help("");
             status.name = "group-policy-result";
             toolbar.Add(status);
@@ -134,6 +138,7 @@ namespace YLFramework.Editor.Resource
                 var policyCard = AddCard("路径与打包", "workbench-help-packing",
                     "路径模板成对设置构建输出和运行时加载位置，实际值由当前 Profile 决定。" +
                     "按资源一起加载和更新的频率选择分包方式，再根据下载体积和加载开销选择压缩方式。关闭参与内容构建可将整组排除在正式内容之外。");
+                policyCard.Add(storageFiles);
                 try
                 {
                     draft = state.GetDraft(draftKey) ?? new Draft(group);
@@ -151,7 +156,7 @@ namespace YLFramework.Editor.Resource
 
                 var values = new VisualElement();
                 policyCard.Add(values);
-                AddPathControls(values);
+                AddPathControls(values, policyCard);
 
                 var packing = new ResourceWorkbenchMenu.SelectField<PackingMode>("打包方式",
                     new List<PackingMode> { PackingMode.PackTogether, PackingMode.PackSeparately, PackingMode.PackTogetherByLabel },
@@ -190,7 +195,7 @@ namespace YLFramework.Editor.Resource
                     compression.SetEnabled(draft.OverrideDefaults);
                     const string OverrideNote = "应用后使用本组设置。";
                     var inherited = Help(draft.OverrideDefaults ? OverrideNote :
-                        "此组继承官方平台与路径默认设置。字段显示已存储的压缩选项，实际结果请查看构建报告。");
+                        "继承平台与路径默认值。上方为已存选项，实际压缩方式见构建报告。");
                     values.Add(inherited);
                     if (draft.CanOverrideDefaults)
                     {
@@ -210,6 +215,7 @@ namespace YLFramework.Editor.Resource
                                 compression.SetEnabled(true);
                                 overrideButton.SetEnabled(false);
                                 inherited.text = OverrideNote;
+                                refreshPaths();
                                 InputChanged();
                             }
                             catch (InvalidOperationException error)
@@ -260,7 +266,7 @@ namespace YLFramework.Editor.Resource
                 Show(message);
             }
 
-            void AddPathControls(VisualElement values)
+            void AddPathControls(VisualElement values, VisualElement policyCard)
             {
                 var pathChoices = new List<PathTemplate> { PathTemplate.Local, PathTemplate.Remote };
                 if (draft.ContainsCustomPath)
@@ -276,67 +282,77 @@ namespace YLFramework.Editor.Resource
                 path.AddToClassList("yl-policy-field");
                 values.Add(path);
 
+                // 路径详情在可编辑字段之外，只读分组也能展开核对。
+                var pathNote = Help("");
+                pathNote.name = "group-policy-path-note";
+                policyCard.Add(pathNote);
+                var details = new Foldout
+                {
+                    name = "group-policy-path-details",
+                    text = "构建与加载路径",
+                    value = draft.Path == PathTemplate.Existing
+                };
+                policyCard.Add(details);
                 var pathBlock = new VisualElement { name = "group-policy-paths" };
                 pathBlock.AddToClassList("yl-policy-path-block");
-                values.Add(pathBlock);
-                var pathRows = new VisualElement();
-                pathBlock.Add(pathRows);
+                details.Add(pathBlock);
                 var buildTitle = AddPathLabel("group-policy-build-path-title", "yl-policy-path-title");
                 var buildValue = AddPathLabel("group-policy-build-path-value", "yl-policy-path-value");
                 var loadTitle = AddPathLabel("group-policy-load-path-title", "yl-policy-path-title");
                 var loadValue = AddPathLabel("group-policy-load-path-value", "yl-policy-path-value");
-                var pathNote = Help("");
-                pathBlock.Add(pathNote);
-                refreshPaths = RefreshPathPreview;
+                var resolve = StyledButton("解析当前 Profile 路径", () => ShowPaths(evaluate: true), "yl-secondary");
+                resolve.name = "group-policy-resolve-paths";
+                details.Add(resolve);
+                refreshPaths = () => ShowPaths(evaluate: false);
                 refreshPaths();
 
                 path.RegisterValueChangedCallback(change =>
                 {
                     draft.Path = change.newValue;
+                    if (draft.Path == PathTemplate.Existing)
+                    {
+                        details.value = true;
+                    }
                     refreshPaths();
                     InputChanged();
                 });
-                values.Add(StyledButton("解析当前 Profile 路径", () => ShowPaths(evaluate: true), "yl-secondary"));
-
-                void RefreshPathPreview()
-                {
-                    bool mayChangeDefaults = draft.InheritsDefaults && !draft.OverrideDefaults && draft.HasPathChange;
-                    ShowPaths(evaluate: false, note: mayChangeDefaults
-                        ? "路径切换也可能改变缓存、CRC 和资源包命名的默认值。"
-                        : null);
-                }
 
                 Label AddPathLabel(string name, string styleClass)
                 {
                     var label = new Label { name = name, enableRichText = false };
                     label.AddToClassList(styleClass);
-                    pathRows.Add(label);
+                    pathBlock.Add(label);
                     return label;
                 }
 
-                void ShowPaths(bool evaluate, string note = null)
+                void ShowPaths(bool evaluate)
                 {
                     try
                     {
                         var paths = draft.DescribePaths(evaluate);
-                        pathRows.style.display = paths.Error == null ? DisplayStyle.Flex : DisplayStyle.None;
+                        pathBlock.style.display = paths.Error == null ? DisplayStyle.Flex : DisplayStyle.None;
                         buildTitle.text = PathTitle("构建路径", paths.Build.Variable);
                         buildValue.text = paths.Build.Value;
                         loadTitle.text = PathTitle("加载路径", paths.Load.Variable);
                         loadValue.text = paths.Load.Value;
-                        SetPathNote(paths.Error ?? note);
+                        SetPathNote(paths.HasMissingValue ? "构建或加载路径未配置，请核对当前 Profile。" : paths.Error);
                     }
                     catch (Exception error)
                     {
-                        pathRows.style.display = DisplayStyle.None;
+                        pathBlock.style.display = DisplayStyle.None;
                         SetPathNote("路径读取失败：" + error.Message);
                     }
                 }
 
-                void SetPathNote(string note)
+                void SetPathNote(string error)
                 {
-                    pathNote.text = note;
-                    pathNote.style.display = string.IsNullOrEmpty(note) ? DisplayStyle.None : DisplayStyle.Flex;
+                    if (error != null && pathNote.text != error)
+                    {
+                        details.value = true;
+                    }
+                    bool mayChangeDefaults = draft.InheritsDefaults && !draft.OverrideDefaults && draft.HasPathChange;
+                    pathNote.text = error ?? (mayChangeDefaults ? "路径切换也可能改变缓存、CRC 和资源包命名的默认值。" : "");
+                    pathNote.style.display = string.IsNullOrEmpty(pathNote.text) ? DisplayStyle.None : DisplayStyle.Flex;
                 }
             }
 
@@ -388,18 +404,11 @@ namespace YLFramework.Editor.Resource
                     RefreshTitle();
                     var schema = group ? FindStandardSchema(group) : null;
                     savePreview = ResourceConfigurationSave.InspectPolicy(settings, schema);
-                    if (savePreview.Blocked.Count > 0)
-                    {
-                        storageStatus.text = string.Join("\n", savePreview.Blocked);
-                    }
-                    else
-                    {
-                        storageStatus.text = savePreview.Pending.Count > 0
-                            ? "待保存资产文件：\n" + string.Join("\n", savePreview.Pending)
-                            : string.Empty;
-                    }
-                    storageStatus.style.display = string.IsNullOrEmpty(storageStatus.text)
-                        ? DisplayStyle.None : DisplayStyle.Flex;
+                    storageStatus.text = string.Join("\n", savePreview.Blocked);
+                    storageStatus.style.display = savePreview.Blocked.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                    storageFiles.text = $"待保存文件（{savePreview.Pending.Count}）";
+                    storagePaths.text = string.Join("\n", savePreview.Pending);
+                    storageFiles.style.display = savePreview.Pending.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
                 }
 
                 bool canSave = savePreview?.Pending.Count > 0;
@@ -594,6 +603,49 @@ namespace YLFramework.Editor.Resource
 
         private static string PathTitle(string title, string variable) =>
             string.IsNullOrEmpty(variable) ? title : title + " · " + variable;
+
+        internal static string DescribeTarget(AddressableAssetGroup group, bool hasLabels)
+        {
+            if (!group)
+            {
+                return ReferenceEquals(group, null) ? "" : "分组已失效，请重新选择。";
+            }
+
+            try
+            {
+                var policy = new Draft(group);
+                var location = policy.ContainsCustomPath ? "自定义路径" : PathLabel(policy.Path);
+                var settings = ReadGroupSettings(group);
+                var profileId = ReadActiveProfileId(settings);
+                if (string.IsNullOrEmpty(profileId) ||
+                    string.IsNullOrEmpty(settings.profileSettings.GetProfileName(profileId)))
+                {
+                    location = "路径未知（缺少活动 Profile）";
+                }
+                var summary = $"{location} · {PackingLabel(policy.Packing)} · {CompressionLabel(policy.Compression)}";
+                if (!policy.InBuild)
+                {
+                    return summary + " · 已排除出构建";
+                }
+                if (!ResourceAddressablesAuthoring.IsBundleSchemaEnabled(group.GetSchema<BundledAssetGroupSchema>()))
+                {
+                    return summary + " · 打包规则已禁用";
+                }
+                if (!policy.AddressKey)
+                {
+                    summary += " · 不发布地址";
+                }
+                if (hasLabels && !policy.LabelKey)
+                {
+                    summary += " · 不发布标签";
+                }
+                return summary;
+            }
+            catch (InvalidOperationException error)
+            {
+                return "策略未知 · " + error.Message;
+            }
+        }
 
         internal static string PathLabel(PathTemplate value)
         {

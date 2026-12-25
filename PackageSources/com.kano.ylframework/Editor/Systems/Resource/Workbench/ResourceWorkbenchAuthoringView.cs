@@ -239,11 +239,7 @@ namespace YLFramework.Editor.Resource
             main.Add(_entryFeedbackActions);
 
             _table = CreateTable();
-            var tableViewport = _table.Q<ScrollView>().contentViewport;
-            var updateColumns = tableViewport.schedule.Execute(() => UpdateTableColumns(tableViewport.layout.width));
-            updateColumns.Pause();
-            // Unity 2022 在本轮布局里仍会派发表头尺寸事件。完成这些事件后再切换可见列。
-            tableViewport.RegisterCallback<GeometryChangedEvent>(_ => updateColumns.ExecuteLater(0));
+            ResourceWorkbenchInteraction.BindColumnLayout(_table.Q<ScrollView>().contentViewport, UpdateTableColumns);
             RegisterTableInteractions();
             var entries = new VisualElement { name = "workbench-entry-drop-zone" };
             entries.style.flexGrow = 1;
@@ -430,6 +426,10 @@ namespace YLFramework.Editor.Resource
             }
 
             ResourceGroupPolicyEdits.RefreshView(_policyView);
+            if (_editor?.Q("workbench-edit-preview")?.userData is ResourceEntryEditView edit)
+            {
+                edit.RefreshTargetSummary();
+            }
 
             _expanded.RemoveWhere(key => !_query.ContainsIdentity(key.Group, key.Guid, null));
             _selection.RemoveWhere(key => !_query.ContainsIdentity(key.Group, key.Guid, key.Source));
@@ -441,6 +441,10 @@ namespace YLFramework.Editor.Resource
             }
             RefreshGroups();
             RefreshRows();
+            if (restoreState)
+            {
+                RevealActiveGroup();
+            }
         }
 
         internal void FocusGroup(AddressableAssetGroup group)
@@ -453,6 +457,7 @@ namespace YLFramework.Editor.Resource
 
             ResetNavigationFilters();
             SelectGroup(group);
+            RevealActiveGroup();
         }
 
         internal void FocusEntry(string groupGuid, string assetGuid, string sourceGuid = null)
@@ -466,6 +471,7 @@ namespace YLFramework.Editor.Resource
 
             ResetNavigationFilters();
             SelectGroup(group);
+            RevealActiveGroup();
 
             var index = _rows.FindIndex(row => row.AssetGuid == assetGuid && row.SourceGuid == sourceGuid);
             if (index < 0 && group)
@@ -635,7 +641,7 @@ namespace YLFramework.Editor.Resource
             return element;
         }
 
-        private static void Fill(VisualElement element)
+        internal static void Fill(VisualElement element)
         {
             element.style.position = Position.Absolute;
             element.style.top = 0;

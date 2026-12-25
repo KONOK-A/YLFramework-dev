@@ -130,7 +130,7 @@ namespace YLFramework.Editor.Resource
             _detailContent.Add(card);
             if (selected.Length == 0)
             {
-                AddEmptyContent(card, "DefaultAsset Icon", "选择分组或资源条目", "可以从左侧选择分组，或在列表里查看单个资源。");
+                AddEmptyContent(card, "DefaultAsset Icon", "选择分组或资源条目");
                 return;
             }
 

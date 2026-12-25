@@ -442,6 +442,11 @@ namespace YLFramework.Tests.Resource
         [Category(PackedContract)]
         public void OrdinaryFullAndContentUpdateBuildUseTheOfficialOutputsAndKeepTheSelectedArchive()
         {
+            var previousLayout = ProjectConfigData.GenerateBuildLayout;
+            string[] beforeFull = null;
+            string[] beforeUpdate = null;
+            ResourceBuildAnalysis linked = null;
+            ResourceBuildAnalysis updateLayout = null;
             var scratch = Path.GetFullPath("Temp/OrdinaryContent-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(scratch);
             try
@@ -458,7 +463,60 @@ namespace YLFramework.Tests.Resource
                 var entry = Add("ordinary-update", "ordinary/update", group);
                 SaveSettings();
 
+                ProjectConfigData.GenerateBuildLayout = false;
+                var disabled = ResourceBuildLayoutReader.CaptureReports();
+                ProjectConfigData.GenerateBuildLayout = true;
+                beforeFull = ResourceBuildLayoutReader.CaptureReports();
                 var full = ResourceEditorOperations.BuildContent(_settings, archive);
+                Assert.That(ResourceBuildLayoutReader.Associate(_settings, full, disabled, out _), Is.Null);
+                linked = ResourceBuildLayoutReader.Associate(_settings, full, beforeFull, out var reason);
+                Assert.That(linked, Is.Not.Null, reason);
+                Assert.That(linked.IsLinked, Is.True);
+                Assert.That(linked.Layout.BuildType, Is.EqualTo(BuildType.NewBuild));
+                Assert.That(linked.IsContentUpdate, Is.False);
+                full.IsContentUpdate = true;
+                Assert.That(ResourceBuildLayoutReader.Associate(_settings, full, beforeFull, out _), Is.Null);
+                full.IsContentUpdate = false;
+                Assert.That(ProjectConfigData.BuildReportFilePaths.Count, Is.EqualTo(beforeFull.Length + 1));
+                var fullPath = ProjectConfigData.BuildReportFilePaths[beforeFull.Length];
+                Assert.That(linked.ReportPath, Is.EqualTo(Path.GetFullPath(fullPath)));
+                Assert.That(ResourceBuildLayoutReader.IsUnchanged(linked.ReportPath, linked.Digest), Is.True);
+                var afterFull = ResourceBuildLayoutReader.CaptureReports();
+                Assert.That(ResourceBuildLayoutReader.Associate(_settings, full, afterFull, out _), Is.Null);
+                // 同一秒重写同一路径会在历史记录追加重复项，不能猜测覆盖前后哪份报告属于这次构建。
+                var duplicateIndex = ProjectConfigData.BuildReportFilePaths.Count;
+                var duplicatePath = fullPath;
+                ProjectConfigData.AddBuildReportFilePath(duplicatePath);
+                try
+                {
+                    Assert.That(ResourceBuildLayoutReader.Associate(_settings, full, beforeFull, out _), Is.Null);
+                    Assert.That(ResourceBuildLayoutReader.Associate(_settings, full, afterFull, out _), Is.Null);
+                }
+                finally
+                {
+                    var current = ProjectConfigData.BuildReportFilePaths;
+                    if (current.Count > duplicateIndex && current[duplicateIndex] == duplicatePath)
+                    {
+                        ProjectConfigData.RemoveBuildReportFilePathAtIndex(duplicateIndex);
+                    }
+                }
+                VerifyReadOnlyLayout(linked, scratch);
+                Assert.That(ProjectConfigData.BuildReportFilePaths, Is.EqualTo(afterFull));
+                Assert.That(ProjectConfigData.GenerateBuildLayout, Is.True);
+
+                var actualTarget = full.Target;
+                full.Target = BuildTarget.NoTarget;
+                Assert.That(ResourceBuildLayoutReader.Associate(_settings, full, beforeFull, out _), Is.Null);
+                full.Target = actualTarget;
+                var profile = full.ProfileId;
+                full.ProfileId = "different";
+                Assert.That(ResourceBuildLayoutReader.Associate(_settings, full, beforeFull, out _), Is.Null);
+                full.ProfileId = profile;
+                var result = full.Result.AssetBundleBuildResults.First();
+                var crc = result.Crc;
+                result.Crc ^= 1;
+                Assert.That(ResourceBuildLayoutReader.Associate(_settings, full, beforeFull, out _), Is.Null);
+                result.Crc = crc;
                 AssertDeliveryIdentity(full);
                 Assert.That(full.IsContentUpdate, Is.False);
                 Assert.That(full.Result.IsUpdateContentBuild, Is.False);
@@ -470,7 +528,25 @@ namespace YLFramework.Tests.Resource
                 AssetDatabase.ImportAsset(entry.AssetPath, ImportAssetOptions.ForceSynchronousImport);
                 _settings.profileSettings.SetValue(_settings.activeProfileId, "BaselineTest.RemoteBuild", nextCatalog.Replace('\\', '/'));
                 SaveSettings();
+                // 两版 SDK 均按秒命名，不能覆盖同一秒内的全量报告。
+                Thread.Sleep(1050 - DateTime.Now.Millisecond);
+                beforeUpdate = ResourceBuildLayoutReader.CaptureReports();
                 var update = ResourceEditorOperations.BuildContentUpdate(_settings, archive);
+                updateLayout = ResourceBuildLayoutReader.Associate(_settings, update, beforeUpdate, out reason);
+                Assert.That(updateLayout, Is.Not.Null, reason);
+                Assert.That(updateLayout.IsLinked, Is.True);
+                Assert.That(updateLayout.IsContentUpdate, Is.True);
+                Assert.That(updateLayout.Layout.BuildResultHash, Is.Not.EqualTo(linked.Layout.BuildResultHash));
+                Assert.That(updateLayout.Layout.BuildType, Is.EqualTo(ResourceBuildLayoutReader.Read(
+                    updateLayout.ReportPath).Layout.BuildType), "The original SDK flag must be preserved.");
+                update.Result.IsUpdateContentBuild = false;
+                Assert.That(ResourceBuildLayoutReader.Associate(_settings, update, beforeUpdate, out _), Is.Null);
+                update.Result.IsUpdateContentBuild = true;
+                Assert.That(ProjectConfigData.BuildReportFilePaths.Count, Is.EqualTo(beforeUpdate.Length + 1));
+                Assert.That(updateLayout.ReportPath,
+                    Is.EqualTo(Path.GetFullPath(ProjectConfigData.BuildReportFilePaths[beforeUpdate.Length])));
+                Assert.That(ResourceBuildLayoutReader.IsUnchanged(linked.ReportPath, linked.Digest), Is.True);
+                Assert.That(ResourceBuildLayoutReader.Associate(_settings, full, beforeUpdate, out _), Is.Null);
                 AssertDeliveryIdentity(update);
                 Assert.That(update.IsContentUpdate, Is.True);
                 Assert.That(update.Result.IsUpdateContentBuild, Is.True);
@@ -490,8 +566,85 @@ namespace YLFramework.Tests.Resource
             }
             finally
             {
-                Directory.Delete(scratch, true);
+                try
+                {
+                    RemoveLinkedReport(beforeUpdate, updateLayout);
+                    RemoveLinkedReport(beforeFull, linked);
+                }
+                finally
+                {
+                    ProjectConfigData.GenerateBuildLayout = previousLayout;
+                    Directory.Delete(scratch, true);
+                }
             }
+        }
+
+        [Test]
+        public void FailedBuildDoesNotRemoveUnlinkedReportsFromHistory()
+        {
+            var before = ProjectConfigData.BuildReportFilePaths.ToArray();
+            var other = Path.GetFullPath($"Temp/OtherReport-{Guid.NewGuid():N}.json");
+            ProjectConfigData.AddBuildReportFilePath(other);
+            try
+            {
+                RemoveLinkedReport(before, null);
+                Assert.That(ProjectConfigData.BuildReportFilePaths, Is.EqualTo(before.Append(other)));
+            }
+            finally
+            {
+                if (ProjectConfigData.BuildReportFilePaths.SequenceEqual(before.Append(other)))
+                {
+                    ProjectConfigData.RemoveBuildReportFilePathAtIndex(before.Length);
+                }
+            }
+        }
+
+        private static void RemoveLinkedReport(string[] prior, ResourceBuildAnalysis analysis)
+        {
+            if (prior == null || analysis?.IsLinked != true)
+            {
+                return;
+            }
+            var paths = ProjectConfigData.BuildReportFilePaths;
+            if (paths.Count == prior.Length + 1 && paths.Take(prior.Length).SequenceEqual(prior) &&
+                Path.GetFullPath(paths[prior.Length]) == analysis.ReportPath &&
+                ResourceBuildLayoutReader.IsUnchanged(analysis.ReportPath, analysis.Digest))
+            {
+                ProjectConfigData.RemoveBuildReportFilePathAtIndex(prior.Length);
+            }
+        }
+
+        private static void VerifyReadOnlyLayout(ResourceBuildAnalysis linked, string scratch)
+        {
+            string copy = Path.Combine(scratch, "manual.json");
+            File.Copy(linked.ReportPath, copy);
+            var attributes = File.GetAttributes(copy);
+            try
+            {
+                File.SetAttributes(copy, attributes | FileAttributes.ReadOnly);
+                var manual = ResourceBuildLayoutReader.Read(copy);
+                Assert.That(manual.IsLinked, Is.False);
+                Assert.That(manual.Digest, Is.EqualTo(linked.Digest));
+                Assert.That(manual.Layout.BuildResultHash, Is.EqualTo(linked.Layout.BuildResultHash));
+                using var exclusive = File.Open(copy, FileMode.Open, FileAccess.Read, FileShare.None);
+                Assert.That(exclusive.Length, Is.Positive);
+            }
+            finally
+            {
+                File.SetAttributes(copy, attributes);
+            }
+            // 历史文件允许查看，不套用当前版本或获得当前项目的写入资格。
+            const string PastVersion = "2019.4.0f1";
+            File.WriteAllText(copy, File.ReadAllText(copy).Replace(Application.unityVersion, PastVersion));
+            var history = ResourceBuildLayoutReader.Read(copy);
+            Assert.That(history.Layout.UnityVersion, Is.EqualTo(PastVersion));
+            Assert.That(history.IsLinked, Is.False);
+            File.WriteAllText(copy, "{}");
+            Assert.That(ResourceBuildLayoutReader.IsUnchanged(copy, linked.Digest), Is.False);
+            Assert.Throws<InvalidDataException>(() => ResourceBuildLayoutReader.Read(copy));
+            File.Delete(copy);
+            Assert.That(ResourceBuildLayoutReader.IsUnchanged(copy, linked.Digest), Is.False);
+            Assert.Throws<InvalidDataException>(() => ResourceBuildLayoutReader.Read(copy));
         }
 
         [Test]
@@ -1751,6 +1904,20 @@ namespace YLFramework.Tests.Resource
                         denyMigration.SetValue(settings, true);
                     }
                     Assert.That(migrationTargets.Any(target => ReferenceEquals(target.Settings, _settings)), Is.True);
+                    var emptyPath = _root + "/EmptyCollection.asset";
+                    AssetDatabase.CreateAsset(ScriptableObject.CreateInstance(collectionType), emptyPath);
+                    var emptyGuid = AssetDatabase.AssetPathToGUID(emptyPath);
+                    _settings.CreateOrMoveEntry(emptyGuid, group, postEvent: false);
+                    string addedGuid = AssetDatabase.AssetPathToGUID(WriteText("ordinary", "pending"));
+                    var draft = ResourceEntryEdits.Capture(_settings, new[] { addedGuid });
+                    var edit = new ResourceEntryEdits.Edit { TargetGroup = group, PreviewPacking = true };
+                    var preview = draft.Preview(edit);
+                    Assert.That(preview.Errors, Is.Empty);
+                    Assert.That(preview.Packing.Summary, Does.Contain("旧版条目集合"));
+                    _settings.RemoveAssetEntry(emptyGuid, postEvent: false);
+                    Assert.Throws<InvalidOperationException>(() => draft.Apply(edit, preview));
+                    Assert.That(_settings.FindAssetEntry(addedGuid), Is.Null);
+
                     var collection = ScriptableObject.CreateInstance(collectionType);
                     var entries = (IList<AddressableAssetEntry>)collectionType.GetProperty("Entries").GetValue(collection);
                     var constructor = typeof(AddressableAssetEntry).GetConstructor(NonPublicInstance, null,
@@ -1889,7 +2056,10 @@ namespace YLFramework.Tests.Resource
 
                 var query = new ResourceWorkbenchQuery(_settings);
                 var collapsed = Array.Empty<(AddressableAssetGroup Group, string Guid)>();
-                Assert.That(query.FindRows(null, memberGuid.Substring(0, 8), null, collapsed), Is.Empty);
+                var partial = query.FindRows(null, memberGuid.Substring(0, 8), null, collapsed);
+                Assert.That(partial.Select(row => row.AssetGuid), Is.EqualTo(new[] { folder.guid, memberGuid }));
+                Assert.That(partial[1].SourceGuid, Is.EqualTo(folder.guid));
+                Assert.That(partial[1].CanEdit, Is.False);
                 foreach (var term in new[] { memberGuid, memberPath })
                 {
                     var matches = query.FindRows(null, term, null, collapsed);
@@ -1993,6 +2163,410 @@ namespace YLFramework.Tests.Resource
             var local = ResourceContentCatalog.ReadLocal(catalog);
             AssertLocations(local.Locator, Address, typeof(TextAsset), entry.AssetPath);
             Assert.That(Addressables.ResourceLocators, Is.EqualTo(before));
+        }
+
+        [Test]
+        [Category(PackedContract)]
+        public void SharedBackgroundBecomesOneRealBundleOnlyAfterReviewedExtraction()
+        {
+            string evidence = NewPackingEvidence();
+            string assets = _root + "/GameRes";
+            Assert.That(AssetDatabase.CreateFolder(_root, "GameRes"), Is.Not.Empty);
+            foreach (string child in new[] { "Login", "Shop", "Textures" })
+            {
+                Assert.That(AssetDatabase.CreateFolder(assets, child), Is.Not.Empty);
+            }
+
+            var panels = Group("UI_Panels");
+            panels.GetSchema<BundledAssetGroupSchema>().BundleMode = PackingMode.PackSeparately;
+            var shared = Group("UI_Shared");
+            string path = assets + "/Textures/Background.png";
+            var image = new Texture2D(256, 256, TextureFormat.RGBA32, false);
+            try
+            {
+                image.SetPixels32(Enumerable.Range(0, 256 * 256)
+                    .Select(i => new Color32((byte)i, (byte)(i / 256), 210, 255)).ToArray());
+                image.Apply();
+                File.WriteAllBytes(path, image.EncodeToPNG());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(image);
+            }
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            Assert.That(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(texture, out string guid, out long id), Is.True);
+            var sources = new Dictionary<string, string>();
+            foreach (var name in new[] { "Login", "Shop" })
+            {
+                var panel = new GameObject(name + "Panel", typeof(RectTransform), typeof(UnityEngine.UI.RawImage));
+                try
+                {
+                    panel.GetComponent<UnityEngine.UI.RawImage>().texture = texture;
+                    var file = $"{assets}/{name}/{panel.name}.prefab";
+                    Assert.That(PrefabUtility.SaveAsPrefabAsset(panel, file), Is.Not.Null);
+                    sources.Add(AssetDatabase.AssetPathToGUID(file), file);
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(panel);
+                }
+            }
+
+            var draft = ResourceEntryEdits.Capture(_settings, sources.Keys);
+            var edit = new ResourceEntryEdits.Edit
+            {
+                TargetGroup = panels,
+                UseFilenameForNewEntries = true,
+                PreviewPacking = true
+            };
+            var preview = draft.Preview(edit);
+            Assert.That(preview.Errors, Is.Empty);
+            Assert.That(preview.Packing.Summary, Does.Contain("新增 2 份"));
+            Assert.That(draft.Apply(edit, preview), Is.EqualTo(2));
+            PrepareLocalPackingSettings();
+            var originals = sources.Values.Append(path).SelectMany(file => new[] { file, file + ".meta" })
+                .ToDictionary(file => file, ResourceDeliveryChecks.ReadArchiveHash);
+            foreach (string file in originals.Keys)
+            {
+                File.Copy(file, Path.Combine(evidence, Path.GetFileName(file)));
+            }
+            Assert.That(_settings.FindAssetEntry(guid, true), Is.Null);
+            var first = BuildPackingEvidence(evidence, "A",
+                new
+                {
+                    preview.Packing.Summary,
+                    guid,
+                    id,
+                    sources,
+                    originals
+                },
+                (locator, analysis) => VerifyPanels(locator, analysis, null));
+            var duplicate = first.Duplicates.Single(item => item.Guid == guid);
+            Assert.That(first.ExtractionIssue(duplicate), Is.Null);
+            Assert.That(duplicate.Path, Is.EqualTo(path));
+            Assert.That(duplicate.Bundles.Count, Is.EqualTo(2));
+            var part = duplicate.Objects.Single();
+            Assert.That(part.LocalId, Is.EqualTo(id));
+            Assert.That(part.ExtraBytes, Is.Positive);
+            foreach (var bundle in duplicate.Bundles)
+            {
+                var asset = bundle.Data.Files.SelectMany(file => file.OtherAssets)
+                    .Single(item => item.AssetGuid == guid);
+                Assert.That(asset.ObjectCount, Is.EqualTo(1));
+                Assert.That(part.ExtraBytes, Is.EqualTo(asset.SerializedSize + asset.StreamedSize));
+                var panel = bundle.Assets.Single(item => !item.Implicit);
+                Assert.That(sources[panel.Guid], Is.EqualTo(duplicate.Sources(bundle).Single().AssetPath));
+            }
+
+            var extraction = first.PrepareExtraction(_settings, new[] { duplicate });
+            var review = extraction.Review(shared);
+            Assert.That(review.Errors, Is.Empty);
+            Assert.That(review.Packing.Summary, Does.Contain("新增 1 份"));
+            Assert.That(shared.entries, Is.Empty);
+            Assert.That(extraction.Apply(), Is.EqualTo(1));
+            Assert.That(shared.GetAssetEntry(guid).address, Is.EqualTo(path));
+            Undo.PerformUndo();
+            Assert.That(_settings.FindAssetEntry(guid, true), Is.Null);
+            Undo.PerformRedo();
+            Assert.That(shared.GetAssetEntry(guid).address, Is.EqualTo(path));
+            SaveSettings();
+            var second = BuildPackingEvidence(evidence, "B",
+                new
+                {
+                    review.Packing.Summary,
+                    guid,
+                    id,
+                    sources,
+                    originals
+                },
+                (locator, analysis) =>
+                {
+                    var common = analysis.Bundles.Single(bundle => bundle.Data.Group.Guid == shared.Guid);
+                    Assert.That(common.Assets.Single(item => item.Guid == guid).Implicit, Is.False);
+                    Assert.That(analysis.Bundles.Count(bundle => bundle.Assets.Any(item => item.Guid == guid)),
+                        Is.EqualTo(1));
+                    Assert.That(analysis.Duplicates.Any(item => item.Guid == guid), Is.False);
+                    Assert.That(common.Dependents.Count, Is.EqualTo(2));
+                    VerifyPanels(locator, analysis, common);
+                });
+            Assert.That(second.Digest, Is.Not.EqualTo(first.Digest));
+            Assert.That(ResourceBuildLayoutReader.IsUnchanged(first.ReportPath, first.Digest), Is.True);
+            Assert.That(first.Duplicates.Single(item => item.Guid == guid), Is.SameAs(duplicate));
+            foreach (var (file, hash) in originals)
+            {
+                Assert.That(ResourceDeliveryChecks.ReadArchiveHash(file), Is.EqualTo(hash), file);
+            }
+            Undo.ClearUndo(shared);
+            Undo.ClearUndo(panels);
+
+            void VerifyPanels(IResourceLocator locator, ResourceBuildAnalysis analysis,
+                ResourceBuildAnalysis.Bundle common)
+            {
+                var entries = analysis.Bundles.Where(bundle => bundle.Data.Group.Guid == panels.Guid).ToArray();
+                Assert.That(entries.Length, Is.EqualTo(2));
+                AssertLocations(locator, path, typeof(Texture2D),
+                    common == null ? Array.Empty<string>() : new[] { path });
+
+                // 内容构建可重载导入对象。跨构建核对持久身份，同一次读取则必须共享同一个实例。
+                var current = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                Assert.That(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(current, out string currentGuid, out long currentId),
+                    Is.True);
+                Assert.That((currentGuid, currentId), Is.EqualTo((guid, id)));
+                foreach (var (sourceGuid, file) in sources)
+                {
+                    var panel = AssetDatabase.LoadAssetAtPath<GameObject>(file);
+                    Assert.That(panel.GetComponent<UnityEngine.UI.RawImage>().texture, Is.SameAs(current));
+                    Assert.That(AssetDatabase.AssetPathToGUID(file), Is.EqualTo(sourceGuid));
+                    var entry = entries.Single(bundle => bundle.Assets.Any(asset => asset.Guid == sourceGuid));
+                    var address = Path.GetFileNameWithoutExtension(file);
+                    AssertLocations(locator, address, typeof(GameObject), file);
+                    var dependencies = ReadLocations(locator, address, typeof(GameObject)).Single().Dependencies
+                        .Select(location => Path.GetFileName(location.InternalId)).ToArray();
+                    Assert.That(dependencies, Does.Contain(Path.GetFileName(entry.Data.Name)));
+                    if (common == null)
+                    {
+                        Assert.That(entry.Assets.Any(asset => asset.Implicit && asset.Guid == guid), Is.True);
+                    }
+                    else
+                    {
+                        Assert.That(entry.Dependencies, Does.Contain(common));
+                        Assert.That(dependencies, Does.Contain(Path.GetFileName(common.Data.Name)));
+                    }
+                }
+            }
+        }
+
+        [Test]
+        [Category(PackedContract)]
+        public void PackingPreviewMatchesRealFolderAndLabelPartitionsWithoutAssumingLabelOrder()
+        {
+            var together = Group("Together");
+            var separate = Group("Separate");
+            separate.GetSchema<BundledAssetGroupSchema>().BundleMode = PackingMode.PackSeparately;
+            var labels = Group("Labels");
+            labels.GetSchema<BundledAssetGroupSchema>().BundleMode = PackingMode.PackTogetherByLabel;
+            var ambiguous = Group("Ambiguous");
+            ambiguous.GetSchema<BundledAssetGroupSchema>().BundleMode = PackingMode.PackTogetherByLabel;
+            foreach (var label in new[] { "A", "C", "AB", "BC", "Tier", "Own" })
+            {
+                _settings.AddLabel(label);
+            }
+
+            var paths = new Dictionary<string, string>();
+            var previews = new Dictionary<string, string>();
+            Register(together, "one", "新增 1 份");
+            Register(together, "two", "合入已有包");
+            Register(separate, "left", "新增 1 份");
+            Register(separate, "right", "新增 1 份");
+            Register(labels, "empty1", "新增 1 份");
+            Register(labels, "empty2", "合入已有包");
+            Register(labels, "peer", "新增 1 份", "Tier");
+            string folder = AssetDatabase.CreateFolder(_root, "Folder");
+            var member = WriteText("Folder/Member", "inherited");
+            var owned = Add("Folder/Explicit", "exception", labels);
+            owned.SetLabel("Own", true);
+            paths.Add(owned.address, owned.AssetPath);
+            PreviewAndAdd(labels, folder, "chapter", "合入已有包", "Tier");
+            paths.Add("chapter/Member.txt", member);
+
+            // 首项由官方接口按 C、A 依次添加。另一项由工作台按 A、C 登记，保存后读取实际枚举顺序。
+            var reverse = Add("reverse", "reverse", ambiguous);
+            reverse.SetLabel("C", true);
+            reverse.SetLabel("A", true);
+            paths.Add(reverse.address, reverse.AssetPath);
+            Register(ambiguous, "forward", "顺序与拼接", "A", "C");
+            Register(ambiguous, "ab-c", "顺序与拼接", "AB", "C");
+            Register(ambiguous, "a-bc", "顺序与拼接", "A", "BC");
+            PrepareLocalPackingSettings();
+            var orders = ambiguous.entries.ToDictionary(entry => entry.address, entry => entry.labels.ToArray());
+            Assert.That(orders["reverse"], Is.EquivalentTo(orders["forward"]));
+            Assert.That(orders["ab-c"], Is.EquivalentTo(new[] { "AB", "C" }));
+            Assert.That(orders["a-bc"], Is.EquivalentTo(new[] { "A", "BC" }));
+            Assert.That(string.Concat(orders["ab-c"]), Is.EqualTo(string.Concat(orders["a-bc"])));
+
+            BuildPackingEvidence(NewPackingEvidence(), "Labels", new
+            {
+                previews,
+                paths,
+                orders
+            }, (locator, analysis) =>
+            {
+                var membership = paths.ToDictionary(pair => pair.Key, pair => analysis.Bundles.Single(bundle =>
+                    bundle.Assets.Any(asset => !asset.Implicit && asset.Path == pair.Value)));
+                foreach (var (key, file) in paths)
+                {
+                    AssertLocations(locator, key, typeof(TextAsset), file);
+                    var bundles = ReadLocations(locator, key, typeof(TextAsset)).Single().Dependencies
+                        .Select(location => Path.GetFileName(location.InternalId));
+                    Assert.That(bundles, Does.Contain(Path.GetFileName(membership[key].Data.Name)), key);
+                }
+                AssertLocations(locator, "Tier", typeof(TextAsset), paths["peer"], member);
+                AssertLocations(locator, "Own", typeof(TextAsset), owned.AssetPath);
+                AssertLocations(locator, "A", typeof(TextAsset), paths["reverse"], paths["forward"], paths["a-bc"]);
+                AssertLocations(locator, "C", typeof(TextAsset), paths["reverse"], paths["forward"], paths["ab-c"]);
+                Assert.That(membership["one"], Is.SameAs(membership["two"]));
+                Assert.That(membership["left"], Is.Not.SameAs(membership["right"]));
+                Assert.That(membership["empty1"], Is.SameAs(membership["empty2"]));
+                Assert.That(membership["peer"], Is.SameAs(membership["chapter/Member.txt"]));
+                var units = new[] { membership["empty1"], membership["peer"], membership["exception"] };
+                Assert.That(units.Distinct().Count(), Is.EqualTo(3));
+                Assert.That(membership["ab-c"], Is.SameAs(membership["a-bc"]));
+                Assert.That(membership["forward"], Is.Not.SameAs(membership["ab-c"]));
+                Assert.That(membership["forward"] == membership["reverse"],
+                    Is.EqualTo(orders["forward"].SequenceEqual(orders["reverse"])));
+            });
+            foreach (var group in new[] { together, separate, labels, ambiguous })
+            {
+                Undo.ClearUndo(group);
+            }
+
+            void Register(AddressableAssetGroup group, string address, string expected, params string[] tags)
+            {
+                var file = WriteText(address, address);
+                paths.Add(address, file);
+                PreviewAndAdd(group, AssetDatabase.AssetPathToGUID(file), address, expected, tags);
+            }
+
+            void PreviewAndAdd(AddressableAssetGroup group, string guid, string address, string expected,
+                params string[] tags)
+            {
+                var draft = ResourceEntryEdits.Capture(_settings, new[] { guid });
+                var edit = new ResourceEntryEdits.Edit
+                {
+                    TargetGroup = group,
+                    PreviewPacking = true,
+                    AddLabels = tags,
+                    Addresses = new Dictionary<string, string> { [guid] = address }
+                };
+                var preview = draft.Preview(edit);
+                Assert.That(preview.Errors, Is.Empty);
+                Assert.That(preview.Packing.Summary, Does.Contain(expected), address);
+                previews.Add(address, preview.Packing.Summary);
+                Assert.That(draft.Apply(edit, preview), Is.EqualTo(1));
+            }
+        }
+
+        private void PrepareLocalPackingSettings()
+        {
+            _settings.profileSettings.SetValue(_settings.activeProfileId, AddressableAssetSettings.kRemoteLoadPath,
+                AddressableAssetProfileSettings.undefinedEntryValue);
+            SaveSettings();
+        }
+
+        private static string NewPackingEvidence()
+        {
+            var output = Environment.GetEnvironmentVariable("YL_TEST_OUTPUT_ROOT");
+            Assert.That(File.Exists(".yl-owner.json") && Directory.Exists(output) &&
+                File.Exists(Path.Combine(output, ".yl-owner.json")), Is.True, "Use an isolated YL test run.");
+            var directory = Path.Combine(output, "Packing-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Assert.That(Directory.Exists(directory), Is.False);
+            return Directory.CreateDirectory(directory).FullName;
+        }
+
+        private ResourceBuildAnalysis BuildPackingEvidence(string root, string stage, object preview,
+            Action<IResourceLocator, ResourceBuildAnalysis> verify)
+        {
+            string folder = Path.Combine(root, stage);
+            Assert.That(Directory.Exists(folder), Is.False);
+            Directory.CreateDirectory(folder);
+            var generate = ProjectConfigData.GenerateBuildLayout;
+            string[] before = null;
+            ResourceBuildAnalysis analysis = null;
+            try
+            {
+                ProjectConfigData.GenerateBuildLayout = true;
+                // 两版报告都按秒命名。上一构建即使已移除列表记录，原文件也必须保留。
+                Thread.Sleep(1050 - DateTime.Now.Millisecond);
+                before = ResourceBuildLayoutReader.CaptureReports();
+                var report = ResourceEditorOperations.BuildContent(_settings, Path.Combine(folder, "state.bin"));
+                analysis = ResourceBuildLayoutReader.Associate(_settings, report, before, out var reason);
+                Assert.That(analysis, Is.Not.Null, reason);
+                Assert.That(analysis.IsLinked, Is.True);
+                var layout = analysis.Layout;
+                var runtime = JsonUtility.FromJson<ResourceManagerRuntimeData>(
+                    File.ReadAllText(report.Result.OutputPath));
+                var catalog = Path.Combine(Path.GetDirectoryName(report.Result.OutputPath),
+                    Path.GetFileName(runtime.CatalogLocations.Single().InternalId));
+                // 只归档本夹具新建的默认本地配置。不能把外部改动注入的自定义 Profile 值写入回执。
+                var defaults = new[]
+                {
+                    "[UnityEditor.EditorUserBuildSettings.activeBuildTarget]",
+                    AddressableAssetSettings.kLocalBuildPathValue,
+                    AddressableAssetSettings.kLocalLoadPathValue,
+                    AddressableAssetSettings.kRemoteBuildPathValue,
+                    AddressableAssetProfileSettings.undefinedEntryValue
+                };
+                Assert.That(!layout.AddressablesEditorSettings.BuildRemoteCatalog &&
+                    layout.AddressablesEditorSettings.ActiveProfile.Values.All(pair => defaults.Contains(pair.Value)),
+                    Is.True, "Only the local fixture can be archived.");
+                var archivedLayout = Path.Combine(folder, "layout.json");
+                File.Copy(analysis.ReportPath, archivedLayout);
+                Assert.That(ResourceBuildLayoutReader.IsUnchanged(archivedLayout, analysis.Digest), Is.True);
+                File.Copy(catalog, Path.Combine(folder, Path.GetFileName(catalog)));
+                File.Copy(report.Result.OutputPath, Path.Combine(folder, "settings.json"));
+
+                foreach (var output in report.Result.AssetBundleBuildResults)
+                {
+                    var bundle = analysis.Bundles.Single(item => item.Data.InternalName == output.InternalBundleName &&
+                        item.Data.Group.Guid == output.SourceAssetGroup.Guid);
+                    var destination = Path.Combine(folder, Path.GetFileName(output.FilePath));
+                    File.Copy(output.FilePath, destination);
+                    Assert.That(bundle.Size, Is.EqualTo((ulong)new FileInfo(destination).Length));
+                    Assert.That(bundle.Size, Is.Positive);
+                }
+                WithPackedLocator(report.Result, locator => verify(locator, analysis));
+
+                var receipt = new
+                {
+                    stage,
+                    layout.UnityVersion,
+                    layout.PackageVersion,
+                    layout.BuildResultHash,
+                    layout.BuildScript,
+                    report.SettingsGuid,
+                    report.ProfileId,
+                    layoutSha256 = analysis.Digest,
+                    stateSha256 = ResourceDeliveryChecks.ReadArchiveHash(report.ContentStatePath),
+                    catalogSha256 = ResourceDeliveryChecks.ReadArchiveHash(catalog),
+                    preview,
+                    totalBytes = analysis.Bundles.Sum(bundle => (long)bundle.Size.Value),
+                    bundles = analysis.Bundles.Select(bundle => new
+                    {
+                        bundle.Data.Name,
+                        bundle.GroupName,
+                        bundle.Data.Group.PackingMode,
+                        bundle.Size,
+                        bundle.Data.Compression,
+                        dependencies = bundle.Dependencies.Select(item => item.Data.Name),
+                        assets = bundle.Assets.Select(item => new { item.Guid, item.Path, item.Implicit })
+                    }),
+                    duplicates = analysis.Duplicates.Select(item => new
+                    {
+                        item.Guid,
+                        item.Path,
+                        item.ExtraBytes,
+                        sources = item.Bundles.SelectMany(item.Sources).Select(asset => asset.AssetPath),
+                        objects = item.Objects.Select(part =>
+                            new
+                            {
+                                part.LocalId,
+                                part.SerializedSize,
+                                part.StreamedSize,
+                                part.ExtraBytes
+                            })
+                    })
+                };
+                using var stream = File.Open(Path.Combine(folder, "summary.json"), FileMode.CreateNew, FileAccess.Write);
+                using var writer = new StreamWriter(stream);
+                writer.Write(Newtonsoft.Json.JsonConvert.SerializeObject(receipt, Newtonsoft.Json.Formatting.Indented));
+                return analysis;
+            }
+            finally
+            {
+                ProjectConfigData.GenerateBuildLayout = generate;
+                RemoveLinkedReport(before, analysis);
+            }
         }
 
         private AddressablesPlayerBuildResult BuildOfficialOracle()

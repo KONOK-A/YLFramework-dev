@@ -244,7 +244,7 @@ namespace YLFramework.Editor.Resource
             return ResourceActiveProfiles.Read(settings).ActiveName;
         }
 
-        private static string BuildTargetName(BuildTarget target) => target switch
+        internal static string BuildTargetName(BuildTarget target) => target switch
         {
             BuildTarget.StandaloneWindows64 => "Windows x64",
             BuildTarget.StandaloneWindows => "Windows",
@@ -354,8 +354,8 @@ namespace YLFramework.Editor.Resource
             if (isFallback)
             {
                 var message = group
-                    ? "请在可写标准分组的详情中选择“设为默认分组”，然后重新检查构建条件。"
-                    : "没有可用的默认分组。请新建可写标准分组，再在详情中选择“设为默认分组”。";
+                    ? "在可写标准分组的详情中点“设为默认分组”，再重新检查。"
+                    : "请新建可写标准分组，再在详情中点“设为默认分组”。";
                 Feedback(message, HelpBoxMessageType.Warning);
             }
         }

@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
 using UnityEditor;
-using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.UIElements;
@@ -15,6 +14,54 @@ namespace YLFramework.Editor.Resource
         private void ShowOverview()
         {
             var panel = NewPage();
+            if (settings)
+            {
+                AddOverviewMetrics(panel);
+            }
+
+            var settingsCard = Card(panel, "workbench-overview-settings", "Addressables 设置");
+            var projectDefault = settings ? null : ExistingSettings();
+            bool needsSetup = !settings && !projectDefault;
+            if (needsSetup)
+            {
+                AddCopy(settingsCard, "选择已有设置，或打开分组窗口创建。");
+            }
+            var picker = new ObjectField("当前设置")
+            {
+                name = "workbench-settings",
+                objectType = typeof(AddressableAssetSettings),
+                allowSceneObjects = false
+            };
+            picker.AddToClassList("yl-form-field");
+            if (needsSetup)
+            {
+                picker.AddToClassList("yl-form-next");
+            }
+            picker.SetValueWithoutNotify(settings);
+            picker.RegisterValueChangedCallback(evt => Configure(evt.newValue as AddressableAssetSettings));
+            settingsCard.Add(picker);
+            if (projectDefault)
+            {
+                var useDefault = AddButton(ActionRow(settingsCard), "使用工程默认设置",
+                    () => OpenForSelection(ExistingSettings()), "yl-primary");
+                useDefault.name = "workbench-use-default-settings";
+                useDefault.tooltip = AssetDatabase.GetAssetPath(projectDefault);
+            }
+
+            var tools = Card(panel, "workbench-official-tools", "官方工具");
+            var row = ActionRow(tools);
+            AddButton(row, "打开分组", () => OpenOfficial("Groups"), needsSetup ? "yl-primary" : "yl-secondary");
+            AddButton(row, "打开 Profiles", () => OpenOfficial("Profiles"), "yl-secondary");
+            AddButton(row, "打开分析", () => OpenOfficial("Analyze"), "yl-secondary");
+#if YL_ADDRESSABLES_5
+            AddButton(row, "打开构建报告", () => OpenOfficial("Report"), "yl-secondary");
+#else
+            AddButton(row, "打开构建报告", () => OpenOfficial("Addressables Report"), "yl-secondary");
+#endif
+        }
+
+        private void AddOverviewMetrics(VisualElement panel)
+        {
             var grid = new VisualElement { name = "workbench-kpi-grid" };
             grid.AddToClassList("yl-kpi-grid");
             grid.RegisterCallback<GeometryChangedEvent>(evt =>
@@ -23,61 +70,25 @@ namespace YLFramework.Editor.Resource
 
             var profile = ReadProfileName();
             var target = EditorUserBuildSettings.activeBuildTarget;
-            var groups = settings ? settings.groups.Where(group => group).ToArray() : Array.Empty<AddressableAssetGroup>();
+            var groups = settings.groups.Where(group => group).ToArray();
             var entryCount = groups.Sum(group => group.entries.Count);
             AddMetric(grid, "当前 Profile", string.IsNullOrEmpty(profile) ? "未配置" : profile);
             var targetMetric = AddMetric(grid, "构建目标", BuildTargetName(target));
             targetMetric.AddToClassList("yl-kpi-compact-row-end");
-            var authoringMetric = AddMetric(grid, "资源编排", settings ? $"{groups.Length} 分组 · {entryCount} 条目" : "未配置",
+            var authoringMetric = AddMetric(grid, "资源编排", $"{groups.Length} 分组 · {entryCount} 条目",
                 () => Navigate(Page.Authoring));
             authoringMetric.name = "workbench-authoring-metric";
 
             var startupPolicy = AddMetric(grid, "启动更新检查",
-                settings ? (settings.DisableCatalogUpdateOnStartup ? "手动检查" : "自动检查") : "未配置",
+                settings.DisableCatalogUpdateOnStartup ? "手动检查" : "自动检查",
                 () => Navigate(Page.Delivery));
             startupPolicy.name = "workbench-startup-policy";
             startupPolicy.AddToClassList("yl-kpi-row-end");
             startupPolicy.tooltip = "查看构建与交付中的启动更新配置";
             var policyValue = startupPolicy.Q<Label>(className: "yl-kpi-value");
             policyValue.AddToClassList("yl-kpi-status");
-            policyValue.AddToClassList(!settings ? "yl-kpi-status-neutral" :
-                settings.DisableCatalogUpdateOnStartup ? "yl-kpi-status-success" : "yl-kpi-status-warning");
-
-            var settingsCard = Card(panel, "workbench-overview-settings", "Addressables Settings");
-            AddCopy(settingsCard, settings
-                ? "选择要浏览的配置，或检查当前配置的地址及标签是否有效。"
-                : "请先在官方 Groups 窗口创建资源设置，再将资产加入分组。");
-            var picker = new ObjectField("当前设置")
-            {
-                name = "workbench-settings",
-                objectType = typeof(AddressableAssetSettings),
-                allowSceneObjects = false
-            };
-            picker.AddToClassList("yl-form-field");
-            picker.AddToClassList("yl-form-next");
-            picker.SetValueWithoutNotify(settings);
-            picker.RegisterValueChangedCallback(evt => Configure(evt.newValue as AddressableAssetSettings));
-            settingsCard.Add(picker);
-            var settingsActions = ActionRow(settingsCard);
-            if (settings)
-            {
-                AddButton(settingsActions, "检查配置", ValidateSettings, "yl-primary");
-            }
-            else if (AddressableAssetSettingsDefaultObject.SettingsExists)
-            {
-                AddButton(settingsActions, "使用工程默认设置", () => OpenForSelection(ExistingSettings()), "yl-primary");
-            }
-
-            var tools = Card(panel, "workbench-official-tools", "官方工具快捷入口");
-            var row = ActionRow(tools);
-            AddButton(row, "打开分组", () => OpenOfficial("Groups"), settings ? "yl-secondary" : "yl-primary");
-            AddButton(row, "打开 Profiles", () => OpenOfficial("Profiles"), "yl-secondary");
-            AddButton(row, "打开分析", () => OpenOfficial("Analyze"), "yl-secondary");
-#if YL_ADDRESSABLES_5
-            AddButton(row, "打开构建报告", () => OpenOfficial("Report"), "yl-secondary");
-#else
-            AddButton(row, "打开构建报告", () => OpenOfficial("Addressables Report"), "yl-secondary");
-#endif
+            policyValue.AddToClassList(settings.DisableCatalogUpdateOnStartup
+                ? "yl-kpi-status-success" : "yl-kpi-status-warning");
         }
 
         private static VisualElement AddMetric(VisualElement parent, string caption, string value, Action activate = null)
@@ -107,17 +118,35 @@ namespace YLFramework.Editor.Resource
 
         private void ValidateSettings() => Run(() =>
         {
-            _issues = ResourceAddressablesAuthoring.Inspect(settings, validateStartup: true).Issues;
-            _authoring?.CloseDrawer();
-            _isValidationStale = false;
-            _isResultOpen = true;
+            var check = ResourceEditorOperations.InspectConfiguration(settings);
+            if (_delivery == null)
+            {
+                SetConfigurationResult(check);
+            }
+            else
+            {
+                _delivery.RefreshFromValidation(check);
+            }
             _feedback.style.display = DisplayStyle.None;
+            OpenProblems();
+        });
+
+        private void SetConfigurationResult(ResourceEditorOperations.BuildCheck check)
+        {
+            _configurationCheck = check;
+            _isValidationStale = false;
             _issueList.Clear();
             _issueList.scrollOffset = Vector2.zero;
-            AppendIssues(0);
+            ShowProblems();
+        }
+
+        private void OpenProblems()
+        {
+            _authoring?.CloseDrawer();
+            _isResultOpen = true;
             ShowProblems();
             FocusProblems();
-        });
+        }
 
         private void CloseProblems()
         {
@@ -140,10 +169,14 @@ namespace YLFramework.Editor.Resource
             var focused = _issueList.focusController?.focusedElement as VisualElement;
             bool wasInspectingIssue = focused != null && _issueList.Contains(focused);
             UpdateValidationStatus();
-            _problems.style.display = _isResultOpen && _issues != null ? DisplayStyle.Flex : DisplayStyle.None;
+            _problems.style.display = _isResultOpen && _configurationCheck != null ? DisplayStyle.Flex : DisplayStyle.None;
             _problems.Q<Button>("workbench-result-recheck").style.display = _isValidationStale ? DisplayStyle.Flex : DisplayStyle.None;
             // 配置变化后，原位置可能已对应其他条目。保留过期提示，重新检查前隐藏旧的定位入口。
-            var showList = !_isValidationStale && _issues?.Count > 0;
+            var showList = !_isValidationStale && _configurationCheck?.Issues.Count > 0;
+            if (_isResultOpen && showList && _issueList.childCount == 0)
+            {
+                AppendIssues(0);
+            }
             _issueList.style.display = showList ? DisplayStyle.Flex : DisplayStyle.None;
             if (_isResultOpen && _isValidationStale && wasInspectingIssue)
             {
@@ -176,10 +209,11 @@ namespace YLFramework.Editor.Resource
 
         private void AppendIssues(int offset)
         {
-            int end = Math.Min(offset + IssuePageSize, _issues.Count);
+            var issues = _configurationCheck.Issues;
+            int end = Math.Min(offset + IssuePageSize, issues.Count);
             for (int i = offset; i < end; i++)
             {
-                var issue = _issues[i];
+                var issue = issues[i];
                 var row = new Foldout
                 {
                     name = "workbench-issue",
@@ -208,9 +242,9 @@ namespace YLFramework.Editor.Resource
                 _issueList.Add(row);
             }
 
-            if (end < _issues.Count)
+            if (end < issues.Count)
             {
-                var more = AddButton(_issueList, $"再显示问题（剩余 {_issues.Count - end}）", null, "yl-secondary");
+                var more = AddButton(_issueList, $"再显示问题（剩余 {issues.Count - end}）", null, "yl-secondary");
                 more.clicked += () =>
                 {
                     int next = _issueList.childCount - 1;
@@ -273,14 +307,14 @@ namespace YLFramework.Editor.Resource
             if (_isValidationStale)
             {
                 state = "yl-status-warning";
-                summary = "检查结果已过期，配置已变更，请重新检查";
+                summary = "配置已变更，原结果已过期";
                 status = "已过期";
                 icon = "console.warnicon.sml";
             }
-            else if (_issues != null)
+            else if (_configurationCheck != null)
             {
-                var errorCount = _issues.Count(issue => issue.IsError);
-                var warningCount = _issues.Count - errorCount;
+                var errorCount = _configurationCheck.Issues.Count(issue => issue.IsError);
+                var warningCount = _configurationCheck.Issues.Count - errorCount;
                 if (errorCount > 0)
                 {
                     state = "yl-status-error";
@@ -313,12 +347,11 @@ namespace YLFramework.Editor.Resource
             _validationDot.EnableInClassList("yl-status-error", state == "yl-status-error");
             _validationDot.EnableInClassList("yl-status-warning", state == "yl-status-warning");
             _validationDot.EnableInClassList("yl-status-success", state == "yl-status-success");
-            _validate.tooltip = "检查分组、地址与发布键，查看冲突并定位到对应资源。";
+            _validate.tooltip = "检查分组、地址与发布键，定位冲突。";
             _validationStatus.text = status;
-            var actionHint = _isResultOpen ? "收起检查结果" : "查看上次检查结果";
-            _validationStatus.tooltip = _issues == null ? null :
-                _isValidationStale ? actionHint + "\n配置已变更，请重新检查。" : actionHint;
-            _validationStatus.SetEnabled(_issues != null);
+            _validationStatus.tooltip = _configurationCheck == null ? null :
+                _isResultOpen ? "收起检查结果" : "查看上次检查结果";
+            _validationStatus.SetEnabled(_configurationCheck != null);
             _validationStatus.EnableInClassList("yl-validation-open", _isResultOpen);
             _problems.Q<Label>("workbench-result-message").text = summary;
             _problems.Q<Image>("workbench-result-icon").image = icon == null ? null : EditorGUIUtility.IconContent(icon).image;

@@ -11,10 +11,6 @@ namespace YLFramework.Editor.Resource
     {
         private void UpdateTableColumns(float width)
         {
-            if (!(width > 0))
-            {
-                return;
-            }
             bool isCompact = width < CompactTableWidth;
             if (isCompact == _wideSecondaryColumns.HasValue)
             {
@@ -300,8 +296,8 @@ namespace YLFramework.Editor.Resource
             var sort = _table.sortedColumns.FirstOrDefault();
             if (sort != null)
             {
-                ResourceWorkbenchQuery.Sort(_rows, sort.column?.name ?? sort.columnName,
-                    sort.direction == SortDirection.Descending);
+                _query.Sort(_rows, sort.column?.name ?? sort.columnName,
+                    sort.direction == SortDirection.Descending, keepSources: _filter.Length != 0);
             }
 
             var focused = Root.focusController?.focusedElement as VisualElement;
@@ -324,6 +320,7 @@ namespace YLFramework.Editor.Resource
             _missingAssets.EnableInClassList("yl-group-button-active", _isMissingFilterActive);
             _missingCount.text = _query.CountMissingAssets(_activeGroup).ToString();
             RefreshEmpty();
+            RefreshFilterChips();
             if (_rows.Count == 0 && (hadTableFocus || hadEmptyFocus))
             {
                 (_empty.Q<Button>() as VisualElement ?? _empty).Focus();
@@ -333,7 +330,6 @@ namespace YLFramework.Editor.Resource
             {
                 GetTableFocusTarget().Focus();
             }
-            RefreshFilterChips();
             RefreshDetails();
         }
 
@@ -356,19 +352,18 @@ namespace YLFramework.Editor.Resource
             {
                 if (_isMissingFilterActive && _filter.Length == 0 && !_label.HasValue)
                 {
-                    AddEmptyContent(_empty, "Search Icon", "当前范围没有丢失资产", "可清除筛选查看其他条目。");
+                    AddEmptyContent(_empty, "Search Icon", "当前范围没有丢失资产");
                 }
                 else
                 {
-                    AddEmptyContent(_empty, "Search Icon", "未找到匹配条目", "试试其他地址、路径、标签或 GUID。");
+                    AddEmptyContent(_empty, "Search Icon", "未找到匹配条目");
                 }
-                _empty.Add(Button("清除全部筛选", "yl-secondary", ClearAllFilters));
             }
             else if (_activeGroup)
             {
                 bool canEdit = _query.Groups.Any(group => group.Asset == _activeGroup && group.CanEdit);
                 AddEmptyContent(_empty, "Folder Icon", "分组中还没有资源",
-                    canEdit ? "将资产拖到这里，或打开添加资产对话框。" : "此分组不可写入。");
+                    canEdit ? "拖入资产或文件夹" : "此分组不可写入。");
                 if (canEdit)
                 {
                     AddEmptyAction();
@@ -376,8 +371,7 @@ namespace YLFramework.Editor.Resource
             }
             else
             {
-                AddEmptyContent(_empty, "Folder Icon", "还没有资源条目",
-                    "将资产拖到这里，或打开添加资产对话框。");
+                AddEmptyContent(_empty, "Folder Icon", "还没有资源条目", "拖入资产或文件夹");
                 AddEmptyAction();
             }
         }
@@ -390,7 +384,7 @@ namespace YLFramework.Editor.Resource
             _empty.Add(add);
         }
 
-        private static void AddEmptyContent(VisualElement target, string iconName, string title, string copy)
+        private static void AddEmptyContent(VisualElement target, string iconName, string title, string copy = null)
         {
             target.AddToClassList("yl-empty-card");
             target.Add(Styled(new Image
@@ -399,12 +393,24 @@ namespace YLFramework.Editor.Resource
                 pickingMode = PickingMode.Ignore
             }, "yl-empty-icon"));
             target.Add(Styled(LiteralLabel(title), "yl-empty-title"));
-            target.Add(Styled(LiteralLabel(copy), "yl-empty-copy"));
+            if (copy != null)
+            {
+                target.Add(Styled(LiteralLabel(copy), "yl-empty-copy"));
+            }
         }
 
         private void ToggleFolder(ResourceWorkbenchQuery.Row row)
         {
             var key = (row.Group.Asset, row.AssetGuid);
+            if (_filter.Length != 0)
+            {
+                if (CanExpand(row.Group.Asset))
+                {
+                    _expanded.Add(key);
+                    FocusEntry(row.Group.Guid, row.AssetGuid);
+                }
+                return;
+            }
             if (!_expanded.Remove(key))
             {
                 if (!CanExpand(row.Group.Asset))

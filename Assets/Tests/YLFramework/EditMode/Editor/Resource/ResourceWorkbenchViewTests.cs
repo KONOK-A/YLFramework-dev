@@ -20,6 +20,7 @@ using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using YLFramework.Resource;
 using Object = UnityEngine.Object;
+using static YLFramework.Tests.Resource.ResourceWorkbenchDeliveryTests;
 
 namespace YLFramework.Tests.Resource
 {
@@ -96,6 +97,12 @@ namespace YLFramework.Tests.Resource
                 Assert.That(window.titleContent.text, Is.EqualTo("YL 资源工作台"));
                 yield return WaitFor(() => window.rootVisualElement.Q("workbench-shell") != null);
                 AssertImportedView(window);
+                var overview = window.rootVisualElement.Q("workbench-overview-settings");
+                Assert.That(overview.Q<Label>(className: "yl-card-copy").text, Does.Contain("创建"));
+                Assert.That(overview.Q("workbench-use-default-settings"), Is.Null);
+                Assert.That(window.rootVisualElement.Q("workbench-kpi-grid"), Is.Null);
+                Assert.That(window.rootVisualElement.Q("workbench-official-tools").Query<Button>().ToList()
+                    .Single(button => button.text == "打开分组").ClassListContains("yl-primary"), Is.True);
                 using (var serialized = new SerializedObject(window))
                 {
                     Assert.That(serialized.FindProperty("settings").objectReferenceValue, Is.Null);
@@ -307,6 +314,15 @@ namespace YLFramework.Tests.Resource
                 CheckAndDismissValidationBar(windowRoot, "yl-status-success", "配置检查通过", false);
                 Assert.That(ReadTooltip(validationStatus), Is.EqualTo("查看上次检查结果"));
                 Submit(validationStatus);
+                settings.SetDirty(AddressableAssetSettings.ModificationEvent.BatchModification, null, true, false);
+                var recheck = result.Q<Button>("workbench-result-recheck");
+                yield return WaitFor(() => recheck.style.display.value == DisplayStyle.Flex);
+                Assert.That(validationStatus.text, Is.EqualTo("已过期"));
+                Assert.That(result.Q<Label>("workbench-result-message").text, Is.EqualTo("配置已变更，原结果已过期"));
+                Assert.That(result.Q("workbench-issue-list").style.display.value, Is.EqualTo(DisplayStyle.None));
+                Submit(recheck);
+                CheckAndDismissValidationBar(windowRoot, "yl-status-success", "配置检查通过", false);
+                Submit(validationStatus);
                 yield return WaitFor(() => HasFocusWithin(result));
                 SendWindowKey(window, KeyCode.Escape, '\0');
                 Assert.That(result.style.display.value, Is.EqualTo(DisplayStyle.None));
@@ -369,6 +385,10 @@ namespace YLFramework.Tests.Resource
                 Assert.That(detailTitle.resolvedStyle.whiteSpace, Is.EqualTo(WhiteSpace.Normal));
                 Assert.That(detailTitle.contentRect.height, Is.GreaterThan(1.5f * detailTitle.resolvedStyle.fontSize));
                 var paths = windowRoot.Q("group-policy-paths");
+                var pathDetails = paths.GetFirstAncestorOfType<Foldout>();
+                Assert.That(pathDetails.value, Is.False);
+                pathDetails.value = true;
+                yield return WaitFor(() => paths.layout.height > 0 && paths.resolvedStyle.paddingLeft > 0);
                 var policyBounds = paths.GetFirstAncestorOfType<ScrollView>().contentContainer[0].worldBound;
                 Assert.That(paths.resolvedStyle.paddingLeft, Is.GreaterThan(0));
                 var pathTitle = paths.Q<Label>("group-policy-build-path-title");
@@ -494,6 +514,9 @@ namespace YLFramework.Tests.Resource
                 Assert.That(cards.Max(card => card.layout.width) - cards.Min(card => card.layout.width), Is.LessThan(2));
                 var settingsCard = windowRoot.Q("workbench-overview-settings");
                 Assert.That(settingsCard, Is.Not.Null);
+                Assert.That(settingsCard.Q(className: "yl-card-copy"), Is.Null);
+                Assert.That(windowRoot.Query<Button>().ToList().Single(button => button.text == "检查配置"),
+                    Is.SameAs(windowRoot.Q<Button>("workbench-validate")));
                 var profileChip = windowRoot.Q("workbench-active-profile");
                 var modeChip = windowRoot.Q("resource-play-mode");
                 var check = windowRoot.Q("workbench-validate");
@@ -505,6 +528,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(cards[3].worldBound.xMax, Is.EqualTo(settingsCard.worldBound.xMax).Within(1f / EditorGUIUtility.pixelsPerPoint));
                 windowRoot.style.width = 600;
                 yield return WaitFor(() => cards[2].worldBound.yMin > cards[0].worldBound.yMin);
+                Assert.That(cards[0].layout.height, Is.LessThan(90));
                 foreach (var endCard in new[] { cards[1], cards[3] })
                 {
                     Assert.That(endCard.worldBound.xMax, Is.EqualTo(settingsCard.worldBound.xMax).Within(1f / EditorGUIUtility.pixelsPerPoint));
@@ -575,16 +599,9 @@ namespace YLFramework.Tests.Resource
                 Assert.That(searchElement.worldBound.yMax, Is.LessThanOrEqualTo(narrowActions.worldBound.yMin));
                 Assert.That(issueActions.worldBound.yMin, Is.GreaterThanOrEqualTo(issueDetail.worldBound.yMax));
                 Assert.That(issueActions.worldBound.xMax, Is.LessThanOrEqualTo(issue.worldBound.xMax + 1));
-                var clipboard = EditorGUIUtility.systemCopyBuffer;
-                try
-                {
-                    Submit(issue.Q<Button>("workbench-issue-copy"));
-                    Assert.That(EditorGUIUtility.systemCopyBuffer, Does.Contain(issueDetail.text));
-                }
-                finally
-                {
-                    EditorGUIUtility.systemCopyBuffer = clipboard;
-                }
+                var issueTitle = issue.text.Substring("提示 · ".Length);
+                yield return AssertClipboardCopy(issueTitle + "\n" + issueDetail.text,
+                    () => Submit(issue.Q<Button>("workbench-issue-copy")));
                 CheckAndDismissValidationBar(windowRoot, "yl-status-warning", "提示", true);
                 Submit(windowRoot.Q<Button>("workbench-toggle-groups"));
                 yield return WaitFor(() => windowRoot.Q("workbench-groups").parent.resolvedStyle.display == DisplayStyle.None);
@@ -676,6 +693,27 @@ namespace YLFramework.Tests.Resource
                     BindingFlags.NonPublic | BindingFlags.Static);
                 Assert.That(validate, Is.Not.Null);
                 var search = (INotifyValueChanged<string>)visual.Q("workbench-search");
+                var childGuid = AssetDatabase.AssetPathToGUID(childPath);
+                search.value = "CHILD";
+                yield return WaitFor(() => table.itemsSource.Cast<ResourceWorkbenchQuery.Row>()
+                    .Any(row => row.AssetGuid == childGuid));
+                var found = table.itemsSource.Cast<ResourceWorkbenchQuery.Row>().ToArray();
+                Assert.That(found.Select(row => row.AssetGuid), Is.EqualTo(new[] { folderGuid, childGuid }));
+                Assert.That(found[1].CanEdit, Is.False);
+                Assert.That(visual.Q<Label>("workbench-entry-count").text, Is.EqualTo("筛选命中 1 项"));
+                search.value = "";
+                yield return WaitFor(() => table.itemsSource.Cast<ResourceWorkbenchQuery.Row>()
+                    .Any(row => row.AssetGuid == prefabGuid));
+                Assert.That(table.itemsSource.Cast<ResourceWorkbenchQuery.Row>().Select(row => row.AssetGuid),
+                    Is.EquivalentTo(new[] { folderGuid, prefabGuid }));
+                search.value = "child.txt";
+                yield return WaitFor(() => table.itemsSource.Cast<ResourceWorkbenchQuery.Row>()
+                    .Any(row => row.IsInherited));
+                table.SetSelection(0);
+                Submit(visual.Query<Button>().ToList().Single(button => button.text == "查看全部成员"));
+                Assert.That(search.value, Is.Empty);
+                Assert.That(table.itemsSource.Cast<ResourceWorkbenchQuery.Row>().Select(row => row.AssetGuid),
+                    Is.EquivalentTo(new[] { folderGuid, childGuid, prefabGuid }));
                 search.value = "previous filter";
 
                 Selection.activeObject = prefab;
@@ -892,7 +930,8 @@ namespace YLFramework.Tests.Resource
                 string folderGuid = AssetDatabase.AssetPathToGUID(root + "/Folder");
                 var folder = settings.CreateOrMoveEntry(folderGuid, group);
                 folder.SetAddress("workbench-test/folder");
-                string childPath = root + "/Folder/child.txt";
+                Assert.That(AssetDatabase.CreateFolder(root + "/Folder", "Icons"), Is.Not.Empty);
+                string childPath = root + "/Folder/Icons/child.txt";
                 File.WriteAllText(childPath, "inherited");
                 AssetDatabase.ImportAsset(childPath, ImportAssetOptions.ForceSynchronousImport);
                 string childGuid = AssetDatabase.AssetPathToGUID(childPath);
@@ -900,16 +939,26 @@ namespace YLFramework.Tests.Resource
                 var ownedQuery = new ResourceWorkbenchQuery(settings);
                 Assert.That(ownedQuery.FindSourceFolder(group, childGuid)?.AssetGuid, Is.EqualTo(folderGuid));
                 var closed = Array.Empty<(AddressableAssetGroup Group, string Guid)>();
-                Assert.That(ownedQuery.FindRows(group, "child", null, closed), Is.Empty);
-                foreach (var exact in new[] { childPath, childGuid.ToUpperInvariant() })
+                var terms = new[]
                 {
-                    var matches = ownedQuery.FindRows(group, exact, null, closed);
+                    "child", "CHILD.txt", "Icons/child", root + "/Folder/Icons", childPath, childGuid.ToUpperInvariant()
+                };
+                foreach (var term in terms)
+                {
+                    var matches = ownedQuery.FindRows(group, term, null, closed);
                     Assert.That(matches.Select(row => row.AssetGuid), Is.EqualTo(new[] { folderGuid, childGuid }));
                     var match = matches[1];
                     Assert.That(match.SourceGuid, Is.EqualTo(folderGuid));
                     Assert.That(match.AssetGuid, Is.EqualTo(childGuid));
                     Assert.That(match.CanEdit, Is.False);
+                    ownedQuery.Sort(matches, "address", descending: true, keepSources: true);
+                    Assert.That(matches.Select(row => row.AssetGuid), Is.EqualTo(new[] { folderGuid, childGuid }));
                 }
+                Assert.That(ownedQuery.FindRows(group, "child", null, closed, showMissingOnly: true), Is.Empty);
+                Assert.That(ownedQuery.FindRows(group, "child", new ResourceWorkbenchQuery.LabelFilter("absent"), closed),
+                    Is.Empty);
+                Assert.That(ownedQuery.FindRows(group, "", null, closed).Select(row => row.AssetGuid),
+                    Is.EqualTo(new[] { folderGuid }));
 
                 const string PreviousName = "saved";
                 var unrelated = ScriptableObject.CreateInstance<ContentUpdateGroupSchema>();
@@ -977,9 +1026,10 @@ namespace YLFramework.Tests.Resource
                 var query = new ResourceWorkbenchQuery(settings);
                 var expanded = new HashSet<(AddressableAssetGroup Group, string Guid)> { (group, folderGuid) };
                 Assert.That(query.FindRows(group, "", null, expanded).Select(row => row.AssetGuid), Is.EqualTo(new[] { folderGuid }));
+                Assert.That(query.FindRows(group, "child", null, closed), Is.Empty);
                 Assert.That(query.FindSourceFolder(group, childGuid), Is.Null);
                 Assert.That(ResourceAddressablesAuthoring.FindEntryByGuid(settings, childGuid), Is.Null);
-                Assert.That(() => ResourceAddressablesAuthoring.FindUniqueEntry(settings, "workbench-test/folder/child.txt"),
+                Assert.That(() => ResourceAddressablesAuthoring.FindUniqueEntry(settings, "workbench-test/folder/Icons/child.txt"),
                     Throws.InvalidOperationException);
                 Submit(window.rootVisualElement.Q<Button>("workbench-validate"));
                 Assert.That(window.rootVisualElement.Q("workbench-problems").Query<Button>().ToList()
@@ -1147,6 +1197,24 @@ namespace YLFramework.Tests.Resource
                 Assert.That(AddressableAssetSettingsDefaultObject.GetSettings(false), Is.SameAs(settings));
                 Assert.That(ResourcePlayModeScripts.IsProjectDefault(settings), Is.True);
 
+                Selection.activeObject = settings;
+                ResourceWorkbenchWindow.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                yield return WaitFor(() => window.rootVisualElement.Q("workbench-authoring") != null);
+                Navigate(window.rootVisualElement, "overview");
+                window.rootVisualElement.Q<ObjectField>("workbench-settings").value = null;
+                var emptySettings = window.rootVisualElement.Q("workbench-overview-settings");
+                var useDefault = emptySettings.Q<Button>("workbench-use-default-settings");
+                Assert.That(useDefault, Is.Not.Null);
+                Assert.That(emptySettings.Q(className: "yl-card-copy"), Is.Null);
+                Assert.That(window.rootVisualElement.Q("workbench-kpi-grid"), Is.Null);
+                Assert.That(window.rootVisualElement.Q("workbench-official-tools").Q(className: "yl-primary"), Is.Null);
+                Submit(useDefault);
+                Assert.That(window.rootVisualElement.Q("workbench-authoring"), Is.Not.Null);
+                Navigate(window.rootVisualElement, "overview");
+                Assert.That(window.rootVisualElement.Q<ObjectField>("workbench-settings").value, Is.SameAs(settings));
+                Assert.That(window.rootVisualElement.Q("workbench-kpi-grid"), Is.Not.Null);
+
                 var sentinel = ScriptableObject.CreateInstance<ContentUpdateGroupSchema>();
                 sentinel.name = "Saved";
                 AssetDatabase.CreateAsset(sentinel, sentinelPath);
@@ -1255,6 +1323,21 @@ namespace YLFramework.Tests.Resource
                 Assert.That(view.Q<Label>("group-policy-title").text, Is.EqualTo(GroupName));
                 Assert.That(created.GetSchema<BundledAssetGroupSchema>().BundleMode,
                     Is.EqualTo(BundledAssetGroupSchema.BundlePackingMode.PackSeparately));
+                Submit(view.Q<Button>("group-policy-rename"));
+                dialog = view.Q("workbench-group-lifecycle");
+                var rename = dialog.Q<TextField>("workbench-group-name");
+                rename.value = GroupName + "_Renamed";
+                Submit(dialog.Q<Button>("workbench-group-lifecycle-recheck"));
+                var paths = dialog.Q<Foldout>("workbench-group-lifecycle-paths");
+                Assert.That(paths.value, Is.False);
+                Assert.That(dialog.Q<Button>("workbench-group-lifecycle-apply").enabledSelf, Is.True);
+                Assert.That(dialog.Query<Label>().ToList().Where(label => !paths.Contains(label)).Select(label => label.text),
+                    Has.Some.Contains(GroupName + " → " + rename.value));
+                rename.value = GroupName;
+                Assert.That(dialog.Q<Button>("workbench-group-lifecycle-apply").enabledSelf, Is.False);
+                Assert.That(dialog.Q("workbench-group-lifecycle-result").childCount, Is.Zero);
+                Submit(dialog.Q<Button>("workbench-group-lifecycle-cancel"));
+                Assert.That(settings.FindGroup(GroupName), Is.SameAs(created));
                 Submit(view.Q<Button>("group-policy-set-default"));
                 dialog = view.Q("workbench-group-lifecycle");
                 Assert.That(dialog.Query<Label>().ToList().Any(label =>
@@ -1334,7 +1417,17 @@ namespace YLFramework.Tests.Resource
                 Selection.objects = Array.Empty<Object>();
                 var add = view.Q<Button>("workbench-empty-add-assets");
                 Assert.That(add.ClassListContains("yl-primary"), Is.True);
+                Assert.That(view.Q("workbench-entry-empty").Q<Label>(className: "yl-empty-copy").text,
+                    Is.EqualTo("拖入资产或文件夹"));
+                Assert.That(view.Q("workbench-entry-details").Q(className: "yl-empty-copy"), Is.Null);
 
+                var search = view.Q<ToolbarSearchField>("workbench-search");
+                search.value = "no matching entry";
+                yield return WaitFor(() => view.Q("workbench-entry-empty").Q("workbench-clear-filters") != null);
+                var reset = view.Query<Button>().ToList().Single(button => button.text == "清除全部筛选");
+                Submit(reset);
+                yield return WaitFor(() => search.value == "" && view.Q<Button>("workbench-empty-add-assets") != null);
+                add = view.Q<Button>("workbench-empty-add-assets");
                 Submit(add);
                 Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group").value, Is.EqualTo(original.Name));
                 Submit(view.Q<Button>("workbench-cancel-edit"));
@@ -1532,7 +1625,6 @@ namespace YLFramework.Tests.Resource
             var previousSelection = Selection.objects;
             var previousDragObjects = DragAndDrop.objectReferences;
             var previousPaths = DragAndDrop.paths;
-            var previousClipboard = EditorGUIUtility.systemCopyBuffer;
             string root = "Assets/YLWorkbenchAuthoring-" + Guid.NewGuid().ToString("N");
             ResourceWorkbenchWindow window = null;
             try
@@ -1633,9 +1725,9 @@ namespace YLFramework.Tests.Resource
                 yield return WaitFor(() => view.Q("workbench-edit-preview") == null && HasFocusWithin(entries));
 
                 tableFocus.Focus();
-                SendKey(tableFocus, KeyCode.C, EventModifiers.Control);
                 var addresses = entries.selectedItems.Cast<ResourceWorkbenchQuery.Row>().Select(row => row.Address);
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(string.Join("\n", addresses)));
+                yield return AssertClipboardCopy(string.Join("\n", addresses),
+                    () => SendKey(tableFocus, KeyCode.C, EventModifiers.Control));
                 var copyFeedback = view.Q<Label>("workbench-copy-feedback");
                 Assert.That(copyFeedback.text, Is.EqualTo("已复制地址"));
                 Assert.That(copyFeedback.style.display.value, Is.EqualTo(DisplayStyle.Flex));
@@ -1643,14 +1735,12 @@ namespace YLFramework.Tests.Resource
 
                 entries.SetSelection(0);
                 var selected = (ResourceWorkbenchQuery.Row)entries.selectedItem;
-                Submit(view.Q<Button>("workbench-copy-address"));
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(selected.Address));
+                yield return AssertClipboardCopy(selected.Address, () => Submit(view.Q<Button>("workbench-copy-address")));
                 Assert.That(copyFeedback.text, Is.EqualTo("已复制地址"));
                 var lookup = ResourceCodeGenerator.CreateAddressConstantLookup(settings);
                 Assert.That(lookup.TryGetName(group, selected.AssetGuid, selected.Address, out var constant, out var reason),
                     Is.True, reason);
-                Submit(view.Q<Button>("workbench-copy-constant"));
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(constant));
+                yield return AssertClipboardCopy(constant, () => Submit(view.Q<Button>("workbench-copy-constant")));
                 Assert.That(copyFeedback.text, Is.EqualTo("已复制常量名"));
 
                 tableFocus.Focus();
@@ -1801,12 +1891,22 @@ namespace YLFramework.Tests.Resource
                 Assert.That(view.Q<TextField>("workbench-inline-new-label").value, Is.EqualTo("当前输入"));
                 labelInput = view.Q<TextField>("workbench-inline-new-label");
                 var feedback = view.Q<HelpBox>("workbench-feedback");
-                EditorGUIUtility.systemCopyBuffer = "第一行\r\n第二行";
-                window.SendEvent(new Event { type = EventType.ExecuteCommand, commandName = "Paste" });
-                yield return WaitFor(() => feedback.text.Contains("一次只能粘贴一个标签名"));
-                Assert.That(labelInput.value, Is.EqualTo("当前输入"));
-                SendWindowKey(window, KeyCode.V, 'v', EventModifiers.Control);
-                Assert.That(labelInput.value, Is.EqualTo("当前输入"));
+                const string Lines = "第一行\r\n第二行";
+                var beforePaste = EditorGUIUtility.systemCopyBuffer;
+                try
+                {
+                    EditorGUIUtility.systemCopyBuffer = Lines;
+                    yield return AssertClipboardText(Lines);
+                    window.SendEvent(new Event { type = EventType.ExecuteCommand, commandName = "Paste" });
+                    yield return WaitFor(() => feedback.text.Contains("一次只能粘贴一个标签名"));
+                    Assert.That(labelInput.value, Is.EqualTo("当前输入"));
+                    SendWindowKey(window, KeyCode.V, 'v', EventModifiers.Control);
+                    Assert.That(labelInput.value, Is.EqualTo("当前输入"));
+                }
+                finally
+                {
+                    RestoreClipboard(beforePaste, Lines);
+                }
                 labelInput.value = ExistingTag;
                 SendKey(labelInput, KeyCode.Return);
                 Assert.That(feedback.text, Does.Contain("已存在"));
@@ -1941,10 +2041,9 @@ namespace YLFramework.Tests.Resource
                 }
                 var expectedAddresses = entries.selectedItems.Cast<ResourceWorkbenchQuery.Row>().Select(row => row.Address);
                 string expectedClipboard = string.Join("\n", expectedAddresses);
-                EditorGUIUtility.systemCopyBuffer = "menu-copy-sentinel";
-                SendPointerClick(copyMenu, button: 0);
-                yield return WaitFor(() => FindWorkbenchMenu(view) == null &&
-                    EditorGUIUtility.systemCopyBuffer == expectedClipboard);
+                yield return AssertClipboardCopy(expectedClipboard, () => SendPointerClick(copyMenu, button: 0),
+                    initial: "menu-copy-sentinel");
+                yield return WaitFor(() => FindWorkbenchMenu(view) == null);
                 Assert.That(copyFeedback.text, Is.EqualTo("已复制地址"));
 
                 var selectedRows = entries.selectedItems.Cast<ResourceWorkbenchQuery.Row>().ToArray();
@@ -2146,7 +2245,6 @@ namespace YLFramework.Tests.Resource
                 Selection.objects = previousSelection;
                 DragAndDrop.objectReferences = previousDragObjects;
                 DragAndDrop.paths = previousPaths;
-                EditorGUIUtility.systemCopyBuffer = previousClipboard;
                 if (AssetDatabase.IsValidFolder(root))
                 {
                     AssetDatabase.DeleteAsset(root);
@@ -2159,7 +2257,6 @@ namespace YLFramework.Tests.Resource
         {
             Assert.That(File.Exists(".yl-owner.json"), Is.True);
             var previousSelection = Selection.objects;
-            string previousClipboard = EditorGUIUtility.systemCopyBuffer;
             string root = "Assets/YLWorkbenchCopy-" + Guid.NewGuid().ToString("N");
             ResourceWorkbenchWindow window = null;
             try
@@ -2183,17 +2280,15 @@ namespace YLFramework.Tests.Resource
                 var lookup = authoring.GetType().GetField("_constantLookup", Fields);
                 Assert.That(lookup.GetValue(authoring), Is.Null, "浏览条目不应扫描整个工程的发布键。");
 
-                EditorGUIUtility.systemCopyBuffer = "keep";
                 second.SetAddress("route/a", postEvent: false);
-                Submit(copy);
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo("keep"));
+                yield return AssertClipboardCopy("keep", () => Submit(copy), initial: "keep");
                 Assert.That(copy.enabledSelf, Is.False);
                 Assert.That(copy.tooltip, Does.Contain("常量标识符冲突"));
 
                 second.SetAddress("route-b", postEvent: true);
                 yield return WaitFor(() => view.Q<Button>("workbench-copy-constant")?.enabledSelf == true);
-                Submit(view.Q<Button>("workbench-copy-constant"));
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo("ResourceNames.Addresses.RouteA"));
+                yield return AssertClipboardCopy("ResourceNames.Addresses.RouteA",
+                    () => Submit(view.Q<Button>("workbench-copy-constant")));
 
                 // 同步更新后又到达的外部通知仍须生效，即使已有一个窗口刷新排队。
                 var input = view.Q<TextField>("workbench-inline-address");
@@ -2221,7 +2316,6 @@ namespace YLFramework.Tests.Resource
                     window.Close();
                 }
                 Selection.objects = previousSelection;
-                EditorGUIUtility.systemCopyBuffer = previousClipboard;
                 if (AssetDatabase.IsValidFolder(root))
                 {
                     AssetDatabase.DeleteAsset(root);
@@ -3019,8 +3113,20 @@ namespace YLFramework.Tests.Resource
                 yield return WaitFor(() => !IsWithinScrollViewport(moveBody, target),
                     () => $"滚动 {moveBody.scrollOffset.y}/{moveBody.verticalScroller.highValue}，" +
                         $"目标 {target.worldBound}，视口 {moveBody.contentViewport.worldBound}。");
-                SendWindowKey(window, KeyCode.Tab, '\t', EventModifiers.Shift);
-                yield return WaitFor(() => HasFocusWithin(target) && IsWithinScrollViewport(moveBody, target));
+                var packingTab = moveDialog.Q<Button>("workbench-preview-packing");
+                var changesTab = moveDialog.Q<Button>("workbench-preview-entries");
+                foreach (var stop in new VisualElement[] { packingTab, changesTab, target })
+                {
+                    SendWindowKey(window, KeyCode.Tab, '\t', EventModifiers.Shift);
+                    yield return WaitFor(() => HasFocusWithin(stop) && IsWithinScrollViewport(moveBody, stop),
+                        () => $"逆向 Tab 应聚焦 {stop.name}，当前焦点 {root.focusController.focusedElement}。");
+                }
+                foreach (var stop in new[] { changesTab, packingTab })
+                {
+                    SendWindowKey(window, KeyCode.Tab, '\t');
+                    yield return WaitFor(() => HasFocusWithin(stop) && IsWithinScrollViewport(moveBody, stop),
+                        () => $"正向 Tab 应聚焦 {stop.name}，当前焦点 {root.focusController.focusedElement}。");
+                }
                 SendWindowKey(window, KeyCode.Tab, '\t');
                 Assert.That(HasFocusWithin(cancel), Is.True);
                 SendWindowKey(window, KeyCode.Escape, '\0');

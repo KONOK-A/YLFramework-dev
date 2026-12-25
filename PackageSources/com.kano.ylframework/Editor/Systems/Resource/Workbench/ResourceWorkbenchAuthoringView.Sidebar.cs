@@ -3,6 +3,8 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.GUI;
 using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.UIElements;
+using UnityEngine;
 using UnityEngine.UIElements;
 using static YLFramework.Editor.Resource.ResourceWorkbenchFocus;
 
@@ -10,6 +12,10 @@ namespace YLFramework.Editor.Resource
 {
     internal sealed partial class ResourceWorkbenchAuthoringView
     {
+        private readonly ToolbarSearchField _groupSearch = new() { name = "workbench-group-search", tooltip = "搜索分组" };
+        private readonly Label _noGroups = new("未找到匹配分组") { name = "workbench-groups-empty" };
+        private Action _expandGroups;
+
         private sealed class SidebarSection
         {
             internal VisualElement Pane
@@ -69,7 +75,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        private static VisualElement CreateSidebarSections(SidebarSection groups, SidebarSection labels)
+        private VisualElement CreateSidebarSections(SidebarSection groups, SidebarSection labels)
         {
             const string SplitName = "workbench-sidebar-split";
             var host = Styled(new VisualElement(), "yl-sidebar-sections");
@@ -84,9 +90,17 @@ namespace YLFramework.Editor.Resource
             host.Add(split);
             groups.Toggle.clicked += () => ToggleSection(groups);
             labels.Toggle.clicked += () => ToggleSection(labels);
+            _expandGroups = () =>
+            {
+                if (!groups.IsExpanded)
+                {
+                    ToggleSection(groups, focusToggle: false);
+                }
+            };
+            AddGroupSearch(groups);
             return host;
 
-            void ToggleSection(SidebarSection section)
+            void ToggleSection(SidebarSection section, bool focusToggle = true)
             {
                 bool expand = !section.IsExpanded;
                 section.Arrow.EnableInClassList("yl-sidebar-arrow-closed", !expand);
@@ -99,7 +113,10 @@ namespace YLFramework.Editor.Resource
                 {
                     host.Insert(section == groups ? 0 : host.childCount, section.Header);
                 }
-                section.Toggle.Focus();
+                if (focusToggle)
+                {
+                    section.Toggle.Focus();
+                }
 
                 bool hasExpandedSection = groups.IsExpanded || labels.IsExpanded;
                 split.style.display = hasExpandedSection ? DisplayStyle.Flex : DisplayStyle.None;
@@ -119,6 +136,110 @@ namespace YLFramework.Editor.Resource
                     split.CollapseChild(1);
                 }
             }
+        }
+
+        private void AddGroupSearch(SidebarSection groups)
+        {
+            var toggle = Button("", "yl-sidebar-action", null);
+            toggle.name = "workbench-toggle-group-search";
+            toggle.tooltip = "搜索分组";
+            toggle.SetEnabled(_settings);
+            toggle.Add(new Image
+            {
+                image = EditorGUIUtility.IconContent("Search Icon").image,
+                pickingMode = PickingMode.Ignore
+            });
+            groups.Header.Insert(1, toggle);
+            var header = Styled(new VisualElement(), "yl-group-search");
+            header.style.display = DisplayStyle.None;
+            header.Add(_groupSearch);
+            groups.Header.Insert(1, header);
+            _groupOptions.parent.Add(_noGroups);
+            toggle.clicked += () => ShowSearch(!groups.IsExpanded || header.style.display.value == DisplayStyle.None);
+            groups.Toggle.clicked += () =>
+            {
+                if (!groups.IsExpanded)
+                {
+                    ShowSearch(false);
+                }
+            };
+            _groupSearch.RegisterValueChangedCallback(_ =>
+            {
+                FilterGroups();
+                _groupOptions.GetFirstAncestorOfType<ScrollView>().scrollOffset = Vector2.zero;
+                if (!HasActiveFilters)
+                {
+                    RefreshFilterChips();
+                }
+            });
+            _groupSearch.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                if (evt.keyCode == KeyCode.Escape && !IsComposingText())
+                {
+                    evt.StopImmediatePropagation();
+                    ShowSearch(false);
+                }
+            }, TrickleDown.TrickleDown);
+
+            void ShowSearch(bool show)
+            {
+                header.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+                groups.Header.EnableInClassList("yl-sidebar-searching", show);
+                toggle.EnableInClassList("yl-searching", show);
+                toggle.tooltip = show ? "收起分组搜索" : "搜索分组";
+                if (show)
+                {
+                    _expandGroups();
+                    _groupSearch.schedule.Execute(() => _groupSearch.Q<TextField>().Focus());
+                }
+                else
+                {
+                    _groupSearch.value = "";
+                    if (groups.IsExpanded)
+                    {
+                        toggle.Focus();
+                        RevealActiveGroup();
+                    }
+                }
+            }
+        }
+
+        private Button ActiveGroupButton => _groupOptions.Children().OfType<Button>()
+            .FirstOrDefault(button => button.userData as AddressableAssetGroup == _activeGroup);
+
+        private void FilterGroups()
+        {
+            string query = _groupSearch.value?.Trim() ?? "";
+            bool hasMatch = false;
+            for (int i = 0; i < _query.Groups.Length; i++)
+            {
+                bool matches = _query.Groups[i].Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+                _groupOptions[i].style.display = matches ? DisplayStyle.Flex : DisplayStyle.None;
+                hasMatch |= matches;
+            }
+            _noGroups.style.display = !hasMatch && query.Length != 0 ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        private void RevealActiveGroup()
+        {
+            if (!_activeGroup)
+            {
+                return;
+            }
+            _expandGroups();
+            if (ActiveGroupButton?.style.display.value == DisplayStyle.None)
+            {
+                _groupSearch.value = "";
+            }
+            // 首次打开先布局分栏，再由 ScrollView 计算可滚范围。两个阶段之间按钮可能被重建。
+            _groupOptions.schedule.Execute(() =>
+            {
+                _groupOptions.schedule.Execute(() =>
+                {
+                    var target = ActiveGroupButton;
+                    target?.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(target);
+                });
+            });
         }
 
         private static Button CreateQuickView(string name, string caption, string iconName, Action click, out Label count)
@@ -143,6 +264,7 @@ namespace YLFramework.Editor.Resource
                 AddGroupButton(group);
             }
             _groupCount.text = _query.Groups.Length.ToString();
+            FilterGroups();
             _allCount.text = _query.Groups.Sum(group => group.Asset.entries.Count).ToString();
 
             _labelOptions.Clear();
@@ -294,8 +416,9 @@ namespace YLFramework.Editor.Resource
         private void RefreshFilterChips()
         {
             _filterChips.Clear();
-            _filterChips.style.display = HasActiveFilters ? DisplayStyle.Flex : DisplayStyle.None;
-            if (!HasActiveFilters)
+            bool showScope = HasActiveFilters || (_activeGroup && ActiveGroupButton?.style.display.value == DisplayStyle.None);
+            _filterChips.style.display = showScope ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!showScope)
             {
                 return;
             }
@@ -306,6 +429,10 @@ namespace YLFramework.Editor.Resource
                 var chip = Button("分组：" + group.Name + " ×", "yl-entry-filter-chip", () => SelectGroup(null));
                 chip.name = "workbench-group-filter-chip";
                 _filterChips.Add(chip);
+            }
+            if (!HasActiveFilters)
+            {
+                return;
             }
             if (_filter.Length != 0)
             {
@@ -327,7 +454,8 @@ namespace YLFramework.Editor.Resource
             }
             var reset = Button("清除全部筛选", "yl-secondary", ClearAllFilters);
             reset.name = "workbench-clear-filters";
-            _filterChips.Add(reset);
+            var actions = _settings && _rows.Count == 0 ? _empty : _filterChips;
+            actions.Add(reset);
         }
 
         private bool HasActiveFilters => _filter.Length != 0 || _label.HasValue || _isMissingFilterActive;

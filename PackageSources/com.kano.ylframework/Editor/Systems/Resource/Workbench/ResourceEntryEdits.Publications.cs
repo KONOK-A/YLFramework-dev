@@ -20,7 +20,8 @@ namespace YLFramework.Editor.Resource
 
         private static void CheckNewConflicts(AddressableAssetSettings settings,
             Dictionary<string, EntryState> before, Dictionary<string, EntryState> after,
-            HashSet<string> beforeLabels, HashSet<string> afterLabels, List<string> errors, string requestedAddress = null)
+            HashSet<string> beforeLabels, HashSet<string> afterLabels, List<string> errors, string requestedAddress = null,
+            PackingPreview packing = null)
         {
             // 记录文件和 GUID，避免为预览创建官方隐式条目或临时 Settings。
             var folderAssets = new Dictionary<string, EntryState>(StringComparer.Ordinal);
@@ -103,6 +104,7 @@ namespace YLFramework.Editor.Resource
                         }
                         if (members != null)
                         {
+                            packing?.MarkCollection(entry.Group);
                             foreach (var member in members)
                             {
                                 if (!explicitEntries.ContainsKey(member.Guid))
@@ -162,6 +164,7 @@ namespace YLFramework.Editor.Resource
                         return;
                     }
 
+                    packing?.Include(entry, folder, ReferenceEquals(explicitEntries, after));
                     foreach (var (key, kind) in ResourceAddressablesAuthoring.GetPublishedKeys(schema,
                         folder?.Group, folder?.Address, entry.Address, entry.Guid, entry.Labels, labels))
                     {

@@ -716,6 +716,46 @@
 
 .yl-shell .yl-sidebar-action:enabled:hover { color: var(--yl-text); }
 
+.yl-shell #workbench-toggle-group-search {
+    width: 24px;
+    margin-right: 2px;
+    padding: 3px;
+}
+
+.yl-shell #workbench-toggle-group-search .unity-image {
+    width: 14px;
+    height: 14px;
+    -unity-background-image-tint-color: var(--yl-muted);
+}
+
+.yl-shell #workbench-toggle-group-search.yl-searching:enabled { background-color: var(--yl-hover); }
+.yl-shell .yl-sidebar-searching .yl-sidebar-section-toggle { flex-grow: 0; }
+.yl-shell .yl-sidebar-searching .yl-pane-title,
+.yl-shell .yl-sidebar-searching .yl-sidebar-section-count { display: none; }
+
+.yl-shell .yl-sidebar-searching .yl-group-search {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    margin-right: 3px;
+}
+
+.yl-shell .yl-sidebar-searching .unity-search-field-base__search-button { display: none; }
+
+.yl-workbench-menu .yl-group-search {
+    flex-grow: 0;
+    flex-shrink: 0;
+    padding: 4px 6px;
+    background-color: transparent;
+}
+
+.yl-shell #workbench-groups-empty,
+.yl-workbench-menu #workbench-menu-empty {
+    margin: 0;
+    padding: 5px 10px;
+    color: var(--yl-muted);
+}
+
 .yl-shell .yl-label-indent,
 .yl-shell .yl-label-symbol {
     width: 12px;
@@ -1262,6 +1302,8 @@
     flex-basis: 0px;
 }
 
+.yl-group-search .unity-toolbar-search-field .unity-search-field-base__search-button,
+.yl-group-search .unity-toolbar-search-field .unity-search-field-base__cancel-button,
 .yl-shell .yl-search-wrapper .unity-toolbar-search-field .unity-search-field-base__search-button,
 .yl-shell .yl-search-wrapper .unity-toolbar-search-field .unity-search-field-base__cancel-button {
     width: 14px;
@@ -1346,6 +1388,134 @@
 .yl-shell .unity-scroller__high-button:hover { background-color: var(--yl-hover); }
 
 /* Dashboard, delivery cards, entry details and editor commands. */
+.yl-shell .yl-analysis,
+.yl-shell .yl-analysis-body {
+    flex-grow: 1;
+    min-height: 0;
+    min-width: 0;
+}
+
+.yl-shell .yl-analysis { padding: 8px 12px 10px; }
+.yl-shell .yl-analysis-heading {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    margin-bottom: 6px;
+}
+.yl-shell .yl-analysis-heading .yl-card-title {
+    flex-grow: 1;
+    margin: 0 10px;
+    padding: 0;
+}
+.yl-shell .yl-analysis-heading .unity-button { margin: 0; }
+.yl-shell #workbench-analysis-retry { margin-top: 8px; align-self: flex-start; }
+
+.yl-shell .yl-analysis-summary { margin: 4px 0 8px; padding: 0; }
+.yl-shell .yl-analysis-workspace {
+    flex-direction: row;
+    flex-grow: 1;
+    min-height: 0;
+    min-width: 0;
+}
+.yl-shell .yl-analysis-results {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    min-height: 0;
+}
+.yl-shell .yl-analysis-tools {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    margin-bottom: 6px;
+}
+.yl-shell .yl-analysis-tools .yl-search-wrapper {
+    flex-grow: 1;
+    flex-basis: 0;
+    max-width: none;
+}
+.yl-shell .yl-analysis-tools .unity-toolbar-search-field { width: 100%; max-width: none; }
+.yl-shell .yl-analysis-filter { width: 116px; margin: 0 0 0 6px; }
+.yl-shell #workbench-analysis-location { width: 94px; }
+.yl-shell #workbench-analysis-details { margin: 0 0 0 6px; }
+.yl-shell .yl-analysis-results .yl-entry-table { flex-grow: 1; min-height: 0; min-width: 0; }
+.yl-shell .yl-analysis-cell {
+    padding: 0 7px;
+    margin: 0;
+    flex-grow: 1;
+    -unity-text-align: middle-left;
+}
+.yl-shell .yl-analysis-filtered { flex-shrink: 0; margin: 6px 0 0; padding: 0; }
+.yl-shell .yl-analysis-empty { align-items: center; justify-content: center; flex-grow: 1; min-height: 0; }
+.yl-shell .yl-analysis-empty > .unity-button { align-self: center; margin-top: 8px; }
+.yl-shell .yl-analysis-detail {
+    width: 32%;
+    min-width: 292px;
+    max-width: 430px;
+    min-height: 0;
+    margin-left: 10px;
+    padding: 8px;
+    border-width: 1px;
+    border-color: var(--yl-line);
+    border-radius: 6px;
+    background-color: var(--yl-surface);
+}
+.yl-shell .yl-analysis-detail.yl-analysis-drawer {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 354px;
+    max-width: 95%;
+    border-color: var(--yl-control-line);
+}
+.yl-shell .yl-analysis-scroll { min-height: 0; flex-grow: 1; }
+.yl-shell .yl-analysis-title,
+.yl-shell .yl-analysis-link {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.yl-shell .yl-analysis-asset { flex-direction: row; flex-shrink: 0; align-items: center; }
+.yl-shell .yl-analysis-asset-info { justify-content: space-between; }
+.yl-shell .yl-analysis-asset-info > .unity-label { flex-shrink: 1; min-width: 0; margin: 0; padding: 0; }
+.yl-shell .yl-analysis-asset-info > .unity-button { margin-top: 0; }
+.yl-shell .yl-extraction-source > .yl-muted { flex-shrink: 1; min-width: 0; margin: 0; padding: 0; }
+.yl-shell .yl-extraction-source > .yl-form-caption { flex-shrink: 0; }
+.yl-shell .yl-analysis-asset .yl-analysis-link { flex-grow: 1; flex-basis: 0; }
+.yl-shell .yl-analysis-detail .yl-analysis-link { -unity-text-align: middle-left; color: var(--yl-selected-text); }
+.yl-shell .yl-analysis-detail .yl-card-title { margin-bottom: 4px; }
+.yl-shell .yl-analysis-detail .yl-analysis-heading .yl-card-title { margin: 0 4px; }
+
+.yl-shell .yl-analysis-tabs {
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: center;
+    margin: 4px 0 7px;
+}
+.yl-shell .yl-analysis-tabs .yl-segments { margin: 0 10px 0 0; }
+.yl-shell .yl-analysis-tabs .yl-analysis-summary { flex-shrink: 1; min-width: 0; margin: 0; }
+.yl-shell .yl-analysis-selection {
+    flex-direction: row;
+    flex-shrink: 0;
+    align-items: center;
+    margin-top: 6px;
+}
+.yl-shell .yl-analysis-selection > .unity-button { flex-shrink: 0; margin: 0 6px 0 0; }
+.yl-shell .yl-analysis-selection > .yl-primary { margin: 0; }
+.yl-shell .yl-analysis-count {
+    min-width: 0;
+    flex-grow: 1;
+    flex-shrink: 1;
+    white-space: normal;
+    margin: 0 6px 0 2px;
+}
+.yl-shell .yl-analysis-check { align-self: center; margin: 0 0 0 6px; flex-grow: 1; }
+.yl-shell.yl-layout-compact .yl-analysis-tabs .yl-segment { padding: 3px 7px; }
+.yl-shell.yl-layout-compact .yl-analysis-tabs .yl-analysis-summary { font-size: 12px; }
+.yl-shell #workbench-analysis-type { width: 110px; }
+
 .yl-shell .yl-page-scroll { flex-grow: 1; min-height: 0; }
 .yl-shell .yl-page-content { align-items: center; }
 
@@ -1458,7 +1628,12 @@
 }
 
 .yl-shell .yl-kpi-grid.yl-page-compact { flex-wrap: wrap; }
-.yl-shell .yl-page-compact .yl-kpi-card { flex-basis: 45%; }
+.yl-shell .yl-page-compact .yl-kpi-card {
+    flex-basis: 45%;
+    min-height: 70px;
+    padding: 8px 12px;
+}
+.yl-shell .yl-page-compact .yl-kpi-value { margin-bottom: 0; }
 .yl-shell .yl-kpi-row-end,
 .yl-shell .yl-page-compact .yl-kpi-compact-row-end { margin-right: 0; }
 
@@ -2055,9 +2230,21 @@
     margin-left: var(--yl-action-gap);
 }
 
+.yl-shell .yl-form-caption { width: var(--yl-form-label-width); margin: 0; padding: 0; }
+.yl-shell #workbench-add-depth {
+    width: 58px;
+    height: var(--yl-control-height);
+    margin: 0;
+    margin-left: var(--yl-action-gap);
+}
+.yl-shell .yl-collection-labels { align-items: flex-start; }
+.yl-shell .yl-collection-labels > .yl-form-caption { margin-top: 6px; }
+.yl-shell #workbench-add-skip-registered { margin: 6px 0 0; margin-left: var(--yl-form-label-width); }
+.yl-shell .yl-collection-labels > .yl-entry-input-list { flex-grow: 1; min-width: 0; margin: 0; }
+.yl-shell #workbench-add-settings { margin: var(--yl-row-gap) 0; }
 .yl-shell .yl-atlas-source-row { margin-top: 6px; }
 .yl-shell .yl-form-section { margin: 0; margin-top: var(--yl-section-gap); padding: 0; }
-.yl-shell #workbench-add-settings-path { margin: 4px 0 8px; padding: 0; }
+.yl-shell #workbench-add-settings-path { margin: 2px 0 4px; padding: 0; }
 
 .yl-shell .yl-form-field {
     flex-shrink: 0;
@@ -2117,6 +2304,17 @@
 .yl-shell .yl-edit-selection-count,
 .yl-shell #workbench-edit-checking { flex-grow: 1; min-width: 0; margin: 0; }
 .yl-shell #workbench-edit-messages > .unity-label { margin: 6px 0 0; padding: 0; }
+.yl-shell .yl-preview-summary {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+}
+.yl-shell .yl-preview-summary > .unity-label {
+    max-width: 100%;
+    margin: var(--yl-row-gap) 0 0;
+    padding: 0;
+}
+.yl-shell .yl-preview-summary > #workbench-collection-summary { margin-right: 16px; }
 .yl-shell #workbench-edit-changes,
 .yl-shell #workbench-add-sources,
 .yl-shell #workbench-keep-extension { margin: 6px 0 0; }
@@ -2232,6 +2430,10 @@
 }
 
 .yl-shell #workbench-group-lifecycle-result { margin-top: 8px; }
+.yl-shell.yl-layout-compact #workbench-group-lifecycle .yl-entry-edit-content { padding: 6px 16px; }
+.yl-shell.yl-layout-compact #workbench-group-lifecycle .yl-form-next { margin-top: 5px; }
+.yl-shell.yl-layout-compact #workbench-group-lifecycle .yl-lifecycle-warning { margin: 6px 0 0; }
+.yl-shell.yl-layout-compact #workbench-group-lifecycle-result { margin-top: 4px; }
 .yl-shell #workbench-group-lifecycle-result .unity-help-box { margin: 0 0 8px; }
 .yl-shell .yl-lifecycle-problem > .unity-label { margin: 0 0 4px; padding: 0; }
 .yl-shell .yl-lifecycle-problem > .unity-button { margin: 0; }
@@ -2463,6 +2665,7 @@
     padding: 12px 20px 10px;
 }
 
+.yl-shell .yl-segments,
 .yl-shell .yl-diagnostics-segments,
 .yl-shell .yl-diagnostics-filter-track {
     align-self: flex-start;
@@ -2484,6 +2687,7 @@
     -unity-text-align: middle-center;
 }
 
+.yl-shell .yl-segment,
 .yl-shell .yl-diagnostics-segment {
     margin: 0;
     padding: 3px 12px;
@@ -2496,12 +2700,14 @@
     transition-duration: 0ms;
 }
 
+.yl-shell .yl-segment.yl-tab-active,
 .yl-shell .yl-diagnostics-segment.yl-tab-active {
     background-color: var(--yl-selected);
     border-color: var(--yl-control-line);
     color: var(--yl-text);
     -unity-font-style: bold;
 }
+.yl-shell .yl-segment.yl-tab-active:enabled:hover,
 .yl-shell .yl-diagnostics-segment.yl-tab-active:enabled:hover { background-color: var(--yl-selected); }
 .yl-shell .yl-diagnostics-body,
 .yl-shell .yl-diagnostics-events,

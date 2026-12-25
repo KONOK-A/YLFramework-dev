@@ -25,9 +25,13 @@ namespace YLFramework.Tests.Resource
                 var capture = root.Q<Button>("workbench-snapshot-capture");
                 Assert.That(capture.enabledSelf, Is.False);
                 Assert.That(capture.tooltip, Does.Contain("只读").And.Contain("待归还句柄"));
-                Assert.That(root.Q<Label>("workbench-snapshot-privacy").text, Does.Contain("原始资源键、持有者和错误"));
+                Assert.That(root.Q("workbench-snapshot-privacy").style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(root.Q("workbench-snapshot-availability").style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(root.Q("workbench-snapshot-history").style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(root.Q<Button>("workbench-snapshot-copy").enabledSelf, Is.False);
-                Assert.That(root.Q<Label>("workbench-snapshot-empty").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                var message = root.Q<Label>("workbench-snapshot-empty");
+                Assert.That(message.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(message.text, Does.Contain("运行模式").And.Contain("资源服务").And.Not.Contain("已采集"));
             }
 
             var report = CreateReport(ResourceSystemState.Ready);
@@ -35,8 +39,13 @@ namespace YLFramework.Tests.Resource
             using var view = new ResourceWorkbenchSnapshotView(state);
             Assert.That(view.Root.Q<Button>("workbench-snapshot-capture").enabledSelf, Is.False);
             Assert.That(view.Root.Q<Button>("workbench-snapshot-copy").enabledSelf, Is.True);
-            Assert.That(view.Root.Q<Label>("workbench-snapshot-availability").text, Does.Contain("编辑态"));
-            Assert.That(view.Root.Q<Label>("workbench-snapshot-privacy").text, Does.Contain("分享前请脱敏"));
+            var availability = view.Root.Q<Label>("workbench-snapshot-availability");
+            Assert.That(availability.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(availability.text, Does.Contain("编辑态").And.Contain("已采集"));
+            var privacy = view.Root.Q<Label>("workbench-snapshot-privacy");
+            Assert.That(privacy.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(privacy.text, Does.Contain("原始资源键、持有者和错误").And.Contain("分享前请脱敏"));
+            Assert.That(view.Root.Q("workbench-snapshot-empty").style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(view.Root.Q<Label>("workbench-snapshot-summary").text, Does.Contain("最新采集"));
             Assert.That(view.Root.Q<Foldout>("workbench-snapshot-history").text, Is.EqualTo("快照历史（0）"));
             Assert.That(view.Root.Q<Button>("workbench-snapshot-history-newer").enabledSelf, Is.False);
@@ -100,6 +109,7 @@ namespace YLFramework.Tests.Resource
                 window.rootVisualElement.Add(reopened.Root);
                 yield return WaitFor(() => reopened.Root.panel != null);
                 Assert.That(reopened.Root.Q<Label>("workbench-snapshot-summary").text, Does.Contain("历史快照"));
+                Assert.That(reopened.Root.Q("workbench-snapshot-privacy").style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(reopened.Root.Q<Button>("workbench-snapshot-history-0"), Is.Not.Null);
                 Submit(reopened.Root.Q<Button>("workbench-snapshot-copy"));
                 string copied = EditorGUIUtility.systemCopyBuffer;

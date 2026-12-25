@@ -339,6 +339,10 @@ function Assert-YLResourceColdTransfers {
             ($row['unionBytes'] -isnot [int] -and $row['unionBytes'] -isnot [long])) {
             throw 'Missing dependency union evidence.'
         }
+        if ($row['shopRetainedSharedMesh'] -isnot [bool] -or !$row.shopRetainedSharedMesh -or
+            $row['sharedScopesDrained'] -isnot [bool] -or !$row.sharedScopesDrained) {
+            throw 'Missing independent Scope release evidence.'
+        }
     }
     $transfers = @($Requests | Where-Object { $_.path -cin $Cold.unionBundles -and $_.path -cin $Warm.unionBundles })
     if ($transfers.Count -ne 3 -or $Cold.unionBytes -ne ($transfers | Measure-Object bytes -Sum).Sum -or

@@ -21,6 +21,7 @@ namespace YLFramework.Editor.Resource
         private readonly Button _capture;
         private readonly Button _copy;
         private readonly Label _availability;
+        private readonly Label _privacy;
         private readonly Label _summary;
         private readonly Label _empty;
         private readonly Foldout _history;
@@ -105,9 +106,10 @@ namespace YLFramework.Editor.Resource
                 "已复制资源持有快照摘要", CopySummary);
             _availability = MakeLabel("", "yl-card-copy", "workbench-snapshot-availability");
             overview.Add(_availability);
-            overview.Add(MakeLabel("快照详情包含原始资源键、持有者和错误。分享前请脱敏。",
-                "yl-snapshot-notice", "workbench-snapshot-privacy"));
-            _empty = MakeLabel("尚未采集快照。", "yl-card-copy", "workbench-snapshot-empty");
+            _privacy = MakeLabel("快照详情包含原始资源键、持有者和错误。分享前请脱敏。",
+                "yl-snapshot-notice", "workbench-snapshot-privacy");
+            overview.Add(_privacy);
+            _empty = MakeLabel("", "yl-card-copy", "workbench-snapshot-empty");
             overview.Add(_empty);
             _summary = MakeLabel("", "yl-snapshot-meta", "workbench-snapshot-summary");
             overview.Add(_summary);
@@ -172,14 +174,20 @@ namespace YLFramework.Editor.Resource
                 _capture.SetEnabled(canCapture);
             }
 
-            string message = canCapture ? "" : isPlaying
-                ? "当前没有活动的资源会话。已采集的快照仍可查看。"
-                : "当前处于编辑态。进入运行模式并启动资源服务后可采集。已采集的快照仍可查看。";
-            if (_availability.text != message)
+            bool hasReport = _state.Selected != null;
+            if (!hasReport)
             {
-                _availability.text = message;
+                _empty.text = canCapture ? "尚未采集快照。" : isPlaying
+                    ? "启动资源服务后可采集快照。"
+                    : "进入运行模式并启动资源服务后可采集快照。";
             }
-            var display = canCapture ? DisplayStyle.None : DisplayStyle.Flex;
+            else if (!canCapture)
+            {
+                _availability.text = isPlaying
+                    ? "资源服务未运行，以下为采集时的状态。"
+                    : "当前为编辑态，显示已采集的快照。";
+            }
+            var display = hasReport && !canCapture ? DisplayStyle.Flex : DisplayStyle.None;
             if (_availability.style.display != display)
             {
                 _availability.style.display = display;
@@ -284,6 +292,7 @@ namespace YLFramework.Editor.Resource
             var report = _state.Selected;
             bool hasReport = report != null;
             _empty.style.display = hasReport ? DisplayStyle.None : DisplayStyle.Flex;
+            _privacy.style.display = hasReport ? DisplayStyle.Flex : DisplayStyle.None;
             _summary.style.display = hasReport ? DisplayStyle.Flex : DisplayStyle.None;
             _details.style.display = hasReport ? DisplayStyle.Flex : DisplayStyle.None;
             _copy.SetEnabled(hasReport);

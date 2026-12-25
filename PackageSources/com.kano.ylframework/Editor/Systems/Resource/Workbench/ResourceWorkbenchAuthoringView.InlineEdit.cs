@@ -33,7 +33,7 @@ namespace YLFramework.Editor.Resource
             internal Label SourceNote;
             internal bool CanEdit;
             internal bool CanMove;
-            internal bool IsExpanded;
+            internal string FolderAction;
             internal string SourceAddress;
         }
 
@@ -110,15 +110,16 @@ namespace YLFramework.Editor.Resource
             UpdateInlineAddressState(detail);
 
             bool canMove = canEditAssets && _query.Groups.Any(group => group.CanEdit && CanWriteGroup(group.Asset));
-            bool isExpanded = _expanded.Contains((row.Group.Asset, row.AssetGuid));
+            string folderAction = _filter.Length != 0 ? "查看全部成员" :
+                _expanded.Contains((row.Group.Asset, row.AssetGuid)) ? "折叠继承条目" : "展开继承条目";
             var source = row.IsInherited ? _query.ReadSource(row) : null;
             if (previous == null || previous.Path != row.Path || previous.IsContainer != row.IsContainer ||
                 previous.Address != row.Address || detail.CanEdit != canEdit || detail.CanMove != canMove ||
-                detail.IsExpanded != isExpanded || detail.SourceAddress != source?.Address)
+                detail.FolderAction != folderAction || detail.SourceAddress != source?.Address)
             {
                 detail.CanEdit = canEdit;
                 detail.CanMove = canMove;
-                detail.IsExpanded = isExpanded;
+                detail.FolderAction = folderAction;
                 detail.SourceAddress = source?.Address;
                 detail.Actions.Clear();
                 AddSingleEntryActions(detail.Actions, row, canEdit, canMove);
@@ -130,8 +131,7 @@ namespace YLFramework.Editor.Resource
                 }
                 if (row.IsContainer && !row.IsInherited)
                 {
-                    detail.Actions.Add(Button(isExpanded ? "折叠继承条目" : "展开继承条目", "yl-secondary",
-                        () => ToggleFolder(row)));
+                    detail.Actions.Add(Button(folderAction, "yl-secondary", () => ToggleFolder(row)));
                 }
             }
             RefreshConstantAction();

@@ -135,7 +135,11 @@ namespace YLFramework.Editor.Resource
             body.Add(_publicationWarning);
             _group.RegisterValueChangedCallback(_ => Check());
 
-            _address = Styled(new TextField("登记地址") { name = "workbench-atlas-address" }, "yl-form-field", "yl-form-next");
+            _address = Styled(new TextField("登记地址")
+            {
+                name = "workbench-atlas-address",
+                tooltip = "运行时用此地址加载图集。默认取文件名，手动修改后保留。"
+            }, "yl-form-field", "yl-form-next");
             _address.AddToClassList("yl-modal-initial-focus");
             _address.RegisterValueChangedCallback(_ =>
             {
@@ -143,7 +147,6 @@ namespace YLFramework.Editor.Resource
                 ScheduleCheck();
             });
             body.Add(_address);
-            body.Add(Styled(Wrapped("运行时用此地址加载图集。默认取文件名，手动修改后保留。"), "yl-muted", "yl-form-hint"));
             _status = Styled(Wrapped(string.Empty), "yl-muted");
             _status.name = "workbench-atlas-feedback";
             _status.style.display = DisplayStyle.None;
@@ -368,7 +371,7 @@ namespace YLFramework.Editor.Resource
                 var packables = ResourceAtlasGenerator.ValidateCreate(
                     _path.value, _sources.Where(value => value), group, _address.value);
                 _create.SetEnabled(true);
-                ShowStatus($"检查通过 · {packables.Length} 项来源。撤销可取消条目登记，已创建的 .spriteatlasv2 文件会保留。");
+                ShowStatus($"{packables.Length} 项来源 · 撤销仅取消登记，保留已创建的 .spriteatlasv2 文件。");
             }
             catch (Exception error) when (IsAuthoringError(error))
             {

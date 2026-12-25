@@ -8,6 +8,8 @@ using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Build.DataBuilders;
 using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
@@ -720,6 +722,111 @@ namespace YLFramework.Tests.Resource
             {
                 window.Close();
             }
+        }
+
+        [UnityTest]
+        public IEnumerator GroupSearchKeepsEntryFiltersAndRevealsLocatedGroups()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            string folder = "Assets/YLGroupSearch-" + Guid.NewGuid().ToString("N");
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                var settings = AddressableAssetSettings.Create(folder, "Settings", false, true);
+                var groups = Enumerable.Range(1, 18).Select(index => settings.CreateGroup($"Panel_{index:00}",
+                    index == 1, false, false, null, typeof(BundledAssetGroupSchema))).ToArray();
+                ResourceWorkbenchWindow.OpenForSelection(groups[^1]);
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                window.position = new Rect(80, 80, 1150, 600);
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ScrollView>("workbench-groups")?.verticalScroller.highValue > 0,
+                    "scrollable group list");
+                yield return WaitFor(LastGroupVisible, "initial navigation reveals the last group");
+                ResourceWorkbenchWindow.OpenForSelection(groups[0]);
+                var entries = root.Q<ToolbarSearchField>("workbench-search");
+                entries.value = "unchanged";
+                var toggle = root.Q<Button>("workbench-toggle-group-search");
+                Assert.That(toggle, Is.Not.Null);
+                ResourceWorkbenchViewTests.SendPointerClick(toggle, 0);
+                var search = root.Q<ToolbarSearchField>("workbench-group-search");
+                yield return WaitFor(() => HasFocusWithin(search), "group search focus");
+                var options = root.Q("workbench-group-options");
+                search.value = "pANEL_03";
+                yield return WaitFor(() => options.Children().Where(row => row.resolvedStyle.display == DisplayStyle.Flex)
+                    .Select(row => row.userData).SequenceEqual(new object[] { groups[2] }), "matching group");
+                Assert.That(entries.value, Is.EqualTo("unchanged"));
+                Assert.That(options.Q("workbench-group-" + groups[0].Guid).ClassListContains("yl-group-button-active"), Is.True);
+                search.value = "unknown";
+                yield return WaitFor(() => root.Q("workbench-groups-empty").layout.height > 0, "empty group search");
+                ResourceWorkbenchViewTests.SendPointerClick(root.Q<Button>("workbench-toggle-groups"), 0);
+                yield return WaitFor(() => root.Q("workbench-group-section").resolvedStyle.display == DisplayStyle.None,
+                    "collapse filtered group list");
+                Assert.That(search.value, Is.Empty);
+                Assert.That(search.parent.style.display.value, Is.EqualTo(DisplayStyle.None));
+                ResourceWorkbenchWindow.OpenForSelection(groups[^1]);
+                yield return WaitFor(LastGroupVisible, "external navigation reveals the last group");
+                yield return VerifyTargetGroupSearch(root, groups[^1].Name, groups[3].Name);
+
+                bool LastGroupVisible()
+                {
+                    var scroll = root.Q<ScrollView>("workbench-groups");
+                    var target = scroll.Q<Button>("workbench-group-" + groups[^1].Guid);
+                    return target.ClassListContains("yl-group-button-active") && target.layout.height > 0 &&
+                        scroll.scrollOffset.y > 0 && target.worldBound.yMin >= scroll.contentViewport.worldBound.yMin - 1 &&
+                        target.worldBound.yMax <= scroll.contentViewport.worldBound.yMax + 1;
+                }
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                if (AssetDatabase.IsValidFolder(folder))
+                {
+                    AssetDatabase.DeleteAsset(folder);
+                }
+            }
+        }
+
+        private static IEnumerator VerifyTargetGroupSearch(VisualElement root, string initialName, string chosenName)
+        {
+            ResourceWorkbenchViewTests.SendPointerClick(root.Q<Button>("workbench-add-assets"), 0);
+            var field = root.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group");
+            yield return WaitFor(() => field.layout.width > 0, "add target field");
+            field.Focus();
+            SendKey(field, KeyCode.Return, '\n');
+            var popup = FindPopup(root);
+            var filter = popup.Q<ToolbarSearchField>("workbench-menu-group-search");
+            Assert.That(filter, Is.Not.Null);
+            yield return WaitFor(() => HasFocusWithin(filter), "group picker search focus");
+            filter.value = "分组";
+            SendKey(filter, KeyCode.Return, '\n');
+            yield return WaitFor(() => popup.Q("workbench-menu-empty").layout.height > 0,
+                "the target placeholder is not a matching group");
+            Assert.That(field.value, Is.EqualTo(initialName));
+            filter.value = chosenName.ToLowerInvariant();
+            var rows = popup.Query(className: "yl-workbench-menu-row").ToList();
+            yield return WaitFor(() => rows.Count(row => row.enabledSelf) == 1 &&
+                CanPickMenuRow(rows.Single(row => row.enabledSelf)),
+                "one selectable group");
+            var match = rows.Single(row => row.enabledSelf);
+            Assert.That(match.Q<Label>(className: "yl-workbench-menu-caption").text, Is.EqualTo(chosenName));
+            SendKey(filter, KeyCode.Return, '\n');
+            yield return WaitFor(() => field.value == chosenName && FindPopup(root) == null && HasFocus(field),
+                "filtered target selection and focus return");
+
+            ResourceWorkbenchViewTests.SendPointerClick(field.Q(className: "yl-select-box"), 0);
+            popup = FindPopup(root);
+            filter = popup.Q<ToolbarSearchField>("workbench-menu-group-search");
+            yield return WaitFor(() => HasFocusWithin(filter), "reopened group search");
+            Assert.That(filter.value, Is.Null.Or.Empty);
+            filter.value = initialName;
+            var original = popup.Query(className: "yl-workbench-menu-row").ToList().Single(row => row.enabledSelf);
+            yield return WaitFor(() => CanPickMenuRow(original), "filtered row is clickable");
+            ResourceWorkbenchViewTests.SendPointerClick(original, 0);
+            yield return WaitFor(() => field.value == initialName && FindPopup(root) == null && HasFocus(field),
+                "pointer selection after filtering");
         }
 
         [UnityTest]
