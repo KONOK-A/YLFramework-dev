@@ -53,8 +53,8 @@ function Invoke-UpdateRun {
     param(
         [Parameter(Mandatory)][object] $Context,
         [Parameter(Mandatory)][string] $Name,
-        [ValidateSet('read', 'prepare', 'cleanup', 'rollback', 'retry', 'optional-cold', 'optional-prepare', 'optional-read',
-            'scope-guard', 'missing-state')][string] $Operation = 'read',
+        [ValidateSet('read', 'prepare', 'cleanup', 'rollback', 'retry', 'optional-cold', 'optional-prepare', 'optional-read', 'optional-cancel',
+            'scope-guard', 'missing-state', 'key-transfer')][string] $Operation = 'read',
         [string[]] $Outcome,
         [string] $Rejection,
         [string[]] $Boot = @('Active'),
@@ -62,6 +62,7 @@ function Invoke-UpdateRun {
         [ValidateSet('', 'locator', 'transform', 'concurrent')][string] $Preexisting = '',
         [switch] $LegacyCache,
         [switch] $Retained,
+        [switch] $PrepareByKeys,
         [switch] $SceneAtlas,
         [ValidateSet('A', 'B', 'S', 'C')][string] $Active = 'A',
         [ValidateSet('A', 'B', 'S', 'C')][string] $Highest = 'A',
@@ -150,6 +151,7 @@ function Invoke-UpdateRun {
         $request['spaceWriteLimit'] = $SpaceWriteLimit
     }
     if ($Operation.StartsWith('optional-', [StringComparison]::Ordinal)) {
+        if ($PrepareByKeys) { $request['prepareByKeys'] = $true }
         $build = if ($Active -ceq 'A' -and $isPublicHttps) { $Context.baseline }
             elseif ($Active -ceq 'C') { $Context.updateC } else { $Context.update }
         if ($Retained) {
@@ -382,8 +384,8 @@ function Invoke-UpdateRun {
         throw 'The exact new chapter address visibility differs.'
     }
     if ($Active -cne 'A') { Assert-UpdateMaterial $observed.new $new 'Chapter asset' }
-    if ($Operation -cin @('prepare', 'optional-prepare')) {
-        $held = if ($Operation -ceq 'optional-prepare' -and $Active -cne 'A') { $new } else { $old }
+    if ($Operation -cin @('prepare', 'optional-prepare', 'optional-cancel')) {
+        $held = if ($Operation -cin @('optional-prepare', 'optional-cancel') -and $Active -cne 'A') { $new } else { $old }
         Assert-UpdateMaterial $observed.held.before $held 'Held lease before prepare'
         Assert-UpdateMaterial $observed.held.after $held 'Held lease after prepare'
         if ($observed.held.newFound -isnot [bool] -or $observed.held.newFound -ne ($Active -cne 'A')) {
@@ -396,6 +398,11 @@ function Invoke-UpdateRun {
     }
     if ($Operation.StartsWith('optional-', [StringComparison]::Ordinal)) {
         Assert-UpdateOptionalRun $Context $row $Active -Retained:$Retained
+        if ($PrepareByKeys -and ($observed.optional.preparedBytes -ne $observed.optional.expectedSize -or
+            $observed.optional.warmBytes -ne 0 -or $observed.optional.missingError -cne 'AddressNotFound' -or
+            $observed.optional.canceledStatus -cne 'Canceled')) {
+            throw 'Keyed chapter preparation did not prove cold, cached, missing and canceled behavior.'
+        }
     }
     if ($Operation -ceq 'scope-guard') {
         $guard = $observed.scopeGuard
@@ -693,7 +700,7 @@ function Assert-UpdateOptionalRun([object] $Context, [object] $Row, [string] $Ac
     if ($observed.manifestDigest -cne $version.digest -or $bytes -le 0 -or $observed.expectedSize -ne $bytes) {
         throw 'The optional estimate evidence does not bind the frozen manifest and its published bytes.'
     }
-    if ($Row.operation -cin @('optional-cold', 'optional-prepare')) {
+    if ($Row.operation -cin @('optional-cold', 'optional-prepare', 'optional-cancel')) {
         if ($observed.sizeBefore -ne $bytes -or $observed.coldError -cnotin @('SourceUnavailable', 'LoadFailed') -or
             $observed.coldDownloadError -cne 'SourceUnavailable' -or -not $observed.coldDetail) {
             throw 'Unprepared optional content did not report its exact transfer size and reject the cold read and stock download.'
@@ -701,6 +708,16 @@ function Assert-UpdateOptionalRun([object] $Context, [object] $Row, [string] $Ac
     }
     if ($Row.operation -ceq 'optional-cold') {
         if ($Row.online -or $Row.requests.Count -ne 0) { throw 'The optional cold read must run offline.' }
+        return
+    }
+    if ($Row.operation -ceq 'optional-cancel') {
+        if (-not $Row.online -or $Row.requests.Count -ne 1 -or $Row.requests[0].method -cne 'GET' -or
+            $Row.requests[0].target -cnotin $cdnPaths -or $Row.requests[0].status -ne 200 -or
+            $observed.preparedBytes -le 0 -or $observed.preparedBytes -ge $bytes -or
+            $observed.preparedBytes -gt $Row.requests[0].bytes -or $observed.sizeAfter -ne $bytes -or
+            $observed.concurrentError -cne 'Busy' -or $observed.canceledStatus -cne 'Canceled') {
+            throw 'The keyed preparation did not cancel a live single-writer transfer with unchanged readiness.'
+        }
         return
     }
     if ($Row.operation -ceq 'optional-prepare') {
@@ -1112,7 +1129,15 @@ function Invoke-UpdateScenarios([object] $Context) {
     $null = Invoke-UpdateRun $Context 'b-optional-cold-offline' -Operation optional-cold -Outcome OptionalCold -Active B -Previous A -Highest B
 
     Set-UpdateOnline $Context $true
+    $null = Invoke-UpdateRun $Context 'b-optional-cancel-in-flight' -Operation optional-cancel -Outcome OptionalCanceled `
+        -Active B -Previous A -Highest B
     $null = Invoke-UpdateRun $Context 'b-optional-prepare-online' -Operation optional-prepare -Outcome OptionalPrepared -Active B -Previous A -Highest B
+    # 路由入口的冷下载已经结束。只对本轮核验过的可选缓存注入损坏，再用业务键完整修复。
+    $chapter = @($Context.versions.valid.manifest.artifacts | Where-Object { $_.route -cin $Context.update.optionalClosure })
+    foreach ($artifact in $chapter) { Set-UpdateArtifactFault $Context $artifact.sha256 }
+    $null = Invoke-UpdateRun $Context 'b-optional-repair-by-keys' -Operation optional-prepare -Outcome OptionalPrepared `
+        -Active B -Previous A -Highest B -PrepareByKeys
+    foreach ($artifact in $chapter) { $null = Get-UpdateCachedArtifact $Context $artifact.sha256 }
     if ($Context.encrypted) {
         $null = Invoke-UpdateRun $Context 'b-ordinary-a-origin-prepare-online' -Operation optional-prepare -Outcome OptionalPrepared -Active B -Previous A -Highest B -Retained -K1 missing
     }
@@ -1879,6 +1904,89 @@ function Invoke-UpdateContinuation([object] $Context, [string] $Target, [object]
     }
 }
 
+function Invoke-UpdateKeyedResume([object] $Context, [ValidateSet('honor', 'ignore')] [string] $Behavior) {
+    # 各组的 B 已经激活。用可选依赖独立制造断点，不动候选版本的启动文件。
+    $build = $Context.update
+    $dependencies = @($Context.versions.valid.manifest.artifacts | Where-Object {
+        $_.route -cin $build.optionalClosure -and $_.route -cnotin $build.optionalRoutes
+    })
+    if ($dependencies.Count -ne 1 -or $dependencies[0].kind -cne 'Bundle' -or $dependencies[0].length -lt 2) {
+        throw 'The active chapter must contain one separately downloadable optional dependency.'
+    }
+    $artifact = $dependencies[0]
+    $target = ([Uri]$artifact.source).AbsolutePath
+    $cut = [long][Math]::Floor($artifact.length / 2)
+    $options = @{ Operation = 'key-transfer'; ObserveTransfers = $true; Active = 'B'; Previous = 'A'; Highest = 'B' }
+    try {
+        $rejected = $null
+        if ($Behavior -ceq 'honor') {
+            # 同长度的错误正文能把字节进度推到 100%，但不得发布或使业务键就绪。
+            $Context.server.ShapeTransfer($target, 6MB, 0, $artifact.sha256, 'changed')
+            $bad = Invoke-UpdateRun $Context 'key-rejected-body' @options -Outcome VerificationFailed
+            $observation = Save-UpdateTransferMeasurement $Context 'key-rejected-body' $target $artifact 'VerificationFailed'
+            $snapshot = $bad.keyedTransfer
+            $paths = Get-UpdateResumeFiles $Context $artifact
+            if ($observation.server.bytes -ne $artifact.length -or $observation.client.bytes -ne $artifact.length -or
+                $snapshot.totalBytes -ne $artifact.length -or $snapshot.downloadedBytes -ne $artifact.length -or
+                $snapshot.stage -cne 'Verifying' -or $snapshot.sizeBefore -ne $artifact.length -or
+                $snapshot.sizeAfter -ne $artifact.length -or [IO.File]::Exists($paths.published) -or
+                [IO.File]::Exists($paths.marker) -or [IO.File]::Exists($paths.part)) {
+                throw 'An invalid completed response changed readiness or left a reusable artifact.'
+            }
+            $rejected = [ordered]@{ transfer = $observation; progress = $snapshot }
+        }
+
+        $Context.server.ShapeTransfer($target, 6MB, $cut, $artifact.sha256)
+        $prefixName = "key-$Behavior-prefix"
+        $first = Invoke-UpdateRun $Context $prefixName @options -Outcome TransferFailed
+        $prefix = Save-UpdateTransferMeasurement $Context $prefixName $target $artifact 'TransferFailed'
+        $checkpoint = Read-UpdateCheckpoint $Context $artifact
+        $partial = $first.keyedTransfer
+        if ($prefix.server.termination -cne 'EndpointTruncated' -or $prefix.server.bytes -ne $cut -or
+            $prefix.client.bytes -ne $cut -or $checkpoint.offset -ne $cut -or [IO.File]::Exists($checkpoint.published) -or
+            $partial.stage -cne 'Downloading' -or $partial.totalBytes -ne $artifact.length -or
+            $partial.downloadedBytes -ne $cut -or $partial.sizeBefore -ne $artifact.length -or
+            $partial.sizeAfter -ne $artifact.length) {
+            throw 'The interrupted key request must preserve its exact prefix without making the dependency ready.'
+        }
+
+        $Context.server.ShapeTransfer($target, 6MB, 0, $artifact.sha256, $Behavior)
+        $second = Invoke-UpdateRun $Context "key-$Behavior-reopen" @options -Outcome Prepared
+        $requests = $Context.report.runs[$Context.report.runs.Count - 1].requests
+        $status = if ($Behavior -ceq 'honor') { 206 } else { 200 }
+        $expected = if ($status -eq 206) { $artifact.length - $cut } else { $artifact.length }
+        $range = if ($status -eq 206) { "bytes $cut-$($artifact.length - 1)/$($artifact.length)" } else { '' }
+        if ($requests.Count -ne 1 -or $second.transferReads.Count -ne 1 -or $second.transferResponses.Count -ne 1) {
+            throw 'Expected exactly one resumed attempt for the independent chapter dependency.'
+        }
+        $get = $requests[0]
+        $read = $second.transferReads[0]
+        $response = $second.transferResponses[0]
+        if ($get.method -cne 'GET' -or $get.target -cne $target -or $get.range -cne "bytes=$cut-" -or
+            $get.ifRange -cne $checkpoint.tag -or $get.entity -cne $checkpoint.tag -or $get.status -ne $status -or
+            [string]$get.contentRange -cne $range -or -not $get.completed -or $get.bytes -ne $expected -or
+            $read.target -cne $target -or $read.bytes -ne $expected -or $response.declared -ne $expected) {
+            throw 'The reopened key request did not negotiate the expected response and receive its exact bytes.'
+        }
+        foreach ($field in @('target', 'status', 'range', 'ifRange', 'entity', 'contentRange', 'contentEncoding')) {
+            if ([string]$response[$field] -cne [string]$get.$field) {
+                throw "The Player and server disagree on the keyed response ($field)."
+            }
+        }
+        $ready = $second.keyedTransfer
+        if ($ready.stage -cne 'Completed' -or $ready.sizeBefore -ne $artifact.length -or $ready.sizeAfter -ne 0 -or
+            $ready.totalBytes -ne $expected -or $ready.downloadedBytes -ne $expected -or
+            $ready.assetSha256 -cne $build.optionalSourceDependencySha256) {
+            throw 'Preparation progress or the reloaded TextAsset differs from the signed dependency.'
+        }
+        $null = Get-UpdateCachedArtifact $Context $artifact.sha256
+        return [ordered]@{ rejected = $rejected; prefix = $prefix; checkpoint = $checkpoint; partial = $partial
+            server = $get; response = $response; client = $read; ready = $ready }
+    } finally {
+        $Context.server.ClearTransferShape($target)
+    }
+}
+
 function Invoke-UpdateResumeContracts([object] $Context) {
     if (-not $Context.tuned -or $Context.encrypted) { throw 'Resume contracts require the tuned ordinary transfer route.' }
     Register-UpdateArtifacts $Context
@@ -1998,6 +2106,10 @@ function Invoke-UpdateResumeContracts([object] $Context) {
             $null = Invoke-UpdateRun $Context "resume-$fault-warm" -Boot Activated -Active B -Previous A -Highest B -Advance
             if (@($Context.report.runs[$Context.report.runs.Count - 1].requests | Where-Object target -CEQ $target).Count -ne 0) {
                 throw 'The post-recovery warm restart requested the artifact.'
+            }
+            if ($fault -cin @('same-session-resume', 'ignore-range')) {
+                $behavior = if ($fault -ceq 'ignore-range') { 'ignore' } else { 'honor' }
+                $observe['keyed'] = Invoke-UpdateKeyedResume $Context $behavior
             }
             if ($fault -ceq 'bad-prefix-busy') {
                 Set-UpdateOnline $Context $false

@@ -119,6 +119,49 @@ namespace YLFramework.Resource.Encryption.Tests
             Assert.That(root.Q("workbench-delivery-build-notices"), Is.Null);
         }
 
+        [Test]
+        public void SharedExtractionRejectsProtectionOrCustomProvidersOnEitherSide()
+        {
+            var protectedGroup = CreateProtected("Protected", EncryptedBundleDeliveryMode.Embedded,
+                ValidKeyId, EmbeddedLoadPath);
+            var custom = _settings.CreateGroup("Custom", false, false, false, null, typeof(BundledAssetGroupSchema));
+            SetBundleProvider(custom.GetSchema<BundledAssetGroupSchema>(), typeof(EncryptedAssetBundleProvider));
+            var ordinary = _settings.DefaultGroup;
+            SaveSettings();
+
+            // 选装测试程序集没有主包内部访问权。直接核对来源和目标共用的判定，主包不引用选装程序集。
+            var type = typeof(ResourceWorkbenchWindow).Assembly.GetType("YLFramework.Editor.Resource.ResourceBuildAnalysis", true);
+            var validate = type.GetMethod("GroupIssue", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(validate, Is.Not.Null);
+            Assert.That(Issue(ordinary), Is.Null);
+            Assert.That(Issue(protectedGroup), Does.Contain("交付保护"));
+            Assert.That(Issue(custom), Does.Contain("交付保护"));
+            SetBundleProvider(protectedGroup.GetSchema<BundledAssetGroupSchema>(), typeof(AssetBundleProvider));
+            Assert.That(Issue(protectedGroup), Does.Contain("交付保护"),
+                "The protection schema alone must also prevent extraction.");
+            Assert.That(protectedGroup.entries, Is.Empty);
+            Assert.That(custom.entries, Is.Empty);
+
+            string Issue(AddressableAssetGroup group) => (string)validate.Invoke(null, new object[] { group, null });
+        }
+
+        [UnityTest]
+        public IEnumerator MatchedProviderShowsOneCompactBoundaryInEachOrdinaryBuildArea()
+        {
+            var group = CreateProtected("Shared", EncryptedBundleDeliveryMode.Embedded, ValidKeyId, EmbeddedLoadPath);
+            SaveSettings();
+            yield return OpenDelivery(_settings);
+            var root = _window.rootVisualElement;
+            var card = root.Q("workbench-delivery-extension");
+            Assert.That(FindRow(card, group.name).Q(className: "yl-delivery-dot-ready"), Is.Not.Null);
+            Assert.That(RowText(card, "保护组"), Does.Contain("共 1 个").And.Contain("参与构建 1 个"));
+            Assert.That(RowText(card, group.name), Does.Contain("随包").And.Contain("公有依赖豁免 0 项"));
+            Assert.That(TextIn(card), Does.Not.Contain("EncryptedBundleExporter").And.Not.Contain("BuildVersioned"));
+            Assert.That(card.Query("workbench-delivery-extension-row").ToList(), Has.Count.EqualTo(2));
+            AssertBuildBoundary(root.Q("workbench-delivery-full"));
+            AssertBuildBoundary(root.Q("workbench-delivery-update"));
+        }
+
         [UnityTest]
         public IEnumerator RealConfigurationsReportModesParticipationAndBothProviderMismatches()
         {
@@ -157,10 +200,9 @@ namespace YLFramework.Resource.Encryption.Tests
             Assert.That(card, Is.Not.Null);
             Assert.That(TextIn(card), Does.Contain("加密交付概览"));
             Assert.That(RowText(card, "保护组"), Does.Contain("共 6 个").And.Contain("参与构建 4 个"));
-            Assert.That(RowText(card, embedded.name),
-                Does.Contain("（Embedded）"));
+            Assert.That(RowText(card, embedded.name), Does.StartWith("随包 · "));
             Assert.That(RowText(card, embedded.name), Does.Contain("keyId 格式有效").And.Contain("公有依赖豁免 0 项"));
-            Assert.That(RowText(card, remote.name), Does.Contain("RemoteHttps").And.Contain("keyId 格式有效"));
+            Assert.That(RowText(card, remote.name), Does.StartWith("远端 HTTPS · ").And.Contain("keyId 格式有效"));
             var excludedDetail = RowText(card, excluded.name);
             Assert.That(excludedDetail,
                 Does.Contain("未参与构建").And.Contain("keyId 缺失").And.Contain("HTTPS 发布子目录"));
@@ -176,6 +218,8 @@ namespace YLFramework.Resource.Encryption.Tests
             Assert.That(RowText(card, wrongProvider.name),
                 Does.Contain("需要配套的加密 Bundle Provider").And.Contain("请使用 LZ4"));
             Assert.That(RowText(card, reverse.name), Does.Contain("缺少 EncryptedBundleGroupSchema"));
+            Assert.That(FindRow(card, wrongProvider.name).Q(className: "yl-delivery-dot-warning"), Is.Not.Null);
+            Assert.That(FindRow(card, reverse.name).Q(className: "yl-delivery-dot-warning"), Is.Not.Null);
             Assert.That(RowText(card, originalDefault.name), Does.Contain("请保留普通默认分组"));
             Assert.That(TextIn(card), Does.Not.Contain(ValidKeyId).And.Not.Contain(InvalidKeyId)
                 .And.Not.Contain("fixture-invalid-guid").And.Not.Contain("example.invalid"));
@@ -290,7 +334,8 @@ namespace YLFramework.Resource.Encryption.Tests
                     Assert.That(File.ReadAllBytes(path), Is.EqualTo(before[path]), path);
                 }
 
-                Assert.That(TextIn(root.Q("workbench-delivery-build-notices")), Does.Contain("EncryptedBundleExporter"));
+                AssertBuildBoundary(root.Q("workbench-delivery-full"));
+                AssertBuildBoundary(root.Q("workbench-delivery-update"));
                 Assert.That(TextIn(root.Q("workbench-build-check-GroupsAndSchemasSaved")), Does.Contain("受阻"));
                 AssetDatabase.SaveAssetIfDirty(config);
                 yield return WaitFor(() => !EditorUtility.IsDirty(config) &&
@@ -304,9 +349,7 @@ namespace YLFramework.Resource.Encryption.Tests
                 Submit(root.Q<Button>("workbench-full-build"));
                 var dialog = root.Q("workbench-build-confirmation");
                 Assert.That(dialog, Is.Not.Null, TextIn(root.Q("workbench-delivery-preflight")));
-                var notice = dialog.Q("workbench-delivery-build-notice");
-                Assert.That(notice, Is.Not.Null);
-                Assert.That(TextIn(notice), Does.Contain("EncryptedBundleExporter"));
+                AssertBuildBoundary(dialog);
                 Submit(dialog.Q<Button>("workbench-build-cancel"));
                 Assert.That(root.Q("workbench-build-confirmation"), Is.Null);
                 Assert.That(File.Exists(archive) || File.Exists(archive + ".meta"), Is.False);
@@ -492,6 +535,15 @@ namespace YLFramework.Resource.Encryption.Tests
 
         private static string RowText(VisualElement root, string caption) =>
             FindRow(root, caption).Q<Label>(className: "yl-delivery-check-detail").text;
+
+        private static void AssertBuildBoundary(VisualElement area)
+        {
+            var notices = area.Query("workbench-delivery-build-notice").ToList();
+            Assert.That(notices, Has.Count.EqualTo(1));
+            Assert.That(notices[0].ClassListContains("yl-delivery-notice-warning"), Is.True);
+            Assert.That(TextIn(notices[0]), Does.Contain("普通构建").And.Contain("不生成加密或签名")
+                .And.Contain("发布流程").And.Not.Contain("错配").And.Not.Contain("EncryptedBundleExporter"));
+        }
 
         private static string TextIn(VisualElement root)
         {

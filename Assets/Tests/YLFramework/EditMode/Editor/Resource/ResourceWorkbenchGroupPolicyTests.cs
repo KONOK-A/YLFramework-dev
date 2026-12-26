@@ -13,6 +13,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using CompressionMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundleCompressionMode;
 using PackingMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundlePackingMode;
@@ -68,6 +69,73 @@ namespace YLFramework.Tests.Resource
             {
                 Assert.That(AssetDatabase.DeleteAsset(_root), Is.True, _root);
             }
+        }
+
+        [Test]
+        public void TargetSummaryFollowsSavedStrategyWithoutApplyingOtherDrafts()
+        {
+            var original = Values();
+            var pending = new ResourceGroupPolicyEdits.Draft(_group) { Path = ResourceGroupPolicyEdits.PathTemplate.Remote };
+            var query = new ResourceWorkbenchQuery(_settings);
+            var dialog = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Add, null,
+                query.Groups.Where(group => group.CanEdit).ToArray(), query.Labels, _group, null, (_, _) => { }, () => { });
+            var summary = dialog.Q<Label>("workbench-target-policy");
+            Assert.That(summary, Is.Not.Null, "The selected destination should explain where and how it packs assets.");
+            Assert.That(summary.text, Does.Contain("本地").And.Contain("合包").And.Contain("LZ4"));
+            Assert.That(Values(), Is.EqualTo(original));
+            Assert.That(EditorUtility.IsDirty(_settings) || EditorUtility.IsDirty(_group) || EditorUtility.IsDirty(_schema),
+                Is.False);
+            Assert.That(pending.HasChanges, Is.True);
+        }
+
+        [Test]
+        public void TargetSummaryDistinguishesExcludedCustomAndUnavailableGroups()
+        {
+            string Summary() => ResourceGroupPolicyEdits.DescribeTarget(_group, hasLabels: false);
+
+            var policy = new ResourceGroupPolicyEdits.Draft(_group)
+            {
+                Path = ResourceGroupPolicyEdits.PathTemplate.Remote,
+                Packing = PackingMode.PackTogetherByLabel,
+                Compression = CompressionMode.LZMA,
+                AddressKey = false,
+                LabelKey = false
+            };
+            if (policy.InheritsDefaults)
+            {
+                policy.UseGroupCompression();
+                policy.Compression = CompressionMode.LZMA;
+            }
+            Assert.That(policy.Apply(), Is.True);
+            Assert.That(Summary(), Does.Contain("远端 · 按标签组合打包 · LZMA").And.Contain("不发布地址"));
+            Assert.That(Summary(), Does.Not.Contain("不发布标签"));
+            Assert.That(ResourceGroupPolicyEdits.DescribeTarget(_group, hasLabels: true), Does.Contain("不发布标签"));
+
+            var id = _settings.profileSettings.CreateValue("UI.Load", "Custom");
+            _schema.LoadPath.SetVariableById(_settings, id);
+            Assert.That(Summary(), Does.StartWith("自定义路径"));
+            var active = _settings.activeProfileId;
+            using (var data = new SerializedObject(_settings))
+            {
+                data.FindProperty(ResourceActiveProfiles.ActiveIdProperty).stringValue = "";
+                data.ApplyModifiedPropertiesWithoutUndo();
+                Assert.That(Summary(), Does.Contain("缺少活动 Profile"));
+                Assert.That(ResourceGroupPolicyEdits.ReadActiveProfileId(_settings), Is.Empty);
+                data.FindProperty(ResourceActiveProfiles.ActiveIdProperty).stringValue = active;
+                data.ApplyModifiedPropertiesWithoutUndo();
+            }
+#if YL_ADDRESSABLES_5
+            _schema.IsEnabled = false;
+            Assert.That(Summary(), Does.Contain("打包规则已禁用"));
+            _schema.IsEnabled = true;
+#endif
+            var exclude = new ResourceGroupPolicyEdits.Draft(_group) { InBuild = false };
+            Assert.That(exclude.Apply(), Is.True);
+            Assert.That(Summary(), Does.Contain("已排除出构建"));
+            var other = _settings.CreateGroup("Special", false, false, false, null);
+            Assert.That(ResourceGroupPolicyEdits.DescribeTarget(other, false), Does.Contain("策略未知"));
+            _settings.RemoveGroup(other);
+            Assert.That(ResourceGroupPolicyEdits.DescribeTarget(other, false), Does.Contain("失效"));
         }
 
         [UnityTest]
@@ -539,6 +607,52 @@ namespace YLFramework.Tests.Resource
         }
 
         [Test]
+        public void IncompletePathTemplateRevealsTheProblemWithoutApplyingTheDraft()
+        {
+            _settings.profileSettings.RemoveValue(Variable(AddressableAssetSettings.kRemoteLoadPath));
+            var window = EditorWindow.CreateWindow<PolicyTestWindow>();
+            try
+            {
+                var view = ResourceGroupPolicyEdits.CreateView(_group, null, settings: _settings);
+                window.rootVisualElement.Add(view);
+                var details = view.Q<Foldout>("group-policy-path-details");
+                Assert.That(details, Is.Not.Null);
+                Assert.That(details.value, Is.False);
+                var path = view.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>(
+                    "group-policy-path");
+                path.value = ResourceGroupPolicyEdits.PathTemplate.Remote;
+                Assert.That(details.value, Is.True);
+                Assert.That(view.Query<Label>().ToList().Any(label =>
+                    label.text?.Contains("缺少完整的构建与加载路径变量") == true &&
+                    label.style.display.value != DisplayStyle.None), Is.True);
+                Assert.That(_schema.LoadPath.Id, Is.EqualTo(Variable(AddressableAssetSettings.kLocalLoadPath)));
+                Assert.That(EditorUtility.IsDirty(_schema), Is.False);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [Test]
+        public void MissingProfileValueRevealsDetailsOnceAndKeepsTheOtherPath()
+        {
+            _settings.profileSettings.SetValue(_settings.activeProfileId, AddressableAssetSettings.kLocalLoadPath,
+                AddressableAssetProfileSettings.undefinedEntryValue);
+            var view = ResourceGroupPolicyEdits.CreateView(_group, null);
+            var details = view.Q<Foldout>("group-policy-path-details");
+            Assert.That(details, Is.Not.Null);
+            Assert.That(details.value, Is.True);
+            Assert.That(details.Q<Label>("group-policy-load-path-value").text, Is.EqualTo("未配置"));
+            Assert.That(details.Q<Label>("group-policy-build-path-value").text,
+                Is.EqualTo(_settings.profileSettings.GetValueById(_settings.activeProfileId, _schema.BuildPath.Id)));
+            details.value = false;
+            ResourceGroupPolicyEdits.RefreshView(view);
+            Assert.That(details.value, Is.False);
+            Assert.That(view.Q<Label>("group-policy-path-note").text, Does.Contain("未配置"));
+        }
+
+        [Test]
         public void CustomProfileReferenceSurvivesAnUnrelatedEditAndReadOnlyGroupsCannotApply()
         {
             const string variableName = "Custom.WorkbenchBuildPath";
@@ -548,7 +662,10 @@ namespace YLFramework.Tests.Resource
             var draft = new ResourceGroupPolicyEdits.Draft(_group) { LabelKey = false };
             Assert.That(draft.Path, Is.EqualTo(ResourceGroupPolicyEdits.PathTemplate.Existing));
             Assert.That(draft.DescribePaths(false).Build.Value, Is.EqualTo(template));
-            VisualElement pathBlock = ResourceGroupPolicyEdits.CreateView(_group, null).Q("group-policy-paths");
+            var details = ResourceGroupPolicyEdits.CreateView(_group, null).Q<Foldout>("group-policy-path-details");
+            Assert.That(details, Is.Not.Null);
+            Assert.That(details.value, Is.True);
+            VisualElement pathBlock = details.Q("group-policy-paths");
             Assert.That(pathBlock.Q<Label>("group-policy-build-path-title").text, Is.EqualTo("构建路径 · " + variableName));
             var pathValue = pathBlock.Q<Label>("group-policy-build-path-value");
             Assert.That(pathValue.text, Is.EqualTo(template));
@@ -636,6 +753,15 @@ namespace YLFramework.Tests.Resource
             var bytes = File.ReadAllBytes(schemaPath);
             try
             {
+                // 使用真实分栏和滚动约束，避免保存后在无样式窗口中反复重算布局。
+                var root = window.rootVisualElement;
+                var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(FrameworkPackagePaths.AssetPath(
+                    typeof(ResourceWorkbenchWindow).Assembly, "Editor/Systems/Resource/Workbench/ResourceWorkbench.uss"));
+                Assert.That(sheet, Is.Not.Null);
+                root.styleSheets.Add(sheet);
+                root.AddToClassList("yl-shell");
+                root.AddToClassList(EditorGUIUtility.isProSkin ? "yl-dark" : "yl-light");
+
                 var view = Mount(_settings, _group);
                 yield return null;
                 var toolbar = view.Q("group-policy-toolbar");
@@ -712,13 +838,24 @@ namespace YLFramework.Tests.Resource
                 Assert.That(File.ReadAllBytes(schemaPath), Is.EqualTo(bytes));
                 Assert.That(view.Q<Button>("group-policy-save").enabledSelf, Is.True);
                 Assert.That(view.Q<Button>("group-policy-save").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                var files = view.Q<Foldout>("group-policy-storage-files");
+                Assert.That(files, Is.Not.Null);
+                Assert.That(files.value, Is.False);
+                var pendingFiles = ResourceConfigurationSave.InspectPolicy(_settings, _schema).Pending;
+                Assert.That(files.text, Does.Contain(pendingFiles.Count.ToString()));
+                files.value = true;
+                Assert.That(files.Q<Label>("group-policy-storage-paths").text, Is.EqualTo(string.Join("\n", pendingFiles)));
+                ResourceGroupPolicyEdits.RefreshView(view);
+                Assert.That(files.value, Is.True);
                 yield return null;
                 Assert.That(view.focusController.focusedElement, Is.SameAs(view.Q<Button>("group-policy-save")));
 
                 view.Q<Toggle>("group-policy-in-build").value = inBuild;
                 Submit(view.Q<Button>("group-policy-save"));
                 Assert.That(view.Q<Button>("group-policy-save").enabledSelf, Is.False);
+                Assert.That(files.style.display.value, Is.EqualTo(DisplayStyle.None));
                 yield return null;
+                Assert.That(view.Q<ScrollView>("group-policy-scroll").contentViewport.layout.height, Is.GreaterThan(0));
                 Assert.That(view.focusController.focusedElement, Is.SameAs(view.Q<Label>("group-policy-title")));
                 Assert.That(view.Q<Label>("group-policy-pending").text, Is.EqualTo("有待应用更改"));
                 Assert.That(_schema.IncludeInBuild, Is.EqualTo(!inBuild));
@@ -753,6 +890,18 @@ namespace YLFramework.Tests.Resource
                 yield return null;
 
                 var path = view.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>("group-policy-path");
+                var details = view.Q<Foldout>("group-policy-path-details");
+                Assert.That(details, Is.Not.Null);
+                Assert.That(details.value, Is.False);
+                Assert.That(details.text, Does.Contain("路径"));
+                details.value = true;
+                var resolve = details.Q<Button>("group-policy-resolve-paths");
+                Assert.That(resolve.text, Does.Contain("解析"));
+                Submit(resolve);
+                var expected = new ResourceGroupPolicyEdits.Draft(_group).DescribePaths(evaluate: true);
+                Assert.That(details.Q<Label>("group-policy-build-path-value").text, Is.EqualTo(expected.Build.Value));
+                Assert.That(details.Q<Label>("group-policy-load-path-value").text, Is.EqualTo(expected.Load.Value));
+                details.value = false;
                 var packing = view.Q<ResourceWorkbenchMenu.SelectField<PackingMode>>("group-policy-packing");
                 var compression = view.Q<ResourceWorkbenchMenu.SelectField<CompressionMode>>("group-policy-compression");
                 var inBuild = view.Q<Toggle>("group-policy-in-build");
@@ -796,6 +945,7 @@ namespace YLFramework.Tests.Resource
                 window.rootVisualElement.Add(readOnlyView);
                 Assert.That(readOnlyView.Q<Button>("workbench-help-packing").enabledInHierarchy, Is.True);
                 Assert.That(readOnlyView.Q<Button>("workbench-help-keys").enabledInHierarchy, Is.True);
+                Assert.That(readOnlyView.Q<Foldout>("group-policy-path-details").enabledInHierarchy, Is.True);
                 Assert.That(readOnlyView.Q<Toggle>(address.name).enabledInHierarchy, Is.False);
             }
             finally

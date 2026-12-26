@@ -14,7 +14,7 @@ namespace YLFramework.Editor.Resource
     /// <summary>将官方 Play Mode Script 选择器接入资源工作台。</summary>
     internal static class ResourcePlayModeScripts
     {
-        private const string UnknownMode = "Play Mode · 待读取";
+        private const string UnknownMode = "Play Mode · 未读取";
         private const string LocalPreferenceHint = "Play Mode Script 决定编辑器进入 Play Mode 时如何读取资源。切换会保存本机偏好。";
 
         internal static string CachePath => Path.Combine(Application.dataPath, "..", "Library", "AddressablesConfig.dat");
@@ -189,7 +189,7 @@ namespace YLFramework.Editor.Resource
                 _settings = settings ?? throw new ArgumentNullException(nameof(settings));
                 Button = new Button(OpenMenu) { name = "resource-play-mode", userData = this, enableRichText = false };
                 Button.AddToClassList("resource-state-chip");
-                ResourceWorkbenchInteraction.ShowClippedText(Button, Button);
+                Button.displayTooltipWhenElided = false;
                 ResourceWorkbenchMenu.BindTrigger(Button);
                 Button.RegisterCallback<AttachToPanelEvent>(OnAttach);
                 Button.RegisterCallback<DetachFromPanelEvent>(OnDetach);
@@ -274,7 +274,7 @@ namespace YLFramework.Editor.Resource
                 if (!_displayIndex.HasValue)
                 {
                     Button.text = UnknownMode;
-                    Button.tooltip = "当前没有可读取的本机缓存。展开 Play Mode Script 后可请求 Unity 读取。";
+                    Button.tooltip = "在菜单中选择“读取当前选项…”查看本机 Play Mode Script。";
                     return;
                 }
 
@@ -291,7 +291,8 @@ namespace YLFramework.Editor.Resource
                 string name = BuilderName(asset);
                 Button.text = name;
                 var hint = BuilderHint(asset.GetType());
-                Button.tooltip = hint == null ? LocalPreferenceHint : hint + "\n" + LocalPreferenceHint;
+                var help = hint == null ? LocalPreferenceHint : hint + "\n" + LocalPreferenceHint;
+                Button.tooltip = name + "\n" + help;
             }
 
             private void OpenMenu()

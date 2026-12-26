@@ -25,6 +25,7 @@ namespace YLFramework.Testing
 {
     public static class ContentUpdatePlayerProbe
     {
+        public const string OptionalChapterLabel = "YL.OptionalChapter";
         private const string RequestArgument = "-ylContentUpdateRequest";
 #if ENABLE_IL2CPP
         private const string Backend = "IL2CPP";
@@ -42,6 +43,7 @@ namespace YLFramework.Testing
             public string k1Path, k2Path, oldAddress, newAddress, preexisting, legacyCacheCatalog;
             public string optionalAddress, retainedAddress, sceneAddress, sceneRootName, sceneObjectName, atlasAddress, atlasSpriteName;
             public string[] optionalRoutes, retainedRoutes;
+            public bool prepareByKeys;
             public bool encrypted, observeTransfers, publicHttps, blockPublisher;
             public string spaceFaultRoute;
             public long spaceBeforeBytes, spaceWriteLimit;
@@ -81,6 +83,9 @@ namespace YLFramework.Testing
             public int spacePreflightChecks;
             public TransferRead[] transferReads;
             public TransferResponse[] transferResponses;
+#if YL_CONTENT_UPDATE_TUNED && !YL_CONTENT_UPDATE_REPLAY
+            public KeyedTransfer keyedTransfer;
+#endif
             public string publicPublisher, checkedDigest, offlineRejection;
             public int offlineBlockedConnections;
             public long spaceFaultStageBytes;
@@ -113,6 +118,11 @@ namespace YLFramework.Testing
             public string manifestDigest, coldError, coldDetail, coldDownloadError, assetSha256;
             public string[] routes, closure;
             public long expectedSize, sizeBefore = -1, sizeAfter = -1;
+            public long preparedBytes = -1;
+            public long warmBytes = -1;
+            public string missingError;
+            public string canceledStatus;
+            public string concurrentError;
             public long prepareKeyRents, prepareMountAttempts, prepareKeyRequests;
             public Material material;
         }
@@ -172,6 +182,19 @@ namespace YLFramework.Testing
             public int status;
             public long declared;
         }
+
+#if YL_CONTENT_UPDATE_TUNED && !YL_CONTENT_UPDATE_REPLAY
+        [Serializable]
+        private sealed class KeyedTransfer
+        {
+            public long sizeBefore;
+            public long sizeAfter;
+            public long totalBytes;
+            public long downloadedBytes;
+            public string stage;
+            public string assetSha256;
+        }
+#endif
 
         private sealed class UnavailablePublisherProxy : IDisposable
         {
@@ -711,11 +734,17 @@ namespace YLFramework.Testing
                     result.cleanupRemoved = await updates.CleanupAsync();
                     result.operationStatus = "CleanupComplete";
                     break;
+#if YL_CONTENT_UPDATE_TUNED && !YL_CONTENT_UPDATE_REPLAY
+                case "key-transfer":
+                    await CheckKeyedTransferAsync(startup.Resources, scope, result);
+                    break;
+#endif
                 case "optional-cold":
                     result.optional = DescribeOptional(updates.LastStartup.Manifest, request);
                     await ReadColdOptionalAsync(startup.Resources, scope, request, result.optional);
                     result.operationStatus = "OptionalCold";
                     break;
+                case "optional-cancel":
                 case "optional-prepare":
                     {
                         result.optional = DescribeOptional(updates.LastStartup.Manifest, request);
@@ -727,7 +756,27 @@ namespace YLFramework.Testing
                     long mountAttempts = encrypted.MountAttempts;
                     long keyRequests = keys.TotalRequests;
 #endif
-                        await updates.PrepareActiveAsync(result.optional.routes);
+                        bool cancelOptional = request.operation == "optional-cancel";
+                        if (request.prepareByKeys || cancelOptional)
+                        {
+#if YL_CONTENT_UPDATE_REPLAY
+                            throw new InvalidOperationException("The archived transfer replay cannot use keyed preparation.");
+#else
+                            if (cancelOptional)
+                            {
+                                await CancelOptionalTransferAsync(startup.Resources, updates, request.optionalAddress,
+                                    result.optional);
+                            }
+                            else
+                            {
+                                await PrepareOptionalByKeysAsync(startup.Resources, request.optionalAddress, result.optional);
+                            }
+#endif
+                        }
+                        else
+                        {
+                            await updates.PrepareActiveAsync(result.optional.routes);
+                        }
 #if YL_CONTENT_UPDATE_ENCRYPTION
                     result.optional.prepareKeyRents = encrypted.KeyRents - keyRents;
                     result.optional.prepareMountAttempts = encrypted.MountAttempts - mountAttempts;
@@ -735,10 +784,13 @@ namespace YLFramework.Testing
                     Require(result.optional.prepareKeyRents == 0 && result.optional.prepareMountAttempts == 0 &&
                         result.optional.prepareKeyRequests == 0, "Optional preparation requested a key or tried to mount a Bundle.");
 #endif
-                        await ReadPreparedOptionalAsync(startup.Resources, scope, request, result.optional);
+                        if (!cancelOptional)
+                        {
+                            await ReadPreparedOptionalAsync(startup.Resources, scope, request, result.optional);
+                        }
                         result.held.after = Measure(lease.Asset);
                         result.held.newFound = await HasLocationAsync(request.newAddress);
-                        result.operationStatus = "OptionalPrepared";
+                        result.operationStatus = cancelOptional ? "OptionalCanceled" : "OptionalPrepared";
                         break;
                     }
                 case "optional-read":
@@ -844,6 +896,61 @@ namespace YLFramework.Testing
             };
         }
 
+#if YL_CONTENT_UPDATE_TUNED && !YL_CONTENT_UPDATE_REPLAY
+        private static async Task CheckKeyedTransferAsync(ResourceSystem resources, ResourceScope scope, Result result)
+        {
+            // 直接定位 B 中可选章节的独立依赖，避免把章节根 Bundle 的字节混入续传样本。
+            const string Address = "Optional-Dependency";
+            var keys = new[] { Address };
+            var observed = new KeyedTransfer();
+            result.keyedTransfer = observed;
+            observed.sizeBefore = await resources.GetDownloadSizeAsync(keys);
+            using var request = resources.PrepareDependenciesAsync(keys);
+            try
+            {
+                Require(await request, "The signed dependency was not prepared.");
+                result.operationStatus = "Prepared";
+            }
+            catch (ResourceException error) when (error.Kind == ResourceError.LoadFailed &&
+                error.InnerException is InvalidDataException invalid &&
+                invalid.Message.Contains("signed length or SHA-256"))
+            {
+                result.operationStatus = "VerificationFailed";
+                result.operationDetail = error.InnerException.GetType().Name;
+            }
+            catch (ResourceException error) when (error.Kind == ResourceError.LoadFailed &&
+                error.InnerException is IOException or System.Net.Http.HttpRequestException)
+            {
+                result.operationStatus = "TransferFailed";
+                result.operationDetail = error.InnerException.GetType().Name;
+            }
+
+            var progress = request.DownloadProgress;
+            observed.stage = progress.Stage.ToString();
+            observed.totalBytes = progress.TotalBytes ?? -1;
+            observed.downloadedBytes = progress.DownloadedBytes ?? -1;
+            observed.sizeAfter = await resources.GetDownloadSizeAsync(keys);
+            if (result.operationStatus == "Prepared")
+            {
+                Require(request.Status == ResourceRequestStatus.Succeeded && progress.Percent == 1f,
+                    "A verified dependency did not report complete transfer progress.");
+                var text = await scope.LoadAssetAsync<TextAsset>(Address);
+                observed.assetSha256 = Hash(text.bytes);
+            }
+            else if (result.operationStatus == "VerificationFailed")
+            {
+                Require(request.Status == ResourceRequestStatus.Failed && progress.Percent == 1f &&
+                    progress.Stage == ResourcePreparationStage.Verifying,
+                    "Receiving all bytes of a rejected file must not complete preparation.");
+            }
+            else
+            {
+                Require(request.Status == ResourceRequestStatus.Failed && progress.Percent is > 0f and < 1f,
+                    "The truncated dependency must expose partial progress and a failed request.");
+            }
+        }
+#endif
+
         private static OptionalContent DescribeOptional(ResourceContentManifest manifest, Request request)
         {
             bool chapter = !string.IsNullOrEmpty(request.optionalAddress);
@@ -902,6 +1009,106 @@ namespace YLFramework.Testing
             }
             throw new InvalidOperationException("A cold optional asset became available without explicit preparation.");
         }
+
+#if !YL_CONTENT_UPDATE_REPLAY
+        private static async Task CancelOptionalTransferAsync(ResourceSystem resources, ResourceContentUpdates updates,
+            string address, OptionalContent observed)
+        {
+            // 暂停首个真实文件的写入，让主线程在收到部分正文时检查进度、写者互斥和取消。
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            updates.BeforeArtifactWrite = (_, _, _) =>
+            {
+                if (!release.Task.Wait(TimeSpan.FromSeconds(30)))
+                {
+                    throw new TimeoutException("The optional transfer was never released.");
+                }
+            };
+            try
+            {
+                using var transfer = resources.PrepareDependenciesAsync(new[] { address });
+                double deadline = Time.realtimeSinceStartupAsDouble + 15;
+                while (!transfer.IsDone && !(transfer.DownloadProgress.DownloadedBytes > 0) &&
+                    Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    await Task.Yield();
+                }
+                var sample = transfer.DownloadProgress;
+                Require(!transfer.IsDone && sample.Stage == ResourcePreparationStage.Downloading &&
+                    sample.TotalBytes == observed.expectedSize && sample.DownloadedBytes > 0 &&
+                    sample.DownloadedBytes < sample.TotalBytes, "Expected real partial bytes before the first write.");
+                observed.preparedBytes = sample.DownloadedBytes.Value;
+
+                using var other = resources.PrepareDependenciesAsync(new[] { OptionalChapterLabel });
+                try
+                {
+                    await other;
+                }
+                catch (ResourceException error) when (error.Kind == ResourceError.Busy)
+                {
+                    observed.concurrentError = error.Kind.ToString();
+                }
+                Require(other.Status == ResourceRequestStatus.Failed && observed.concurrentError != null,
+                    "A concurrent request did not respect the signed writer lock.");
+                transfer.Cancel();
+                observed.canceledStatus = transfer.Status.ToString();
+                release.TrySetResult(true);
+                observed.sizeAfter = await resources.GetDownloadSizeAsync(new[] { address });
+                Require(transfer.Status == ResourceRequestStatus.Canceled &&
+                    transfer.DownloadProgress.Equals(sample) && observed.sizeAfter == observed.expectedSize,
+                    "Cancellation changed the frozen progress or marked incomplete files as prepared.");
+            }
+            finally
+            {
+                updates.BeforeArtifactWrite = null;
+                release.TrySetResult(true);
+            }
+        }
+
+        private static async Task PrepareOptionalByKeysAsync(ResourceSystem resources, string address, OptionalContent observed)
+        {
+            var label = new[] { OptionalChapterLabel };
+            var mixed = new[] { address, OptionalChapterLabel, address };
+            int leases = resources.GetDiagnostics().LeaseCount;
+            Require(await resources.GetDownloadSizeAsync(label) == observed.expectedSize &&
+                await resources.GetDownloadSizeAsync(mixed) == observed.expectedSize,
+                "The label and overlapping address keys must identify exactly the same signed files.");
+
+            using var canceled = resources.PrepareDependenciesAsync(label, new CancellationToken(canceled: true));
+            observed.canceledStatus = canceled.Status.ToString();
+            Require(canceled.Status == ResourceRequestStatus.Canceled &&
+                canceled.DownloadProgress.Stage != ResourcePreparationStage.Completed,
+                "A canceled chapter request must not report successful preparation.");
+            using var missing = resources.PrepareDependenciesAsync(new[] { address, address + "/not-published" });
+            try
+            {
+                await missing;
+            }
+            catch (ResourceException error) when (error.Kind == ResourceError.AddressNotFound)
+            {
+                observed.missingError = error.Kind.ToString();
+            }
+            Require(observed.missingError != null && missing.Status == ResourceRequestStatus.Failed &&
+                missing.DownloadProgress.Stage != ResourcePreparationStage.Completed &&
+                await resources.GetDownloadSizeAsync(label) == observed.expectedSize,
+                "An unknown key must fail the entire request without preparing the valid chapter.");
+
+            using var cold = resources.PrepareDependenciesAsync(label);
+            Require(await cold, "Preparing the optional chapter by label failed.");
+            var transfer = cold.DownloadProgress;
+            observed.preparedBytes = transfer.DownloadedBytes ?? -1;
+            Require(transfer.Stage == ResourcePreparationStage.Completed && transfer.Percent == 1f &&
+                transfer.TotalBytes == observed.expectedSize && observed.preparedBytes == observed.expectedSize,
+                "Cold preparation must count the full signed chapter and its dependency exactly once.");
+
+            using var warm = resources.PrepareDependenciesAsync(mixed);
+            Require(await warm, "Preparing the cached chapter by overlapping keys failed.");
+            var cached = warm.DownloadProgress;
+            observed.warmBytes = cached.DownloadedBytes ?? -1;
+            Require(cached.Stage == ResourcePreparationStage.Completed && cached.TotalBytes == 0 && observed.warmBytes == 0,
+                "Preparing cached signed content must not count the same transfer again.");
+            Require(resources.GetDiagnostics().LeaseCount == leases, "Chapter preparation changed business lease ownership.");
+        }
+#endif
 
         private static async Task ReadPreparedOptionalAsync(ResourceSystem resources, ResourceScope scope, Request request, OptionalContent observed)
         {

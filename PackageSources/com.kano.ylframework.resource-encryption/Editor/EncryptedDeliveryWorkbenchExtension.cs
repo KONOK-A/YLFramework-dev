@@ -58,12 +58,7 @@ namespace YLFramework.Resource.Encryption.Editor
                 AddGroupRow(report, group, context.ConfirmedDefaultGroupAssetPath, profileValues, ref remotePrefix);
             }
 
-            report.AddRow("正式交付", "固定加密交付使用 EncryptedBundleExporter.Build。签名交付使用 " +
-                "BuildVersionedBaseline / BuildVersionedUpdate。依赖放置、明文泄漏与发布成品由正式流程审计。",
-                HelpBoxMessageType.Info);
-            report.AddBuildNotice("检测到加密保护组或 Provider 错配。普通内容构建只生成 Addressables 输出。" +
-                "正式加密或签名交付请由项目发布流程调用 EncryptedBundleExporter。",
-                HelpBoxMessageType.Warning);
+            report.AddBuildNotice("普通构建不生成加密或签名制品，请使用项目发布流程。", HelpBoxMessageType.Warning);
         }
 
         private static void AddGroupRow(IResourceWorkbenchReport report, GroupConfiguration group,
@@ -133,10 +128,10 @@ namespace YLFramework.Resource.Encryption.Editor
             switch (mode)
             {
                 case EncryptedBundleDeliveryMode.Embedded:
-                    modeLabel = "随包（Embedded）";
+                    modeLabel = "随包";
                     break;
                 case EncryptedBundleDeliveryMode.RemoteHttps:
-                    modeLabel = "远端（RemoteHttps）";
+                    modeLabel = "远端 HTTPS";
                     break;
                 default:
                     modeLabel = "交付模式无效";

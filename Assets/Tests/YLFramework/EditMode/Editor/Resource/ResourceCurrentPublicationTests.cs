@@ -368,6 +368,11 @@ namespace YLFramework.Tests.ResourceBuild
             SelectPage(root, "diagnostics");
             yield return Wait(() => root.Q<Label>("workbench-event-record-status")?.text == "本轮等待资源会话");
             Assert.That(root.Q<Button>("workbench-event-record").enabledSelf, Is.False);
+            Assert.That(root.Q<Label>("workbench-event-empty").text, Does.Contain("服务启动后自动录制"));
+            Assert.That(root.Q<Label>("workbench-event-counts").text, Is.Empty);
+            Submit(root.Q<Button>("workbench-diagnostics-snapshots-tab"));
+            Assert.That(root.Q<Label>("workbench-snapshot-empty").text, Does.Contain("启动资源服务").And.Not.Contain("已采集"));
+            Assert.That(root.Q("workbench-snapshot-privacy").style.display.value, Is.EqualTo(DisplayStyle.None));
             _window.Close();
 
             yield return new ExitPlayMode();
@@ -483,7 +488,10 @@ namespace YLFramework.Tests.ResourceBuild
             Assert.That(system.GetDiagnosticsHistory().Count, Is.EqualTo(expectedSnapshots));
             if (!stopFirst)
             {
+                Assert.That(root.Q("workbench-snapshot-privacy").style.display.value, Is.EqualTo(DisplayStyle.None));
                 Submit(capture);
+                Assert.That(root.Q("workbench-snapshot-privacy").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(root.Q("workbench-snapshot-empty").style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(system.GetDiagnosticsHistory().Count, Is.EqualTo(++expectedSnapshots),
                     "Only the explicit capture button may add exactly one snapshot.");
             }

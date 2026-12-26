@@ -14,14 +14,42 @@ namespace YLFramework.Editor.Resource
 {
     internal static partial class ResourceEntryEdits
     {
-        private static void CheckNewConflicts(AddressableAssetSettings settings,
+        internal static HashSet<string> EnabledScenePaths() =>
+            new(EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path),
+                StringComparer.OrdinalIgnoreCase);
+
+        internal sealed class ConflictIndex
+        {
+            internal readonly Dictionary<string, KeyConflict> ByError = new(StringComparer.Ordinal);
+            internal readonly HashSet<string> Guids = new(StringComparer.Ordinal);
+        }
+
+        internal readonly struct KeyConflict
+        {
+            internal readonly string Key;
+            internal readonly int Count;
+            internal readonly EntryState First;
+            internal readonly EntryState Second;
+            internal readonly bool Existing;
+
+            internal KeyConflict(string key, int count, EntryState first, EntryState second, bool existing)
+            {
+                Key = key;
+                Count = count;
+                First = first;
+                Second = second;
+                Existing = existing;
+            }
+        }
+
+        private static ConflictIndex CheckNewConflicts(AddressableAssetSettings settings,
             Dictionary<string, EntryState> before, Dictionary<string, EntryState> after,
-            HashSet<string> beforeLabels, HashSet<string> afterLabels, List<string> errors, string requestedAddress = null)
+            HashSet<string> beforeLabels, HashSet<string> afterLabels, List<string> errors, string requestedAddress = null,
+            PackingPreview packing = null)
         {
             // 记录文件和 GUID，避免为预览创建官方隐式条目或临时 Settings。
             var folderAssets = new Dictionary<string, EntryState>(StringComparer.Ordinal);
-            var builtInScenes = new HashSet<string>(EditorBuildSettings.scenes.Where(scene => scene.enabled)
-                .Select(scene => scene.path), StringComparer.OrdinalIgnoreCase);
+            var builtInScenes = EnabledScenePaths();
             var allFolders = before.Values.Concat(after.Values).Where(row => row.IsFolder)
                 .Select(row => row.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var rootFolders = allFolders.Where(path => !allFolders.Any(parent =>
@@ -55,7 +83,7 @@ namespace YLFramework.Editor.Resource
                 {
                     errors.Add($"资源地址“{requestedAddress}”已由{Describe(publications[0])}发布为资源目录键。");
                 }
-                return;
+                return null;
             }
 
             var afterKeys = ProjectKeys(after, afterLabels);
@@ -63,19 +91,31 @@ namespace YLFramework.Editor.Resource
             AddBuiltInKeys(settings, beforeLabels, beforeKeys);
             AddBuiltInKeys(settings, afterLabels, afterKeys);
 #endif
-            // 只阻止本批新引入的冲突。用键和双方归属比较，避免同名键换了冲突对象却被当作旧问题。
-            var existing = new HashSet<(string Key, string First, string Second, bool BuiltIn)>();
-            foreach (var conflict in FindConflicts(beforeKeys))
+            ConflictIndex conflicts = null;
+            foreach (var (key, matches) in afterKeys)
             {
-                existing.Add(conflict.Identity);
-            }
-            foreach (var conflict in FindConflicts(afterKeys))
-            {
-                if (existing.Add(conflict.Identity))
+                if (matches.Count < 2 || matches.All(match => match.IsShared))
                 {
-                    errors.Add($"资源目录键“{conflict.Key}”同时由{Describe(conflict.First)}与{Describe(conflict.Second)}发布。");
+                    continue;
+                }
+                beforeKeys.TryGetValue(key, out var previous);
+                if (FindNewConflict(previous, matches) is { } conflict)
+                {
+                    // 同一条目的地址和标签可能同名。按发布条目计数，只列出一对实际新增冲突的双方。
+                    int count = matches.Select(match => (match.Entry.Guid, match.BuiltIn)).Distinct().Count();
+                    var first = Describe(conflict.First);
+                    var second = Describe(conflict.Second);
+                    var error = count == 2
+                        ? $"资源目录键“{key}”同时由{first}与{second}发布。"
+                        : $"资源目录键“{key}”共有 {count} 个发布条目。其中{first}与{second}发生新冲突。";
+                    errors.Add(error);
+                    conflicts ??= new ConflictIndex();
+                    conflicts.ByError[error] = new KeyConflict(key, count, conflict.First.Entry, conflict.Second.Entry,
+                        conflict.Existing);
+                    MarkConflictRows(matches, conflicts.Guids);
                 }
             }
+            return conflicts;
 
             Dictionary<string, List<PublishedKey>> ProjectKeys(Dictionary<string, EntryState> explicitEntries, HashSet<string> labels)
             {
@@ -95,11 +135,13 @@ namespace YLFramework.Editor.Resource
                         }
                         if (members != null)
                         {
+                            packing?.MarkCollection(entry.Group);
                             foreach (var member in members)
                             {
                                 if (!explicitEntries.ContainsKey(member.Guid))
                                 {
-                                    Publish(member.With(entry.Group, member.Address, member.Labels.Union(entry.Labels, StringComparer.Ordinal)));
+                                    Publish(member.With(entry.Group, member.Address,
+                                        member.Labels.Union(entry.Labels, StringComparer.Ordinal)), sourceGuid: entry.Guid);
                                 }
                             }
                             continue;
@@ -129,7 +171,7 @@ namespace YLFramework.Editor.Resource
                 }
                 return keys;
 
-                void Publish(EntryState entry, EntryState folder = null)
+                void Publish(EntryState entry, EntryState folder = null, string sourceGuid = null)
                 {
                     if (entry.Group == null || string.IsNullOrEmpty(entry.Path))
                     {
@@ -154,6 +196,7 @@ namespace YLFramework.Editor.Resource
                         return;
                     }
 
+                    packing?.Include(entry, folder, ReferenceEquals(explicitEntries, after));
                     foreach (var (key, kind) in ResourceAddressablesAuthoring.GetPublishedKeys(schema,
                         folder?.Group, folder?.Address, entry.Address, entry.Guid, entry.Labels, labels))
                     {
@@ -163,7 +206,7 @@ namespace YLFramework.Editor.Resource
                         }
                         bool isShared = kind is ResourceAddressablesAuthoring.PublicationKind.Label or
                             ResourceAddressablesAuthoring.PublicationKind.Folder;
-                        AddKey(keys, key, new PublishedKey(entry, isShared));
+                        AddKey(keys, key, new PublishedKey(entry, isShared, sourceGuid: folder?.Guid ?? sourceGuid));
                     }
                 }
             }
@@ -223,33 +266,80 @@ namespace YLFramework.Editor.Resource
             matches.Add(publication);
         }
 
-        private static IEnumerable<KeyConflict> FindConflicts(Dictionary<string, List<PublishedKey>> keys)
+        private static void MarkConflictRows(List<PublishedKey> matches, HashSet<string> guids)
         {
-            foreach (var (key, matches) in keys)
+            // 同键不一定冲突。每类发布者最多取两个不同 GUID，足以排除自身且避免逐对比较。
+            var owners = new List<ResourceAddressablesAuthoring.KeyOwner>();
+            foreach (var group in matches.GroupBy(match => (match.Entry.IsScene, match.IsShared, match.BuiltIn)))
             {
-                if (matches.Count < 2)
+                var first = group.First();
+                owners.Add(first.Owner);
+                foreach (var other in group)
                 {
-                    continue;
-                }
-                // 标签和文件夹键允许共享。只从独占键出发检查冲突，两个独占键之间只需比较一次。
-                for (var i = 0; i < matches.Count; i++)
-                {
-                    var single = matches[i];
-                    if (single.IsShared)
+                    if (other.Entry.Guid != first.Entry.Guid)
                     {
-                        continue;
-                    }
-                    for (var j = 0; j < matches.Count; j++)
-                    {
-                        var other = matches[j];
-                        if ((!other.IsShared && j <= i) || !single.Owner.ConflictsWith(other.Owner))
-                        {
-                            continue;
-                        }
-                        yield return new KeyConflict(key, single, other);
+                        owners.Add(other.Owner);
+                        break;
                     }
                 }
             }
+            foreach (var match in matches)
+            {
+                if (match.BuiltIn)
+                {
+                    continue;
+                }
+                var current = match.Owner;
+                foreach (var owner in owners)
+                {
+                    if (current.ConflictsWith(owner))
+                    {
+                        // 移除显式条目可能重新暴露隐式成员，编辑文件夹或集合也可能改变成员的发布键。
+                        guids.Add(match.Entry.Guid);
+                        if (match.SourceGuid != null)
+                        {
+                            guids.Add(match.SourceGuid);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        private static (PublishedKey First, PublishedKey Second, bool Existing)? FindNewConflict(
+            List<PublishedKey> previous, List<PublishedKey> matches)
+        {
+            var before = previous?.ToLookup(match => match.Entry.Guid, StringComparer.Ordinal);
+            var exclusive = matches.Where(match => !match.IsShared).ToList();
+            foreach (var first in matches)
+            {
+                // 路径在同一轮预览中固定。新增冲突至少有一方是新发布者，或从共享键转成了独占键。
+                if (before != null && before[first.Entry.Guid].Any(old =>
+                    old.BuiltIn == first.BuiltIn && (first.IsShared || !old.IsShared)))
+                {
+                    continue;
+                }
+                // 同名标签可由大量资产共享，共享键只需和独占键比较。
+                foreach (var second in first.IsShared ? exclusive : matches)
+                {
+                    if (!first.Owner.ConflictsWith(second.Owner))
+                    {
+                        continue;
+                    }
+                    // 旧冲突按双方 GUID 和是否涉及内置内容识别，不能只看键名或冲突数量。
+                    if (before != null && before[first.Entry.Guid].Any(left => before[second.Entry.Guid].Any(right =>
+                        (left.BuiltIn || right.BuiltIn) == (first.BuiltIn || second.BuiltIn) &&
+                        left.Owner.ConflictsWith(right.Owner))))
+                    {
+                        continue;
+                    }
+                    // 旧版内建内容只按待比较的键收集。首次发布该键时，原有 Resources 位置也可能不在 before 中。
+                    bool existing = second.BuiltIn ||
+                        (before != null && before[second.Entry.Guid].Any(old => !old.BuiltIn));
+                    return (first, second, existing);
+                }
+            }
+            return null;
         }
 
         private static string Describe(PublishedKey key)
@@ -261,17 +351,22 @@ namespace YLFramework.Editor.Resource
 
         private readonly struct PublishedKey
         {
-            internal PublishedKey(EntryState entry, bool isShared, bool builtIn = false)
+            internal PublishedKey(EntryState entry, bool isShared, bool builtIn = false, string sourceGuid = null)
             {
                 Entry = entry;
                 IsShared = isShared;
                 BuiltIn = builtIn;
+                SourceGuid = sourceGuid;
             }
 
             internal ResourceAddressablesAuthoring.KeyOwner Owner =>
                 new(Entry.Guid, Entry.IsScene, IsShared, BuiltIn);
 
             internal EntryState Entry
+            {
+                get;
+            }
+            internal string SourceGuid
             {
                 get;
             }
@@ -283,34 +378,6 @@ namespace YLFramework.Editor.Resource
             {
                 get;
             }
-        }
-
-        private readonly struct KeyConflict
-        {
-            internal KeyConflict(string key, PublishedKey first, PublishedKey second)
-            {
-                Key = key;
-                First = first;
-                Second = second;
-            }
-
-            internal string Key
-            {
-                get;
-            }
-            internal PublishedKey First
-            {
-                get;
-            }
-            internal PublishedKey Second
-            {
-                get;
-            }
-
-            internal (string Key, string First, string Second, bool BuiltIn) Identity =>
-                string.CompareOrdinal(First.Entry.Guid, Second.Entry.Guid) <= 0
-                    ? (Key, First.Entry.Guid, Second.Entry.Guid, First.BuiltIn || Second.BuiltIn)
-                    : (Key, Second.Entry.Guid, First.Entry.Guid, First.BuiltIn || Second.BuiltIn);
         }
     }
 }

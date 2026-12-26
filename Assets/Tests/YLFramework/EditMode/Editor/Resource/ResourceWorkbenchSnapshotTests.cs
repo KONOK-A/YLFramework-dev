@@ -25,9 +25,13 @@ namespace YLFramework.Tests.Resource
                 var capture = root.Q<Button>("workbench-snapshot-capture");
                 Assert.That(capture.enabledSelf, Is.False);
                 Assert.That(capture.tooltip, Does.Contain("只读").And.Contain("待归还句柄"));
-                Assert.That(root.Q<Label>("workbench-snapshot-privacy").text, Does.Contain("原始资源键、持有者和错误"));
+                Assert.That(root.Q("workbench-snapshot-privacy").style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(root.Q("workbench-snapshot-availability").style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(root.Q("workbench-snapshot-history").style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(root.Q<Button>("workbench-snapshot-copy").enabledSelf, Is.False);
-                Assert.That(root.Q<Label>("workbench-snapshot-empty").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                var message = root.Q<Label>("workbench-snapshot-empty");
+                Assert.That(message.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(message.text, Does.Contain("运行模式").And.Contain("资源服务").And.Not.Contain("已采集"));
             }
 
             var report = CreateReport(ResourceSystemState.Ready);
@@ -35,8 +39,13 @@ namespace YLFramework.Tests.Resource
             using var view = new ResourceWorkbenchSnapshotView(state);
             Assert.That(view.Root.Q<Button>("workbench-snapshot-capture").enabledSelf, Is.False);
             Assert.That(view.Root.Q<Button>("workbench-snapshot-copy").enabledSelf, Is.True);
-            Assert.That(view.Root.Q<Label>("workbench-snapshot-availability").text, Does.Contain("编辑态"));
-            Assert.That(view.Root.Q<Label>("workbench-snapshot-privacy").text, Does.Contain("分享前请脱敏"));
+            var availability = view.Root.Q<Label>("workbench-snapshot-availability");
+            Assert.That(availability.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(availability.text, Does.Contain("编辑态").And.Contain("已采集"));
+            var privacy = view.Root.Q<Label>("workbench-snapshot-privacy");
+            Assert.That(privacy.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(privacy.text, Does.Contain("原始资源键、持有者和错误").And.Contain("分享前请脱敏"));
+            Assert.That(view.Root.Q("workbench-snapshot-empty").style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(view.Root.Q<Label>("workbench-snapshot-summary").text, Does.Contain("最新采集"));
             Assert.That(view.Root.Q<Foldout>("workbench-snapshot-history").text, Is.EqualTo("快照历史（0）"));
             Assert.That(view.Root.Q<Button>("workbench-snapshot-history-newer").enabledSelf, Is.False);
@@ -100,6 +109,7 @@ namespace YLFramework.Tests.Resource
                 window.rootVisualElement.Add(reopened.Root);
                 yield return WaitFor(() => reopened.Root.panel != null);
                 Assert.That(reopened.Root.Q<Label>("workbench-snapshot-summary").text, Does.Contain("历史快照"));
+                Assert.That(reopened.Root.Q("workbench-snapshot-privacy").style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(reopened.Root.Q<Button>("workbench-snapshot-history-0"), Is.Not.Null);
                 Submit(reopened.Root.Q<Button>("workbench-snapshot-copy"));
                 string copied = EditorGUIUtility.systemCopyBuffer;
@@ -225,7 +235,6 @@ namespace YLFramework.Tests.Resource
                 new[] { new ResourceSceneDiagnostics(1, "scene-key", "owner", "Loading", "scene", false, Query) },
                 new[] { new ResourceDrainDiagnostics("Load", Query, "owner") });
             var state = new ResourceWorkbenchSnapshotView.State { Filter = Query };
-            state.ExpandedSections.Clear();
             state.Record(report, Array.Empty<ResourceDiagnosticsReport>());
             var window = OpenWindow();
             try
@@ -237,6 +246,8 @@ namespace YLFramework.Tests.Resource
                 var locate = scroll.Q<Button>("workbench-snapshot-locate");
                 var results = scroll.Q<Label>("workbench-snapshot-results");
                 yield return WaitFor(() => results.text.Contains("命中 6 / 8") && scroll.verticalScroller.highValue > 0);
+                Assert.That(ExpandedSections(scroll), Is.EqualTo(new[] { "workbench-snapshot-errors" }));
+                scroll.Q<Foldout>("workbench-snapshot-errors").value = false;
 
                 foreach (string sectionId in new[] { "requests", "scopes", "leases", "pools", "scenes", "draining-handles", "errors" })
                 {
@@ -289,6 +300,217 @@ namespace YLFramework.Tests.Resource
                 window.Close();
             }
         }
+
+        [UnityTest]
+        public IEnumerator FirstPopulatedSnapshotRespectsUserCollapseAcrossHistoryAndRefresh()
+        {
+            var state = new ResourceWorkbenchSnapshotView.State { IsHistoryExpanded = true };
+            var empty = CreateReport(ResourceSystemState.Ready);
+            state.Record(empty, Array.Empty<ResourceDiagnosticsReport>());
+            using (var blank = new ResourceWorkbenchSnapshotView(state))
+            {
+                Assert.That(ExpandedSections(blank.Root), Is.Empty);
+                Assert.That(blank.Root.Query<Button>(className: "yl-snapshot-metric").ToList(), Is.Empty);
+            }
+
+            var lease = new ResourceDiagnosticsReport(ResourceSystemState.Ready, 0,
+                new[] { new ResourceLeaseDiagnostics(1, "Asset", "Shop", "owner", false, false, false) },
+                null, null, null, null, null, null);
+            var errors = new ResourceDiagnosticsReport(ResourceSystemState.Closed, 0,
+                null, null, new[] { "cleanup" }, null, null, null, null);
+            var history = new[] { errors, lease };
+            state.Record(lease, history);
+            var window = OpenWindow();
+            try
+            {
+                using var view = new ResourceWorkbenchSnapshotView(state);
+                var root = view.Root;
+                window.rootVisualElement.Add(root);
+                yield return WaitFor(() => root.Q("workbench-snapshot-leases-rows").childCount == 1);
+                Assert.That(ExpandedSections(root), Is.EqualTo(new[] { "workbench-snapshot-leases" }));
+                Assert.That(root.Query<Button>(className: "yl-snapshot-metric").ToList().Select(button => button.name),
+                    Is.EqualTo(new[] { "workbench-snapshot-metric-leases" }));
+
+                root.Q<Foldout>("workbench-snapshot-leases").value = false;
+                Submit(root.Q<Button>("workbench-snapshot-history-0"));
+                Assert.That(state.Selected, Is.SameAs(errors));
+                Assert.That(ExpandedSections(root), Is.Empty);
+                Assert.That(root.Q<Label>("workbench-snapshot-summary").text, Does.Contain("清理错误"));
+                Assert.That(root.Query<Button>(className: "yl-snapshot-metric").ToList(), Is.Empty);
+                root.Q<ToolbarSearchField>("workbench-snapshot-filter").value = "cleanup";
+                yield return WaitFor(() => root.Q<Button>("workbench-snapshot-locate").enabledSelf);
+                Assert.That(ExpandedSections(root), Is.Empty);
+
+                root.RemoveFromHierarchy();
+                state.Record(errors, new[] { lease, errors });
+                using var refreshed = new ResourceWorkbenchSnapshotView(state);
+                Assert.That(ExpandedSections(refreshed.Root), Is.Empty);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SnapshotMetricsLocateTheirOwnSectionsAndKeepTheActiveFilter()
+        {
+            var report = new ResourceDiagnosticsReport(ResourceSystemState.Ready, 3,
+                new[] { new ResourceLeaseDiagnostics(1, "Asset", "Shop", "owner", false, false, false) },
+                new[] { new ResourceScopeDiagnostics("owner", false, 1, null) }, null,
+                new[] { new ResourceRequestDiagnostics(2, ("Load", "Login", "owner"), ResourceRequestStatus.Pending, "") },
+                null, null, new[] { new ResourceDrainDiagnostics("Load", "Shop", "owner") });
+            var state = new ResourceWorkbenchSnapshotView.State();
+            state.Record(report, Array.Empty<ResourceDiagnosticsReport>());
+            var window = OpenWindow();
+            try
+            {
+                using var view = new ResourceWorkbenchSnapshotView(state);
+                var root = view.Root;
+                window.rootVisualElement.Add(root);
+                window.Focus();
+                yield return WaitFor(() => EditorWindow.focusedWindow == window && root.panel != null);
+                Assert.That(ExpandedSections(root), Is.EqualTo(new[] { "workbench-snapshot-draining-handles" }));
+                Assert.That(root.Query<Label>(className: "yl-kpi-caption").ToList().Select(label => label.text),
+                    Does.Contain("采集时状态"));
+                Assert.That(root.Query<Button>(className: "yl-snapshot-metric").ToList(), Has.Count.EqualTo(4));
+                root.AddToClassList("yl-focus-keyboard");
+                foreach (string metric in new[] { "requests", "scopes", "leases", "handles" })
+                {
+                    string id = metric == "handles" ? "draining-handles" : metric;
+                    var action = root.Q<Button>("workbench-snapshot-metric-" + metric);
+                    var section = root.Q<Foldout>("workbench-snapshot-" + id);
+                    var rows = section.Q(section.name + "-rows");
+                    Assert.That(action.focusable, Is.True);
+                    Assert.That(action.Q<Label>(className: "yl-kpi-value").text, Is.EqualTo("1"));
+                    action.Focus();
+                    Submit(action);
+                    yield return WaitFor(() => rows.childCount == 1 && root.focusController.focusedElement == rows[0]);
+                    Assert.That(section.value, Is.True, id);
+                    section.value = false;
+                }
+
+                var filter = root.Q<ToolbarSearchField>("workbench-snapshot-filter");
+                filter.value = "Login";
+                var locate = root.Q<Button>("workbench-snapshot-locate");
+                yield return WaitFor(() => locate.enabledSelf);
+                var leases = root.Q<Foldout>("workbench-snapshot-leases");
+                var button = root.Q<Button>("workbench-snapshot-metric-leases");
+                button.Focus();
+                Submit(button);
+                yield return WaitFor(() => root.focusController.focusedElement == leases.Q<Toggle>());
+                Assert.That(leases.Q(leases.name + "-rows").childCount, Is.Zero);
+                Assert.That(state.Filter, Is.EqualTo("Login"));
+                Assert.That(filter.value, Is.EqualTo("Login"));
+                Assert.That(locate.enabledSelf, Is.True);
+                Submit(locate);
+                var requests = root.Q("workbench-snapshot-requests-rows");
+                yield return WaitFor(() => requests.childCount == 1 && root.focusController.focusedElement == requests[0]);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RequestMetricWaitsForTheLastMatchingRequestWithoutTakingFocus()
+        {
+            const string Query = "late-match";
+            const int RequestCount = 2048;
+            var requests = Enumerable.Range(1, RequestCount).Select(index => new ResourceRequestDiagnostics(
+                index, ("Load", index == RequestCount ? Query : "other", "owner"), ResourceRequestStatus.Pending, ""));
+            var report = new ResourceDiagnosticsReport(ResourceSystemState.Ready, 0, null,
+                new[] { new ResourceScopeDiagnostics(Query, false, 0, null) }, null, requests, null, null, null);
+            var state = new ResourceWorkbenchSnapshotView.State();
+            state.Record(report, Array.Empty<ResourceDiagnosticsReport>());
+            var window = OpenWindow();
+            try
+            {
+                using var view = new ResourceWorkbenchSnapshotView(state);
+                var root = view.Root;
+                window.rootVisualElement.Add(root);
+                window.Focus();
+                yield return WaitFor(() => EditorWindow.focusedWindow == window && root.panel != null);
+                root.AddToClassList("yl-focus-keyboard");
+                var section = root.Q<Foldout>("workbench-snapshot-requests");
+                section.value = false;
+                var metric = root.Q<Button>("workbench-snapshot-metric-requests");
+                var scopeMetric = root.Q<Button>("workbench-snapshot-metric-scopes");
+                var scope = root.Q<Foldout>("workbench-snapshot-scopes");
+                var filter = root.Q<ToolbarSearchField>("workbench-snapshot-filter");
+                Assert.That(metric.enabledInHierarchy, Is.True);
+                filter.value = Query;
+                Assert.That(metric.enabledInHierarchy, Is.False, "等待首批筛选时还不能确定请求是否命中。");
+
+                yield return WaitFor(() => scope.text.Contains("命中 1 / 1"));
+                Assert.That(section.text, Does.Contain("正在筛选"));
+                Assert.That(metric.enabledInHierarchy, Is.False);
+                Assert.That(scopeMetric.enabledInHierarchy, Is.True);
+                scopeMetric.Focus();
+                yield return WaitFor(() => root.focusController.focusedElement == scopeMetric);
+                yield return WaitFor(() => section.text.Contains($"命中 1 / {RequestCount}"));
+                Assert.That(metric.enabledInHierarchy, Is.True);
+                Assert.That(root.focusController.focusedElement, Is.SameAs(scopeMetric));
+                Assert.That(section.value, Is.False);
+
+                metric.Focus();
+                Submit(metric);
+                var rows = section.Q(section.name + "-rows");
+                yield return WaitFor(() => rows.childCount == 1 && root.focusController.focusedElement == rows[0]);
+                Assert.That(section.value, Is.True);
+                Assert.That(rows[0].Q<Label>().text, Does.Contain(Query));
+                Assert.That(filter.value, Is.EqualTo(Query));
+
+                filter.value = "other";
+                yield return WaitFor(() => rows.childCount > 0);
+                Assert.That(section.text, Does.Contain("正在筛选"));
+                Assert.That(metric.enabledInHierarchy, Is.True, "已有首条匹配时无需等待该分区计数完成。");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RequestMetricLocatesTheCollapsedHeadingOnlyAfterNoMatchesAreConfirmed()
+        {
+            var request = new ResourceRequestDiagnostics(
+                1, ("Load", "other", "owner"), ResourceRequestStatus.Pending, "");
+            var state = new ResourceWorkbenchSnapshotView.State { Filter = "no-match", HasSectionChoice = true };
+            state.Record(CreateReport(ResourceSystemState.Ready, request), Array.Empty<ResourceDiagnosticsReport>());
+            var window = OpenWindow();
+            try
+            {
+                using var view = new ResourceWorkbenchSnapshotView(state);
+                var root = view.Root;
+                var metric = root.Q<Button>("workbench-snapshot-metric-requests");
+                Assert.That(metric.enabledSelf, Is.False);
+                window.rootVisualElement.Add(root);
+                window.Focus();
+                yield return WaitFor(() => EditorWindow.focusedWindow == window && root.panel != null);
+                root.AddToClassList("yl-focus-keyboard");
+                var results = root.Q<Label>("workbench-snapshot-results");
+                yield return WaitFor(() => results.text.Contains("命中 0 / 1"));
+                Assert.That(root.Q<Button>("workbench-snapshot-locate").enabledInHierarchy, Is.False);
+                var section = root.Q<Foldout>("workbench-snapshot-requests");
+                metric.Focus();
+                Submit(metric);
+                yield return WaitFor(() => root.focusController.focusedElement == section.Q<Toggle>());
+                Assert.That(section.value, Is.False);
+                Assert.That(section.Q(section.name + "-rows").childCount, Is.Zero);
+                Assert.That(root.Q<ToolbarSearchField>("workbench-snapshot-filter").value, Is.EqualTo("no-match"));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        private static string[] ExpandedSections(VisualElement root) =>
+            root.Q("workbench-snapshot-details").Query<Foldout>().ToList()
+                .Where(section => section.value).Select(section => section.name).ToArray();
 
         private static ResourceDiagnosticsReport CreateReport(ResourceSystemState state, params ResourceRequestDiagnostics[] rows) =>
             new(state, 3, null, null, null, rows, null, null, null);

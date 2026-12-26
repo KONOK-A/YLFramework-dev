@@ -601,7 +601,7 @@ namespace YLFramework.Resource
         }
 
         /// <summary>拒绝跨越请求创建线程的操作。</summary>
-        private void CheckThread()
+        internal void CheckThread()
         {
             if (Thread.CurrentThread.ManagedThreadId != _threadId)
             {

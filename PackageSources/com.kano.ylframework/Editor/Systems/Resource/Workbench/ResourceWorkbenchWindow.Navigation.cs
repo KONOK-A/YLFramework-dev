@@ -16,38 +16,20 @@ namespace YLFramework.Editor.Resource
             _searchWrapper = _searchParking.Q("workbench-search-wrapper");
             _searchWrapper.tooltip = "按资源地址、路径、标签或 GUID 搜索";
             _searchPlaceholder = _searchWrapper.Q<Label>("workbench-search-placeholder");
-            _searchPlaceholder.pickingMode = PickingMode.Ignore;
             _search = _searchWrapper.Q<ToolbarSearchField>("workbench-search");
-            _search.RegisterCallback<FocusInEvent>(_ => SetSearchFocus(true));
-            _search.RegisterCallback<FocusOutEvent>(evt => SetSearchFocus(IsSearchElement(evt.relatedTarget as VisualElement)));
+            ResourceWorkbenchInteraction.BindSearchFocus(_search, _searchPlaceholder);
             _search.RegisterValueChangedCallback(evt =>
             {
                 if (_authoringSession != null)
                 {
                     _authoringSession.Search = evt.newValue;
                 }
-                UpdateSearchPlaceholder();
                 _filterUpdate?.Pause();
                 _filterUpdate = _search.schedule.Execute(() => _authoring?.SetFilter(_search.value)).StartingIn(100);
             });
-            UpdateSearchPlaceholder();
         }
 
-        private void UpdateSearchPlaceholder()
-        {
-            var focused = _search.focusController?.focusedElement as VisualElement;
-            SetSearchFocus(IsSearchElement(focused));
-        }
-
-        private bool IsSearchElement(VisualElement element) =>
-            element != null && (element == _search || _search.Contains(element));
-
-        private void SetSearchFocus(bool isFocused)
-        {
-            _searchWrapper.EnableInClassList("yl-search-wrapper--focused", isFocused);
-            _searchPlaceholder.style.display = !isFocused && string.IsNullOrEmpty(_search.value)
-                ? DisplayStyle.Flex : DisplayStyle.None;
-        }
+        private void UpdateSearchPlaceholder() => ResourceWorkbenchInteraction.RefreshSearch(_search, _searchPlaceholder);
 
         private void OnShellResize(GeometryChangedEvent evt)
         {
@@ -244,7 +226,7 @@ namespace YLFramework.Editor.Resource
             return ResourceActiveProfiles.Read(settings).ActiveName;
         }
 
-        private static string BuildTargetName(BuildTarget target) => target switch
+        internal static string BuildTargetName(BuildTarget target) => target switch
         {
             BuildTarget.StandaloneWindows64 => "Windows x64",
             BuildTarget.StandaloneWindows => "Windows",
@@ -265,7 +247,8 @@ namespace YLFramework.Editor.Resource
             var settingsPath = settings ? AssetDatabase.GetAssetPath(settings) : "";
             var help = snapshot.ReadOnlyReason ??
                 "预览和构建使用此 Profile 的路径变量。切换可撤销，保存后才会写入项目。";
-            _profileButton.tooltip = string.IsNullOrEmpty(settingsPath) ? help : settingsPath + "\n" + help;
+            var details = string.IsNullOrEmpty(settingsPath) ? help : settingsPath + "\n" + help;
+            _profileButton.tooltip = string.IsNullOrEmpty(profile) ? details : _profileButton.text + "\n" + details;
             _profileButton.EnableInClassList("yl-profile-readonly", snapshot.ReadOnlyReason != null);
         }
 
@@ -332,7 +315,7 @@ namespace YLFramework.Editor.Resource
                 return;
             }
             _pendingGroup = group;
-            _pendingGroupGuid = _pendingAssetGuid = null;
+            _pendingGroupGuid = _pendingAssetGuid = _pendingSourceGuid = null;
             Navigate(Page.Authoring);
             FocusPending();
         }
@@ -354,17 +337,18 @@ namespace YLFramework.Editor.Resource
             if (isFallback)
             {
                 var message = group
-                    ? "请在可写标准分组的详情中选择“设为默认分组”，然后重新检查构建条件。"
-                    : "没有可用的默认分组。请新建可写标准分组，再在详情中选择“设为默认分组”。";
+                    ? "在可写标准分组的详情中点“设为默认分组”，再重新检查。"
+                    : "请新建可写标准分组，再在详情中点“设为默认分组”。";
                 Feedback(message, HelpBoxMessageType.Warning);
             }
         }
 
-        private void Locate(string groupGuid, string assetGuid)
+        private void Locate(string groupGuid, string assetGuid, string sourceGuid = null)
         {
             _pendingGroup = null;
             _pendingGroupGuid = groupGuid;
             _pendingAssetGuid = assetGuid;
+            _pendingSourceGuid = sourceGuid;
             Navigate(Page.Authoring);
             FocusPending();
         }
@@ -379,7 +363,7 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 #endif
-            Locate(groupGuid, assetGuid);
+            Locate(groupGuid, assetGuid, sourceGuid);
         }
 
         private void FocusPending()
@@ -396,7 +380,7 @@ namespace YLFramework.Editor.Resource
             }
             else if (!string.IsNullOrEmpty(_pendingAssetGuid))
             {
-                _authoring.FocusEntry(_pendingGroupGuid, _pendingAssetGuid);
+                _authoring.FocusEntry(_pendingGroupGuid, _pendingAssetGuid, _pendingSourceGuid);
             }
             else
             {
@@ -411,7 +395,7 @@ namespace YLFramework.Editor.Resource
                 }
             }
             _pendingGroup = null;
-            _pendingGroupGuid = _pendingAssetGuid = null;
+            _pendingGroupGuid = _pendingAssetGuid = _pendingSourceGuid = null;
         }
     }
 }

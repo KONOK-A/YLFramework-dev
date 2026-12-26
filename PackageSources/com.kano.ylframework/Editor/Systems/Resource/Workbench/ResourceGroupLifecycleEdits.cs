@@ -112,6 +112,10 @@ namespace YLFramework.Editor.Resource
             {
                 get; set;
             }
+            internal (AddressableAssetGroup Asset, Hash128 Hash) CreatedGroup
+            {
+                get; set;
+            }
             internal List<string> NewFolders { get; } = new();
             internal List<string> EntryGuids { get; } = new();
             internal List<RenameMove> RenameMoves { get; } = new();
@@ -723,6 +727,11 @@ namespace YLFramework.Editor.Resource
                             break;
                     }
                     Save(settings, latest.Paths[0]);
+                    if (latest.Kind == Operation.Create)
+                    {
+                        // 同步通知可能修改新组或任一 Schema。后续提取仅接受通知前实际保存的配置。
+                        confirmed.CreatedGroup = (result, ResourceGroupPolicyEdits.GroupHash(result));
+                    }
                 }
                 catch (Exception error)
                 {
@@ -802,12 +811,11 @@ namespace YLFramework.Editor.Resource
             }
 
             var bundled = group.GetSchema<BundledAssetGroupSchema>();
-            if (!bundled.BuildPath.SetVariableById(settings, preview.PathPair.BuildId) ||
-                !bundled.LoadPath.SetVariableById(settings, preview.PathPair.LoadId))
+            using (var serialized = new SerializedObject(bundled))
             {
-                throw new InvalidOperationException("无法绑定所选模板，请在官方 Profile 中核对路径变量。");
+                ResourceGroupPolicyEdits.SetPathsAndPacking(serialized, preview.PathPair, preview.Packing);
+                serialized.ApplyModifiedPropertiesWithoutUndo();
             }
-            bundled.BundleMode = preview.Packing;
             if (bundled.BuildPath.Id != preview.PathPair.BuildId || bundled.LoadPath.Id != preview.PathPair.LoadId ||
                 bundled.BundleMode != preview.Packing)
             {

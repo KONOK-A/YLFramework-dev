@@ -544,10 +544,12 @@ namespace YLFramework.Resource
             }
         }
 
+        private const double DownloadSampleIntervalSeconds = 0.1;
+
         private IEnumerator ObserveDelivery<TValue, TResult>(ResourceRequest<TResult> request,
             Func<AsyncOperationHandle<TValue>> start, Func<AsyncOperationHandle<TValue>, TResult> snapshot, bool ownsReturnedHandle,
             Action settled = null, Action verifyAppliedCatalogs = null,
-            ResourceSystemState requiredState = ResourceSystemState.Ready)
+            ResourceSystemState requiredState = ResourceSystemState.Ready, Action<AsyncOperationHandle> sampleDownload = null)
         {
             AddressablesHandleOwner<TValue> pin = null;
             try
@@ -590,8 +592,15 @@ namespace YLFramework.Resource
                     pin.ObserveWork(request.IsDone);
 #endif
                 };
+                double nextSampleAt = 0;
                 while (!completionObserved)
                 {
+                    // 官方统计会分配访问集合并遍历依赖，按实时时钟限频。首次和交付前仍立即取样。
+                    if (sampleDownload != null && !request.IsDone && Time.realtimeSinceStartupAsDouble >= nextSampleAt)
+                    {
+                        sampleDownload(handle);
+                        nextSampleAt = Time.realtimeSinceStartupAsDouble + DownloadSampleIntervalSeconds;
+                    }
                     yield return null;
                 }
                 if (request.IsDone)
@@ -609,6 +618,7 @@ namespace YLFramework.Resource
                     {
                         throw new ResourceException(ResourceError.LoadFailed, "The official Addressables delivery operation failed.", handle.OperationException);
                     }
+                    sampleDownload?.Invoke(handle);
                     result = snapshot(handle);
                 }
                 catch (Exception deliveryError)

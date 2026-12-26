@@ -12,8 +12,10 @@ using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Editor.Resource;
 using Object = UnityEngine.Object;
+using Operation = YLFramework.Editor.Resource.ResourceGroupLifecycleEdits.Operation;
 using PackingMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundlePackingMode;
 using PathTemplate = YLFramework.Editor.Resource.ResourceGroupPolicyEdits.PathTemplate;
 
@@ -50,6 +52,221 @@ namespace YLFramework.Tests.Resource
             {
                 Assert.That(AssetDatabase.DeleteAsset(_root), Is.True);
             }
+        }
+
+        [Test]
+        public void GroupDialogsKeepConsequencesVisibleAndCollapseFileDetails()
+        {
+            var create = ResourceGroupLifecycleView.Create(_settings, null, Operation.Create, _ => { }, () => { });
+            Assert.That(create.Q("workbench-group-lifecycle-result").childCount, Is.Zero);
+            Assert.That(create.Q<Button>("workbench-group-lifecycle-apply").enabledSelf, Is.False);
+            Assert.That(create.Q<Label>(className: "yl-lifecycle-warning").text, Does.Contain("磁盘").And.Contain("撤销"));
+            Assert.That(create.Q<Label>(className: "yl-lifecycle-warning").parent, Is.SameAs(create));
+
+            var group = ResourceGroupLifecycleEdits.Apply(CreatePreview("TestGroup"));
+            var previous = ResourceGroupLifecycleEdits.GetDefault(_settings).Group;
+            var setDefault = ResourceGroupLifecycleView.Create(_settings, group, Operation.SetDefault, _ => { }, () => { });
+            Assert.That(setDefault.Q<Label>(className: "yl-lifecycle-summary").text,
+                Does.Contain(previous.Name + " → TestGroup"));
+            Assert.That(setDefault.Q<Label>(className: "yl-lifecycle-warning").text, Does.Contain("已有条目不移动"));
+
+            var delete = ResourceGroupLifecycleView.Create(_settings, group, Operation.Delete, _ => { }, () => { });
+            var details = delete.Q<Foldout>("workbench-group-lifecycle-paths");
+            Assert.That(details, Is.Not.Null);
+            Assert.That(details.value, Is.False);
+            Assert.That(details.text, Does.Contain("删除 3 个文件").And.Contain("更新资源设置"));
+            var visible = delete.Query<Label>().ToList().Where(label => !details.Contains(label)).Select(label => label.text);
+            Assert.That(string.Join(" ", visible), Does.Contain("取消登记").And.Contain("保留").And.Contain("TestGroup"));
+            details.value = true;
+            var warning = delete.Q<Label>(className: "yl-lifecycle-warning");
+            Assert.That(warning.parent, Is.SameAs(delete), "展开文件路径后，风险提示应留在滚动区外。");
+            Assert.That(warning.text, Does.Contain("取消登记").And.Contain("保留原始资源文件")
+                .And.Contain("立即写入磁盘").And.Contain("无法一步撤销"));
+            var files = details.Query<Label>(className: "yl-policy-path-value").ToList().Select(label => label.text);
+            Assert.That(files, Is.EquivalentTo(ResourceGroupLifecycleEdits.PreviewDelete(_settings, group).Paths));
+        }
+
+        [Test]
+        public void DeletePreviewDistinguishesFolderEntriesFromAnUncheckedCount()
+        {
+            var group = ResourceGroupLifecycleEdits.Apply(CreatePreview("FolderGroup"));
+            var folderGuid = AssetDatabase.CreateFolder(_root, "Items");
+            _settings.CreateOrMoveEntry(folderGuid, group, postEvent: false);
+            AssetDatabase.SaveAssetIfDirty(group);
+            AssetDatabase.SaveAssetIfDirty(_settings);
+
+            var delete = ResourceGroupLifecycleView.Create(_settings, group, Operation.Delete, _ => { }, () => { });
+            var summary = delete.Q<Label>(className: "yl-lifecycle-summary");
+            Assert.That(summary.text, Does.Contain("FolderGroup").And.Contain("1 个显式登记条目"));
+            Assert.That(summary.enableRichText, Is.False);
+            var paths = delete.Q<Foldout>("workbench-group-lifecycle-paths");
+            Assert.That(paths, Is.Not.Null);
+            Assert.That(delete.Query<Label>().ToList().Where(label => !paths.Contains(label)).Select(label => label.text),
+                Has.Some.Contains("隐式子项"));
+
+            var originalFlags = group.hideFlags;
+            try
+            {
+                group.hideFlags |= HideFlags.NotEditable;
+                var blocked = ResourceGroupLifecycleView.Create(_settings, group, Operation.Delete, _ => { }, () => { });
+                Assert.That(blocked.Q<Button>("workbench-group-lifecycle-apply").enabledSelf, Is.False);
+                Assert.That(blocked.Q<Label>(className: "yl-lifecycle-summary").text,
+                    Does.Contain("FolderGroup").And.Not.Contain("0 个显式登记条目"));
+            }
+            finally
+            {
+                group.hideFlags = originalFlags;
+            }
+        }
+
+        [Test]
+        public void ExtractionRechecksItsNewGroupAndRegistersOnlyAfterFreshConfirmation()
+        {
+            using var registration = new FixtureDefaultRegistration(_settings, _root);
+            var analysis = ResourceWorkbenchDeliveryTests.CreateExtractionFixture(_settings, _root);
+            var draft = analysis.PrepareExtraction(_settings, analysis.Duplicates);
+            Assert.That(draft.Review(_settings.DefaultGroup).Errors, Is.Empty);
+            var preview = CreatePreview("Shared");
+            AssertAllowed(preview);
+            draft.BeforeCreate(preview);
+            var group = ResourceGroupLifecycleEdits.Apply(preview);
+            draft.AfterCreate(group);
+            Assert.Throws<InvalidOperationException>(() => draft.Apply());
+            Assert.That(group.entries, Is.Empty);
+            Assert.That(File.Exists(AssetDatabase.GetAssetPath(group)), Is.True);
+
+            var addresses = analysis.Duplicates.ToDictionary(item => item.Guid,
+                item => "ui/" + Path.GetFileName(item.Path));
+            var paths = analysis.Duplicates.Select(item => item.Path)
+                .Concat(new[] { _root + "/LoginPanel.prefab", _root + "/ShopPanel.prefab" });
+            var bytes = paths.SelectMany(path => new[] { path, path + ".meta" })
+                .ToDictionary(path => path, File.ReadAllBytes);
+            Assert.That(draft.Review(group, addresses).Errors, Is.Empty);
+            Assert.That(draft.Apply(), Is.EqualTo(2));
+            Assert.That(group.entries.Select(entry => entry.address), Is.EquivalentTo(addresses.Values));
+            Assert.That(_settings.DefaultGroup.entries, Is.Empty);
+            Undo.PerformUndo();
+            Assert.That(group.entries, Is.Empty);
+            Assert.That(_settings.groups.Contains(group), Is.True);
+            Assert.That(analysis.Duplicates.All(item => _settings.FindAssetEntry(item.Guid) == null), Is.True);
+            Undo.PerformRedo();
+            foreach (var item in analysis.Duplicates)
+            {
+                Assert.That(group.GetAssetEntry(item.Guid).address, Is.EqualTo(addresses[item.Guid]));
+            }
+            foreach (var (path, content) in bytes)
+            {
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(content), path);
+            }
+            Undo.ClearUndo(group);
+        }
+
+        [TestCase(PackingMode.PackSeparately)]
+        [TestCase(PackingMode.PackTogetherByLabel)]
+        public void NewExtractionGroupDoesNotPublishIntermediatePolicy(PackingMode packing)
+        {
+            using var registration = new FixtureDefaultRegistration(_settings, _root);
+            var analysis = ResourceWorkbenchDeliveryTests.CreateExtractionFixture(_settings, _root);
+            var draft = analysis.PrepareExtraction(_settings, analysis.Duplicates);
+            var preview = ResourceGroupLifecycleEdits.PreviewCreate(_settings, "Shared", PathTemplate.Local, packing);
+            AssertAllowed(preview);
+            draft.BeforeCreate(preview);
+            bool notified = false;
+            AddressableAssetGroup group;
+            AddressableAssetSettings.OnModificationGlobal += OnChange;
+            try
+            {
+                group = ResourceGroupLifecycleEdits.Apply(preview);
+            }
+            finally
+            {
+                AddressableAssetSettings.OnModificationGlobal -= OnChange;
+            }
+            Assert.That(notified, Is.False);
+            Assert.That(group.GetSchema<BundledAssetGroupSchema>().BundleMode, Is.EqualTo(packing));
+            draft.AfterCreate(group);
+            Assert.That(draft.Review(group).Errors, Is.Empty);
+            Assert.That(group.entries, Is.Empty);
+
+            void OnChange(AddressableAssetSettings sender, AddressableAssetSettings.ModificationEvent kind, object data)
+            {
+                if (sender == _settings && kind == AddressableAssetSettings.ModificationEvent.GroupSchemaModified &&
+                    data is BundledAssetGroupSchema schema && schema.BundleMode == packing && schema.Group.Name == "Shared")
+                {
+                    notified = true;
+                }
+            }
+        }
+
+        [Test]
+        public void NewGroupCannotMaskAnUpdatePolicyChangeInTheSavedNotification()
+        {
+            using var registration = new FixtureDefaultRegistration(_settings, _root);
+            var analysis = ResourceWorkbenchDeliveryTests.CreateExtractionFixture(_settings, _root);
+            var draft = analysis.PrepareExtraction(_settings, analysis.Duplicates);
+            var preview = CreatePreview("Shared");
+            AssertAllowed(preview);
+            draft.BeforeCreate(preview);
+            bool changed = false;
+            AddressableAssetGroup group;
+            AddressableAssetSettings.OnModificationGlobal += ChangeRule;
+            try
+            {
+                group = ResourceGroupLifecycleEdits.Apply(preview);
+            }
+            finally
+            {
+                AddressableAssetSettings.OnModificationGlobal -= ChangeRule;
+            }
+            Assert.That(changed, Is.True);
+            Assert.Throws<InvalidOperationException>(() => draft.AfterCreate(group));
+            Assert.Throws<InvalidOperationException>(() => draft.Review(group));
+            Assert.Throws<InvalidOperationException>(() => draft.Apply());
+            Assert.That(group.entries, Is.Empty);
+            Assert.That(_settings.FindGroup("Shared"), Is.SameAs(group));
+            Assert.That(analysis.Duplicates.All(item => _settings.FindAssetEntry(item.Guid) == null), Is.True);
+
+            void ChangeRule(AddressableAssetSettings sender, AddressableAssetSettings.ModificationEvent kind, object data)
+            {
+                // 只在工作台保存后发出的通知中修改。SDK 导入中也会发送同类型事件，彼时新组可能尚未就绪。
+                if (sender != _settings || kind != AddressableAssetSettings.ModificationEvent.BatchModification ||
+                    data is not string[] { Length: 0 } || changed)
+                {
+                    return;
+                }
+                var rule = _settings.FindGroup("Shared").GetSchema<ContentUpdateGroupSchema>();
+                rule.StaticContent = !rule.StaticContent;
+                changed = true;
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void NewGroupCannotMaskOtherChangesDuringExtraction(bool populateGroup)
+        {
+            using var registration = new FixtureDefaultRegistration(_settings, _root);
+            var analysis = ResourceWorkbenchDeliveryTests.CreateExtractionFixture(_settings, _root);
+            var draft = analysis.PrepareExtraction(_settings, analysis.Duplicates);
+            var preview = CreatePreview("Shared");
+            AssertAllowed(preview);
+            draft.BeforeCreate(preview);
+            var group = ResourceGroupLifecycleEdits.Apply(preview);
+            if (populateGroup)
+            {
+                var path = _root + "/Other.asset";
+                AssetDatabase.CreateAsset(new AnimationClip(), path);
+                _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(path), group).SetAddress("other");
+            }
+            else
+            {
+                var source = _settings.FindGroup("UI_Panels");
+                source.GetSchema<BundledAssetGroupSchema>().BundleMode = PackingMode.PackTogether;
+            }
+            Assert.Throws<InvalidOperationException>(() => draft.AfterCreate(group));
+            Assert.Throws<InvalidOperationException>(() => draft.Apply());
+            Assert.That(group.entries.Count, Is.EqualTo(populateGroup ? 1 : 0));
+            Assert.That(_settings.groups.Contains(group), Is.True);
+            Assert.That(analysis.Duplicates.All(item => _settings.FindAssetEntry(item.Guid) == null), Is.True);
         }
 
         [TestCase(false, PackingMode.PackTogether)]

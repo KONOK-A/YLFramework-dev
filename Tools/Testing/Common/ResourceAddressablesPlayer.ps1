@@ -318,6 +318,39 @@ function Assert-YLResourceAddressablesPerformance {
     if ($expected.Count -ne 0) { throw 'Some comparable measurement workloads are missing.' }
 }
 
+function Assert-YLResourceColdTransfers {
+    param([array] $Files, [array] $Requests, [Collections.IDictionary] $Cold, [Collections.IDictionary] $Warm)
+    # 直接冷读和单键准备各一个包，另有两个 Prefab 和它们共用的网格包。
+    $bundles = @($Files | Where-Object {
+        $_.area -ceq 'remote' -and $_.path.EndsWith('.bundle', [StringComparison]::Ordinal)
+    })
+    if ($bundles.Count -ne 5 -or $Requests.Count -ne 5) {
+        throw 'Expected five remote Bundles fetched exactly once.'
+    }
+    foreach ($bundle in $bundles) {
+        $hits = @($Requests | Where-Object { $_.path -ceq $bundle.path })
+        if ($hits.Count -ne 1 -or $hits[0].round -ne 1 -or $hits[0].method -cne 'GET' -or
+            $hits[0].status -ne 200 -or $hits[0].bytes -ne $bundle.bytes -or $hits[0].sha256 -cne $bundle.sha256) {
+            throw "Cold transfer does not match the published Bundle: $($bundle.path)"
+        }
+    }
+    foreach ($row in $Cold, $Warm) {
+        if ($row['unionBundles'] -isnot [array] -or $row.unionBundles.Count -ne 3 -or
+            ($row['unionBytes'] -isnot [int] -and $row['unionBytes'] -isnot [long])) {
+            throw 'Missing dependency union evidence.'
+        }
+        if ($row['shopRetainedSharedMesh'] -isnot [bool] -or !$row.shopRetainedSharedMesh -or
+            $row['sharedScopesDrained'] -isnot [bool] -or !$row.sharedScopesDrained) {
+            throw 'Missing independent Scope release evidence.'
+        }
+    }
+    $transfers = @($Requests | Where-Object { $_.path -cin $Cold.unionBundles -and $_.path -cin $Warm.unionBundles })
+    if ($transfers.Count -ne 3 -or $Cold.unionBytes -ne ($transfers | Measure-Object bytes -Sum).Sum -or
+        $Warm.unionBytes -ne 0) {
+        throw 'The dependency union differs from the three observed cold transfers or was downloaded again.'
+    }
+}
+
 function Get-YLResourceAddressablesContentIdentity {
     param([Parameter(Mandatory)][Collections.IDictionary] $Build)
     if ($Build.files -isnot [Array] -or $Build.files.Count -eq 0) { throw 'The official content inventory is empty.' }
@@ -498,6 +531,9 @@ function Invoke-YLResourceAddressablesPlayerRuns {
                 $requests = @($server.Snapshot())
                 if (@($requests | Where-Object { $_.round -eq 1 -and $_.status -eq 200 -and $_.bytes -gt 0 }).Count -eq 0 -or
                     @($requests | Where-Object { $_.round -eq 2 -and $_.bytes -gt 0 }).Count -ne 0) { throw 'Actual loopback transfers did not match first-download/repeated-cache behavior.' }
+                if (-not $build.scopeCloseBenchmark) {
+                    Assert-YLResourceColdTransfers -Files $build.files -Requests $requests -Cold $first -Warm $report
+                }
                 $cacheRequests = $requests.Count
             }
             elseif ($server.Snapshot().Count -ne $cacheRequests) {

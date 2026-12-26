@@ -12,6 +12,10 @@ namespace YLFramework.Editor.Resource
         internal static bool IsTabNavigation(KeyDownEvent evt) =>
             evt.keyCode == KeyCode.Tab && !evt.ctrlKey && !evt.commandKey && !evt.altKey;
 
+        internal static bool IsMenuKey(KeyDownEvent evt) =>
+            !evt.ctrlKey && !evt.commandKey && !evt.altKey &&
+            (evt.keyCode == KeyCode.Menu || (evt.shiftKey && evt.keyCode == KeyCode.F10));
+
         internal static bool IsWithinMenu(VisualElement target)
         {
             for (var element = target; element != null; element = element.hierarchy.parent)
@@ -80,7 +84,8 @@ namespace YLFramework.Editor.Resource
                     continue;
                 }
                 // 输入列表的行会被虚拟化。Tab 先把整个列表视作一个目标，再由列表负责滚动和选中首末输入框。
-                if (child is ListView list && list.ClassListContains("yl-entry-input-list"))
+                if (child is ListView list && (list.ClassListContains("yl-entry-input-list") ||
+                    list.ClassListContains("yl-modal-selection-list")))
                 {
                     if (list.itemsSource?.Count > 0)
                     {

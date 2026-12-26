@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -20,6 +21,8 @@ using UnityEditor.PackageManager;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
+using UnityEngine.AddressableAssets.Initialization;
+using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.AddressableAssets.ResourceProviders;
 using UnityEngine.SceneManagement;
 using YLFramework.Acceptance;
@@ -199,10 +202,25 @@ namespace YLFramework.Testing
                         settings.ActivePlayerDataBuilderIndex = settings.DataBuilders.IndexOf(sizeBuilder);
                     }
                 }
+                AddressableAssetGroup unionGroup = null;
                 var benchmarkClose = (bool?)request["scopeCloseBenchmark"] == true;
+                string unionMeshPath = null;
+                bool verifyExtraction = !benchmarkClose && !encryptedRemoteGroup;
                 if (benchmarkClose)
                 {
                     AddScopeCloseContent(settings, assets);
+                }
+                else if (!encryptedRemoteGroup)
+                {
+                    // 独立远端组使预下载无法提前填充直接加载所用的缓存。
+                    var prepared = settings.CreateGroup("AcceptancePrepared", false, false, false, null,
+                        typeof(BundledAssetGroupSchema), typeof(ContentUpdateGroupSchema));
+                    ConfigureGroup(settings, prepared, "AcceptanceRemoteBuild", "AcceptanceRemoteLoad");
+                    var path = assets + "/Prepared.txt";
+                    WriteNew(Path.GetFullPath(path), "prepared:" + token);
+                    AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                    Add(settings, prepared, path, ResourceAddressablesPlayerProbe.PreparedKey);
+                    (unionGroup, unionMeshPath) = AddUnionContent(settings, assets, token, remoteRoot);
                 }
                 var clean = new GameObject("Acceptance clean Prefab");
                 try
@@ -231,10 +249,25 @@ namespace YLFramework.Testing
                 var packedSprite = AddPackedSprite(settings, assets, report);
                 settings.AddLabel("unassigned-publication-label");
                 AssetDatabase.SaveAssets();
-                var names = ResourceCodeGenerator.GenerateSource(settings, "YLFramework.Acceptance.Published");
-                AddressableAssetSettings.BuildPlayerContent(out AddressablesPlayerBuildResult content);
-                Require(content != null && string.IsNullOrEmpty(content.Error), "Official BuildPlayerContent failed: " + content?.Error);
                 string catalogPath = Path.Combine(localRoot, catalogName);
+                AddressablesPlayerBuildResult content;
+                JArray files;
+                const string PublishedNamespace = "YLFramework.Acceptance.Published";
+                string names;
+                if (verifyExtraction)
+                {
+                    (content, files) = BuildSharedContent(settings, unionGroup, unionMeshPath, localRoot,
+                        remoteRoot, catalogPath, Text(request, "resultRoot"));
+                    names = ResourceCodeGenerator.GenerateSource(settings, PublishedNamespace);
+                }
+                else
+                {
+                    names = ResourceCodeGenerator.GenerateSource(settings, PublishedNamespace);
+                    AddressableAssetSettings.BuildPlayerContent(out content);
+                    Require(content != null && string.IsNullOrEmpty(content.Error),
+                        "Official BuildPlayerContent failed: " + content?.Error);
+                    files = Inventory(localRoot, remoteRoot);
+                }
                 Require(File.Exists(catalogPath), "The requested catalog file was not written: " + catalogName);
                 if (catalogEncoding != "json")
                 {
@@ -244,7 +277,6 @@ namespace YLFramework.Testing
                     Require(catalogEncoding == "binary-v3" ? magic == 0x0de38942 && formatVersion == 3 : formatVersion == 1,
                         "The binary catalog header does not match the requested format.");
                 }
-                var files = Inventory(localRoot, remoteRoot);
                 if (encryptedRemoteGroup)
                 {
                     string RelativeBundle(AddressableAssetGroup group)
@@ -346,6 +378,11 @@ namespace YLFramework.Testing
                     Require(File.Exists(deployed) && Hash(deployed) == (string)file["sha256"],
                         "The official AA build processor did not deploy matching StreamingAssets/aa bytes: " + deployed);
                 }
+                if (verifyExtraction)
+                {
+                    Require(ContentHash(Inventory(streaming, remoteRoot)) == fingerprint,
+                        "The deployed Player and remote files must exactly match build B.");
+                }
                 string native = Path.Combine(playerRoot, "GameAssembly.dll");
                 string metadata = Path.Combine(playerRoot, "P_Data", "il2cpp_data", "Metadata", "global-metadata.dat");
                 Require(File.Exists(executable) && File.Exists(native) && File.Exists(metadata), "Actual IL2CPP binary/metadata artifacts are missing.");
@@ -396,6 +433,317 @@ namespace YLFramework.Testing
             {
                 string path = folder + "/" + ResourceAddressablesPlayerProbe.ScopeCloseAssetName(index) + ".txt";
                 Add(settings, group, path, ResourceAddressablesPlayerProbe.ScopeCloseKey(index));
+            }
+        }
+
+        private const string SharedAddress = "acceptance/union/shared";
+
+        private static (AddressablesPlayerBuildResult Content, JArray Files) BuildSharedContent(
+            AddressableAssetSettings settings, AddressableAssetGroup group, string meshPath, string localRoot,
+            string remoteRoot, string catalogPath, string resultRoot)
+        {
+            string root = Path.Combine(resultRoot, "SharedExtraction");
+            RejectLinks(root);
+            Require(!Directory.Exists(root) && !File.Exists(root), "Shared extraction evidence already exists.");
+            string guid = AssetDatabase.AssetPathToGUID(meshPath);
+            Require(!string.IsNullOrEmpty(guid) && settings.FindAssetEntry(guid, true) == null,
+                "The shared Mesh must start outside Addressables.");
+
+            var first = BuildStage("A", false);
+            var duplicate = first.Analysis.Duplicates.Single(item => item.Guid == guid);
+            var extraction = first.Analysis.PrepareExtraction(settings, new[] { duplicate });
+            var preview = extraction.Review(group, new Dictionary<string, string> { [guid] = SharedAddress });
+            Require(preview.Errors.Count == 0 && preview.HasChanges && preview.Rows.Count == 1 &&
+                preview.Packing != null && extraction.RemoteWarning == null,
+                "Expected one eligible remote Mesh extraction.");
+            var row = preview.Rows.Single();
+            Require(row.Guid == guid && !row.OldGroup && row.NewGroup == group && row.NewAddress == SharedAddress &&
+                row.NewLabels.Count == 0, "The preview must register only the shared Mesh.");
+            int added = extraction.Apply();
+            var entry = settings.FindAssetEntry(guid);
+            Require(added == 1 && entry?.parentGroup == group && entry.address == SharedAddress &&
+                entry.labels.Count == 0,
+                "Workbench extraction did not register the expected Mesh.");
+            AssetDatabase.SaveAssetIfDirty(group);
+            AssetDatabase.SaveAssetIfDirty(settings);
+            WriteNew(Path.Combine(root, "extraction.json"), JsonConvert.SerializeObject(new
+            {
+                meshGuid = guid,
+                fromLayoutSha256 = first.Analysis.Digest,
+                previewAddress = row.NewAddress,
+                packing = preview.Packing.Summary,
+                targetGroup = row.NewGroup.Guid,
+                added,
+                entry.address
+            }, Formatting.Indented));
+
+            var second = BuildStage("B", true);
+            Require(first.Analysis.Digest != second.Analysis.Digest &&
+                ResourceBuildLayoutReader.IsUnchanged(first.Analysis.ReportPath, first.Analysis.Digest) &&
+                ContentHash(first.Files) != ContentHash(second.Files), "Missing distinct A/B build evidence.");
+            return (second.Content, second.Files);
+
+            (ResourceBuildAnalysis Analysis, AddressablesPlayerBuildResult Content, JArray Files)
+                BuildStage(string stage, bool extracted)
+            {
+                string folder = Path.Combine(root, stage);
+                RejectLinks(folder);
+                Require(!Directory.Exists(folder), "Stage archive already exists.");
+                Directory.CreateDirectory(folder);
+                Require(!Directory.EnumerateFiles(remoteRoot, "*", SearchOption.AllDirectories).Any() &&
+                    (!Directory.Exists(localRoot) ||
+                        !Directory.EnumerateFiles(localRoot, "*", SearchOption.AllDirectories).Any()),
+                    "Only empty content roots may receive the next build.");
+                var (report, analysis) = BuildWithLayout(settings, folder);
+                var content = report.Result;
+                var files = Inventory(localRoot, remoteRoot);
+                var runtime = JsonUtility.FromJson<ResourceManagerRuntimeData>(File.ReadAllText(content.OutputPath));
+                Require(Path.GetFullPath(content.OutputPath) == Path.Combine(localRoot, "settings.json") &&
+                    Path.GetFileName(runtime.CatalogLocations.Single().InternalId) == Path.GetFileName(catalogPath),
+                    "The built runtime settings must select this stage's Catalog.");
+                var routes = VerifyUnionCatalog(analysis, group, guid, catalogPath, extracted);
+                ArchiveStage(content, files, localRoot, remoteRoot, folder, move: !extracted);
+
+                // 保留可核对的构建身份与依赖，不将含 Profile 和加载地址的原始报告写入摘要。
+                var layout = analysis.Layout;
+                var evidence = new
+                {
+                    stage,
+                    layout.UnityVersion,
+                    layout.PackageVersion,
+                    layout.BuildResultHash,
+                    report.SettingsGuid,
+                    layoutFile = Path.GetFileName(analysis.ReportPath),
+                    layoutSha256 = analysis.Digest,
+                    stateSha256 = Hash(report.ContentStatePath),
+                    catalogSha256 = Hash(Path.Combine(folder, "aa", Path.GetFileName(catalogPath))),
+                    contentHash = ContentHash(files),
+                    files,
+                    meshGuid = guid,
+                    meshAddress = settings.FindAssetEntry(guid)?.address,
+                    duplicates = analysis.Duplicates.Where(item => item.Guid == guid).SelectMany(item => item.Objects)
+                        .Select(item => new { item.LocalId, item.ExtraBytes, copies = item.Bundles.Count }),
+                    catalogDependencies = routes,
+                    bundles = analysis.Bundles.Select(bundle => new
+                    {
+                        bundle.Data.Name,
+                        bundle.GroupName,
+                        bundle.Size,
+                        dependencies = bundle.Dependencies.Select(other => other.Data.Name),
+                        assets = bundle.Assets.Select(asset => new { asset.Guid, asset.Path, asset.Implicit })
+                    })
+                };
+                WriteNew(Path.Combine(folder, "summary.json"),
+                    JsonConvert.SerializeObject(evidence, Formatting.Indented));
+                return (analysis, content, files);
+            }
+        }
+
+        private static (ResourceEditorBuildReport Report, ResourceBuildAnalysis Analysis) BuildWithLayout(
+            AddressableAssetSettings settings, string folder)
+        {
+            bool generate = ProjectConfigData.GenerateBuildLayout;
+            string[] before = null;
+            ResourceBuildAnalysis analysis = null;
+            try
+            {
+                ProjectConfigData.GenerateBuildLayout = true;
+                // 两版 SDK 的报告文件名只精确到秒，构建 B 必须避开 A 的时间戳。
+                System.Threading.Thread.Sleep(1050 - DateTime.Now.Millisecond);
+                string reports = Path.GetFullPath(Addressables.BuildReportPath);
+                RejectLinks(reports);
+                string stamp = "buildlayout_" + DateTime.Now.ToString("yyyy.MM.dd.HH.mm.ss",
+                    System.Globalization.CultureInfo.InvariantCulture);
+                Require(Inside(reports, Project()) && (!Directory.Exists(reports) ||
+                    !Directory.EnumerateFiles(reports, "buildlayout_*")
+                        .Any(path => string.CompareOrdinal(Path.GetFileNameWithoutExtension(path), stamp) >= 0)),
+                    "The current report timestamp may overwrite an existing file.");
+                before = ResourceBuildLayoutReader.CaptureReports();
+                Require(before != null, "The official build report history is unavailable.");
+                var report = ResourceEditorOperations.BuildContent(settings, Path.Combine(folder, "state.bin"));
+                analysis = ResourceBuildLayoutReader.Associate(settings, report, before, out var reason);
+                Require(analysis != null && analysis.IsLinked, reason ?? "The build report was not linked.");
+                return (report, analysis);
+            }
+            finally
+            {
+                ProjectConfigData.GenerateBuildLayout = generate;
+                var paths = ProjectConfigData.BuildReportFilePaths;
+                if (analysis != null && paths.Count == before.Length + 1 &&
+                    paths.Take(before.Length).SequenceEqual(before) &&
+                    Path.GetFullPath(paths[before.Length]) == analysis.ReportPath)
+                {
+                    ProjectConfigData.RemoveBuildReportFilePathAtIndex(before.Length);
+                }
+            }
+        }
+
+        private static Dictionary<string, string[]> VerifyUnionCatalog(ResourceBuildAnalysis analysis,
+            AddressableAssetGroup group, string guid, string catalogPath, bool extracted)
+        {
+            var union = analysis.Bundles.Where(bundle => bundle.Data.Group?.Guid == group.Guid).ToArray();
+            Require(union.Length == (extracted ? 3 : 2), "Unexpected number of separately packed union assets.");
+            var copies = analysis.Bundles.Where(bundle => bundle.Assets.Any(asset => asset.Guid == guid)).ToArray();
+            var duplicate = analysis.Duplicates.SingleOrDefault(item => item.Guid == guid);
+            ResourceBuildAnalysis.Bundle shared = null;
+            if (extracted)
+            {
+                shared = copies.Single();
+                Require(duplicate == null && union.Contains(shared) && shared.Dependents.Count == 2 &&
+                    shared.Assets.Any(asset => asset.Guid == guid && !asset.Implicit),
+                    "B must have one explicitly registered Mesh Bundle shared by both Prefabs.");
+            }
+            else
+            {
+                Require(duplicate != null && duplicate.Objects.Single().Bundles.Count == 2 &&
+                    duplicate.Bundles.Count == 2 && copies.Length == 2 && copies.All(union.Contains),
+                    "A must prove duplication of the same Mesh object in two different Prefab Bundles.");
+            }
+
+            // 读取本次落盘的 Catalog，使用官方定位器复核实际资源键，避免注册到全局 Addressables。
+            var data = ResourceContentUpdateAuthoring.ReadCatalogData(catalogPath);
+            var factory = data.GetType().GetMethod("CreateCustomLocator",
+                BindingFlags.Instance | BindingFlags.NonPublic,
+                null, new[] { typeof(string), typeof(string) }, null);
+            Require(factory != null, "Missing official Catalog locator factory.");
+            var locator = (IResourceLocator)factory.Invoke(data, new object[] { "AcceptanceUnion", null });
+            var routes = new Dictionary<string, string[]>();
+            if (extracted)
+            {
+                CheckKey(SharedAddress, typeof(Mesh), shared);
+            }
+            else
+            {
+                Require(!locator.Locate(SharedAddress, typeof(Mesh), out _), "A already publishes a shared Mesh.");
+            }
+            var keys = new[] { ResourceAddressablesPlayerProbe.LoginKey, ResourceAddressablesPlayerProbe.ShopKey };
+            foreach (string key in keys)
+            {
+                var entry = group.entries.Single(item => item.address == key);
+                var panel = union.Single(bundle =>
+                    bundle.Assets.Any(asset => !asset.Implicit && asset.Guid == entry.guid));
+                if (extracted)
+                {
+                    Require(panel != shared && panel.Dependencies.Contains(shared),
+                        "Missing shared Mesh dependency in B.");
+                }
+                else
+                {
+                    Require(panel.Assets.Any(asset => asset.Implicit && asset.Guid == guid) &&
+                        duplicate.Sources(panel).Single().Guid == entry.guid, "Missing Mesh source in A.");
+                }
+                CheckKey(key, typeof(GameObject), panel);
+                if (key == ResourceAddressablesPlayerProbe.ShopKey)
+                {
+                    CheckKey(ResourceAddressablesPlayerProbe.ShopLabel, typeof(GameObject), panel);
+                }
+            }
+            return routes;
+
+            void CheckKey(string key, Type type, ResourceBuildAnalysis.Bundle owner)
+            {
+                Require(locator.Locate(key, type, out var locations) && locations.Count == 1,
+                    "Missing or ambiguous union Catalog key.");
+                const string Prefix = ResourceAddressablesPlayerProbe.RemotePrefix;
+                var paths = locations.Single().Dependencies.Select(location => location.InternalId)
+                    .Where(path => path.StartsWith(Prefix, StringComparison.Ordinal))
+                    .Select(path => path.Substring(Prefix.Length))
+                    .OrderBy(path => path, StringComparer.Ordinal).ToArray();
+                var expected = new HashSet<string> { owner.Data.Name.Replace('\\', '/') };
+                if (shared != null)
+                {
+                    expected.Add(shared.Data.Name.Replace('\\', '/'));
+                }
+                Require(expected.SetEquals(paths), "Union Catalog routes differ from the verified layout.");
+                routes.Add(key, paths);
+            }
+        }
+
+        private static void ArchiveStage(AddressablesPlayerBuildResult content, JArray files, string localRoot,
+            string remoteRoot, string folder, bool move)
+        {
+            // 只迁出本次构建可核对的文件。两个 SDK 的 link.xml 都由官方 LinkXmlGenerator 直接写入。
+            var registered = content.FileRegistry.GetFilePaths().Select(Path.GetFullPath)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            registered.Add(Path.Combine(localRoot, "AddressablesLink", "link.xml"));
+            var bundles = content.AssetBundleBuildResults.Select(item => Path.GetFullPath(item.FilePath))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var paths = new List<(string Source, string Destination, string Hash)>();
+            foreach (var file in files)
+            {
+                string area = (string)file["area"];
+                string path = (string)file["path"];
+                string root = area == "remote" ? remoteRoot : localRoot;
+                string source = Path.GetFullPath(Path.Combine(root, path));
+                string destination = Path.GetFullPath(Path.Combine(folder, area, path));
+                Require(Inside(source, root) && Inside(destination, folder), "Escaping stage output path.");
+                bool bundle = path.EndsWith(".bundle", StringComparison.Ordinal);
+                Require(bundle ? bundles.Remove(source) : registered.Contains(source),
+                    "Unowned content in stage output.");
+                paths.Add((source, destination, (string)file["sha256"]));
+            }
+            Require(bundles.Count == 0, "Official Bundle output differs from the stage inventory.");
+            foreach (var (source, destination, digest) in paths)
+            {
+                RejectLinks(destination);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                Require(Hash(source) == digest, "Stage output changed before archiving.");
+                if (move)
+                {
+                    File.Move(source, destination);
+                }
+                else
+                {
+                    File.Copy(source, destination);
+                }
+                Require(Hash(destination) == digest, "Archived bytes differ from the official stage output.");
+            }
+        }
+
+        private static (AddressableAssetGroup Group, string MeshPath) AddUnionContent(
+            AddressableAssetSettings settings, string assets, string token, string remoteRoot)
+        {
+            // A 只登记两个入口，B 通过工作台提取共用网格。仅第二个入口带标签。
+            var group = settings.CreateGroup("AcceptanceUnion", false, false, false, null,
+                typeof(BundledAssetGroupSchema), typeof(ContentUpdateGroupSchema));
+            settings.DisableCatalogUpdateOnStartup = true;
+            settings.profileSettings.SetValue(settings.activeProfileId, AddressableAssetSettings.kRemoteBuildPath,
+                remoteRoot.Replace('\\', '/'));
+            settings.profileSettings.SetValue(settings.activeProfileId, AddressableAssetSettings.kRemoteLoadPath,
+                ResourceAddressablesPlayerProbe.RemotePrefix.TrimEnd('/'));
+            ConfigureGroup(settings, group, AddressableAssetSettings.kRemoteBuildPath,
+                AddressableAssetSettings.kRemoteLoadPath);
+            var schema = group.GetSchema<BundledAssetGroupSchema>();
+            schema.BundleMode = BundledAssetGroupSchema.BundlePackingMode.PackSeparately;
+            var mesh = new Mesh
+            {
+                name = "shared-" + token,
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                triangles = new[] { 0, 1, 2 }
+            };
+            var meshPath = assets + "/Shared.asset";
+            AssetDatabase.CreateAsset(mesh, meshPath);
+            AddPrefab("Login", ResourceAddressablesPlayerProbe.LoginKey);
+            var shop = AddPrefab("Shop", ResourceAddressablesPlayerProbe.ShopKey);
+            const string Label = ResourceAddressablesPlayerProbe.ShopLabel;
+            settings.AddLabel(Label);
+            Require(shop.SetLabel(Label, true), "The second preparation key must be a published label.");
+            return (group, meshPath);
+
+            AddressableAssetEntry AddPrefab(string name, string key)
+            {
+                var root = new GameObject(name);
+                try
+                {
+                    root.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    string path = assets + "/" + name + ".prefab";
+                    Require(PrefabUtility.SaveAsPrefabAsset(root, path), "Failed to create " + name);
+                    return Add(settings, group, path, key);
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(root);
+                }
             }
         }
 

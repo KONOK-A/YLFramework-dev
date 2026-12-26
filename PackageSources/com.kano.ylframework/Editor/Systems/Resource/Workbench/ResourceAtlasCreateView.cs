@@ -20,6 +20,7 @@ namespace YLFramework.Editor.Resource
         private readonly AddressableAssetGroup[] _groups;
         private readonly List<Object> _sources = new();
         private readonly Action<AddressableAssetGroup, string> _created;
+        private readonly VisualElement _requirement;
         private readonly VisualElement _sourceList;
         private readonly ResourceWorkbenchMenu.SelectField<string> _group;
         private readonly Label _sourceNotice;
@@ -27,6 +28,8 @@ namespace YLFramework.Editor.Resource
         private readonly TextField _path;
         private readonly Label _publicationWarning;
         private readonly Label _status;
+        private readonly Label _impact;
+        private readonly Button _problem;
         private readonly Button _create;
         private bool _hasCustomPath;
         private bool _hasCustomAddress;
@@ -66,7 +69,14 @@ namespace YLFramework.Editor.Resource
             _groups = settings.groups.Where(group => ResourceEntryEdits.IsAtlasTarget(settings, group))
                 .Distinct().OrderBy(group => ResourceAddressablesAuthoring.ReadGroupIdentity(group).Name, StringComparer.OrdinalIgnoreCase).ToArray();
             Root = Styled(new VisualElement { name = "workbench-atlas-create-dialog" }, "yl-card", "yl-entry-edit-dialog");
+            Root.userData = this;
             Root.Add(Styled(LiteralLabel("创建图集"), "yl-card-title", "yl-entry-edit-title"));
+            _requirement = Styled(new VisualElement { name = "workbench-atlas-requirement" },
+                "yl-form-row", "yl-atlas-requirement");
+            _requirement.Add(Styled(Wrapped("请先启用 Sprite Atlas V2。"), "yl-warning"));
+            _requirement.Add(ActionButton("打开设置", "workbench-atlas-settings", "yl-secondary",
+                () => SettingsService.OpenProjectSettings("Project/Editor")));
+            Root.Add(_requirement);
             var scroll = Styled(new ScrollView(), "yl-entry-edit-scroll");
             Root.Add(scroll);
             var body = Styled(new VisualElement(), "yl-entry-edit-content");
@@ -135,7 +145,11 @@ namespace YLFramework.Editor.Resource
             body.Add(_publicationWarning);
             _group.RegisterValueChangedCallback(_ => Check());
 
-            _address = Styled(new TextField("登记地址") { name = "workbench-atlas-address" }, "yl-form-field", "yl-form-next");
+            _address = Styled(new TextField("登记地址")
+            {
+                name = "workbench-atlas-address",
+                tooltip = "运行时用此地址加载图集。默认取文件名，手动修改后保留。"
+            }, "yl-form-field", "yl-form-next");
             _address.AddToClassList("yl-modal-initial-focus");
             _address.RegisterValueChangedCallback(_ =>
             {
@@ -143,18 +157,30 @@ namespace YLFramework.Editor.Resource
                 ScheduleCheck();
             });
             body.Add(_address);
-            body.Add(Styled(Wrapped("运行时用此地址加载图集。默认取文件名，手动修改后保留。"), "yl-muted", "yl-form-hint"));
             _status = Styled(Wrapped(string.Empty), "yl-muted");
             _status.name = "workbench-atlas-feedback";
             _status.style.display = DisplayStyle.None;
+            _status.focusable = true;
+            _status.tabIndex = -1;
             body.Add(_status);
 
+            _impact = Styled(Wrapped("撤销仅取消登记，已创建的图集文件会保留。"), "yl-lifecycle-warning");
+            _impact.name = "workbench-atlas-impact";
+            Root.Add(_impact);
             var footer = Styled(Toolbar(), "yl-entry-edit-actions");
+            _problem = ActionButton("查看问题", "workbench-atlas-problem", "yl-secondary", () =>
+            {
+                scroll.ScrollTo(_status);
+                _status.Focus();
+            });
+            footer.Add(Styled(_problem, "yl-tool-action"));
             footer.Add(ActionButton("取消", "workbench-atlas-cancel", "yl-secondary", cancel));
             _create = ActionButton("创建图集", "workbench-atlas-submit", "yl-primary", Apply);
             _create.SetEnabled(false);
             footer.Add(_create);
             Root.Add(footer);
+            Root.RegisterCallback<AttachToPanelEvent>(_ => _pendingCheck?.Resume());
+            Root.RegisterCallback<DetachFromPanelEvent>(_ => _pendingCheck?.Pause());
             SourcesChanged();
         }
 
@@ -329,7 +355,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        private void ScheduleCheck()
+        internal void ScheduleCheck()
         {
             // 文件夹预检会枚举精灵，连续输入时只检查最后一次，等待期间禁止提交。
             _create.SetEnabled(false);
@@ -349,13 +375,16 @@ namespace YLFramework.Editor.Resource
         private void Check()
         {
             _pendingCheck?.Pause();
+            _pendingCheck = null;
             _create.SetEnabled(false);
             UpdatePublicationWarning();
-            if (!_sources.Any(value => value))
+            bool isAtlasV2Enabled = ResourceAtlasGenerator.IsSpriteAtlasV2Enabled;
+            _requirement.style.display = isAtlasV2Enabled ? DisplayStyle.None : DisplayStyle.Flex;
+            bool hasSources = isAtlasV2Enabled && _sources.Any(value => value);
+            _impact.style.display = hasSources ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!hasSources)
             {
-                _status.text = string.Empty;
-                _status.RemoveFromClassList("yl-error");
-                _status.style.display = DisplayStyle.None;
+                ShowStatus(string.Empty);
                 return;
             }
             try
@@ -368,7 +397,7 @@ namespace YLFramework.Editor.Resource
                 var packables = ResourceAtlasGenerator.ValidateCreate(
                     _path.value, _sources.Where(value => value), group, _address.value);
                 _create.SetEnabled(true);
-                ShowStatus($"检查通过 · {packables.Length} 项来源。撤销可取消条目登记，已创建的 .spriteatlasv2 文件会保留。");
+                ShowStatus($"{packables.Length} 项有效来源。");
             }
             catch (Exception error) when (IsAuthoringError(error))
             {
@@ -406,7 +435,8 @@ namespace YLFramework.Editor.Resource
             _status.text = text;
             _status.EnableInClassList("yl-error", isError);
             _status.EnableInClassList("yl-muted", !isError);
-            _status.style.display = DisplayStyle.Flex;
+            _status.style.display = string.IsNullOrEmpty(text) ? DisplayStyle.None : DisplayStyle.Flex;
+            _problem.style.display = isError ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         private static Button ActionButton(string caption, string id, string style, Action action)

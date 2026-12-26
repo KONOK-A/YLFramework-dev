@@ -8,6 +8,8 @@ using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Build.DataBuilders;
 using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
@@ -131,7 +133,10 @@ namespace YLFramework.Tests.Resource
                 Assert.That(scroll, Is.Not.Null);
                 var viewport = scroll.contentViewport;
                 var layoutTolerance = 1f / EditorGUIUtility.pixelsPerPoint;
-                yield return WaitFor(() => tabs.All(tab => IsTabVisible(tab.Header)), "wide tab layout", DescribeBounds);
+                // 宿主复用时上个窗口可能以最小尺寸关闭。先核对宽窗单行顶栏，再测缩窄后的高度变化。
+                window.position = new Rect(80, 80, 1100, 640);
+                yield return WaitFor(() => root.layout.width >= 1000 && topbar.worldBound.height < 48 &&
+                    tabs.All(tab => IsTabVisible(tab.Header)), "wide tab layout", DescribeBounds);
                 AssertTabTitlesFit();
                 foreach (var tab in tabs)
                 {
@@ -147,6 +152,9 @@ namespace YLFramework.Tests.Resource
                     "narrow tab layout", DescribeBounds);
                 Assert.That(tabs.All(tab => IsTabVisible(tab.Header)), Is.True, DescribeBounds());
                 Assert.That(topbar.worldBound.height, Is.GreaterThan(topbarHeight + 20f));
+                var lastTabText = new Vector2(diagnostics.worldBound.xMax - 16f, diagnostics.worldBound.center.y);
+                Assert.That(ResourceWorkbenchFocus.IsInside(diagnostics, root.panel.Pick(lastTabText)), Is.True,
+                    "窄窗下，原生滚动箭头不能遮住最后一个页签。");
                 var platform = root.Q<Label>("workbench-context");
                 Assert.That(platform.worldBound.yMin, Is.GreaterThanOrEqualTo(tabsContainer.worldBound.yMax));
                 Assert.That(platform.worldBound.width, Is.GreaterThan(0f));
@@ -241,10 +249,13 @@ namespace YLFramework.Tests.Resource
                     {
 #if UNITY_6000_0_OR_NEWER
                         var text = header.Q<Label>(className: Tab.tabHeaderLabelUssClassName);
+                        var underline = header.Q(className: "unity-tab__header-underline");
 #else
                         var text = (Button)header;
+                        var underline = header.parent.Q(className: "yl-tab-underline");
 #endif
                         Assert.That(text, Is.Not.Null, header.name);
+                        Assert.That(underline.worldBound.center.x, Is.EqualTo(header.worldBound.center.x).Within(1), title);
                         Assert.That(text.text, Is.EqualTo(title), header.name);
                         Assert.That(text.resolvedStyle.visibility, Is.EqualTo(Visibility.Visible), title);
                         var width = text.MeasureTextSize(title, float.NaN, VisualElement.MeasureMode.Undefined,
@@ -255,6 +266,7 @@ namespace YLFramework.Tests.Resource
                 }
 
                 string DescribeBounds() =>
+                    $"window={root.layout}, topbar={topbar.worldBound}, focus={root.focusController.focusedElement}, " +
                     $"viewport={viewport.worldBound}, overview={overview.worldBound}, diagnostics={diagnostics.worldBound}";
 
                 void AssertPickable(VisualElement element)
@@ -303,6 +315,7 @@ namespace YLFramework.Tests.Resource
                         invoked++;
                         hadFocusWhenInvoked = HasFocus(anchor);
                     }, shortcut: "Del", isDangerous: true);
+                    menu.Add("Other", null, "Unavailable");
                     menu.Open(anchor);
                 };
                 ResourceWorkbenchMenu.BindTrigger(anchor);
@@ -326,6 +339,14 @@ namespace YLFramework.Tests.Resource
                 var hint = remove.Q<Label>(className: "yl-workbench-menu-shortcut");
                 Assert.That(current.enabledSelf, Is.False);
                 Assert.That(current.ClassListContains("yl-workbench-menu-row--disabled"), Is.True);
+                var reason = popup.Query<Label>(className: "yl-workbench-menu-reason").ToList().Single();
+                Assert.That(reason.text, Is.EqualTo("Unavailable"));
+                Assert.That(current.Contains(reason), Is.True);
+                Assert.That(menuContent[3].tooltip, Is.EqualTo(reason.text));
+                yield return WaitFor(() => reason.layout.height > 0 && current.worldBound.Contains(reason.worldBound.center),
+                    "disabled reason visible without hovering");
+                Assert.That(reason.worldBound.yMax, Is.LessThanOrEqualTo(current.worldBound.yMax + 0.5f));
+                Assert.That(reason.worldBound.yMax, Is.LessThanOrEqualTo(remove.worldBound.yMin));
                 Assert.That(remove.ClassListContains("yl-workbench-menu-row--dangerous"), Is.True);
                 Assert.That(caption.text, Is.EqualTo("Remove"));
                 Assert.That(hint.text, Is.EqualTo("Del"));
@@ -378,6 +399,100 @@ namespace YLFramework.Tests.Resource
                 yield return WaitFor(() => HasFocus(anchor) && FindPopup(root) == null, "Escape restores the anchor");
                 Assert.That(anchor.ClassListContains("yl-menu-trigger-open"), Is.False);
                 Assert.That(invoked, Is.EqualTo(2));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator PointerMenuUsesTheAvailableSideAndScrollsOnlyWhenNeitherSideFits()
+        {
+            var window = OpenWindow();
+            try
+            {
+                window.position = new Rect(80, 80, 540, 360);
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-shell")?.layout.width is > 0 and <= 541 &&
+                    root.layout.height is > 0 and <= 361, "compact workbench");
+                var anchor = new VisualElement
+                {
+                    focusable = true,
+                    style = { position = Position.Absolute, right = 8, width = 72, height = 26 }
+                };
+                root.Add(anchor);
+                anchor.RegisterCallback<PointerUpEvent>(evt =>
+                {
+                    if (evt.button != 1)
+                    {
+                        return;
+                    }
+                    var menu = new ResourceWorkbenchMenu();
+                    for (int i = 0; i < 8; i++)
+                    {
+                        if (i is 4 or 7)
+                        {
+                            menu.AddSeparator();
+                        }
+                        menu.Add($"操作 {i + 1}（2 项）…", () => { }, isDangerous: i == 7);
+                    }
+                    menu.Open(anchor, (Vector2)evt.position);
+                    evt.StopImmediatePropagation();
+                });
+
+                foreach (float fraction in new[] { 0.8f, 0.1f, 0.5f })
+                {
+                    float top = root.layout.height * fraction;
+                    anchor.style.top = top;
+                    yield return WaitFor(() => Mathf.Abs(anchor.layout.y - top) < 1 && CanPickMenuRow(anchor),
+                        "context target");
+                    anchor.Focus();
+                    var point = anchor.worldBound.center;
+                    SendMenuPointer(window, anchor, EventType.MouseDown, 1);
+                    SendMenuPointer(window, anchor, EventType.MouseUp, 1);
+                    var popup = FindPopup(root);
+                    Assert.That(popup, Is.Not.Null);
+                    var scroll = popup.Q<ScrollView>();
+                    var rows = popup.Query(className: "yl-workbench-menu-row").ToList();
+                    Assert.That(rows, Has.Count.EqualTo(8));
+                    yield return WaitFor(() => HasFocusWithin(popup) && rows[^1].layout.height > 0,
+                        "context menu layout");
+                    yield return null;
+                    var panel = root.panel.visualTree.worldBound;
+                    var viewport = scroll.contentViewport.LocalToWorld(scroll.contentViewport.contentRect);
+                    string geometry = $"pointer={point}, panel={panel}, popup={popup.worldBound}, viewport={viewport}";
+                    Assert.That(popup.worldBound.xMin, Is.GreaterThanOrEqualTo(panel.xMin - 1), geometry);
+                    Assert.That(popup.worldBound.xMax, Is.LessThanOrEqualTo(panel.xMax + 1), geometry);
+                    Assert.That(popup.worldBound.yMin, Is.GreaterThanOrEqualTo(panel.yMin - 1), geometry);
+                    Assert.That(popup.worldBound.yMax, Is.LessThanOrEqualTo(panel.yMax + 1), geometry);
+                    var scroller = scroll.verticalScroller;
+                    if (fraction == 0.5f)
+                    {
+                        // 指针在中部时，八行在任一侧都放不下，仍须能滚动到最后一行。
+                        float available = Mathf.Max(point.y - panel.yMin, panel.yMax - point.y);
+                        Assert.That(scroll.contentContainer.layout.height, Is.GreaterThan(available), geometry);
+                        Assert.That(popup.worldBound.height,
+                            Is.GreaterThan(available - rows[0].layout.height), geometry);
+                        Assert.That(scroller.highValue, Is.GreaterThan(0), geometry);
+                        Assert.That(scroller.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex), geometry);
+                        scroller.value = scroller.highValue;
+                        yield return WaitFor(() => scroll.scrollOffset.y > 0 && CanPickMenuRow(rows[^1]),
+                            "last command");
+                    }
+                    else
+                    {
+                        Assert.That(fraction > 0.5f ? popup.worldBound.yMax : popup.worldBound.yMin,
+                            Is.EqualTo(point.y).Within(1), geometry);
+                        Assert.That(scroller.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), geometry);
+                        Assert.That(rows[0].worldBound.yMin, Is.GreaterThanOrEqualTo(viewport.yMin - 1), geometry);
+                        Assert.That(rows[^1].worldBound.yMax, Is.LessThanOrEqualTo(viewport.yMax + 1), geometry);
+                        Assert.That(rows.All(CanPickMenuRow), Is.True, geometry);
+                    }
+                    SendKey(scroll.contentContainer, KeyCode.Escape);
+                    yield return WaitFor(() => FindPopup(root) == null && HasFocus(anchor),
+                        "context menu closes and returns focus");
+                }
             }
             finally
             {
@@ -604,16 +719,16 @@ namespace YLFramework.Tests.Resource
                         "focus inside selection");
                     var rows = table.Query(className: "unity-collection-view__item--selected").ToList();
                     Assert.That(rows.Count, Is.EqualTo(2));
-                    var accent = ReadColor(isDark ? "#4C9AFF" : "#2569B9");
-                    var active = ReadColor(isDark ? "#2F486A" : "#BBD2EF");
-                    var hover = ReadColor(isDark ? "#39567F" : "#A8C5E9");
+                    var accent = ReadColor(isDark ? "#478BE6" : "#0969DA");
+                    var active = ReadColor(isDark ? "#2F486A" : "#DDF4FF");
+                    var hover = ReadColor(isDark ? "#39567F" : "#C5E6FF");
                     yield return WaitFor(() => rows.All(row => Mathf.Approximately(row.resolvedStyle.borderLeftWidth, markerWidth) &&
                         row.resolvedStyle.borderLeftColor == accent &&
                         (row.resolvedStyle.backgroundColor == active || row.resolvedStyle.backgroundColor == hover)),
                         "focused multi-selection in the active theme", DescribeRows);
 
                     outside.Focus();
-                    var inactive = ReadColor(isDark ? "#2D3B4B" : "#D8E1ED");
+                    var inactive = ReadColor(isDark ? "#2D3B4B" : "#E7EDF5");
                     yield return WaitFor(() => HasFocus(outside) && !table.ClassListContains("yl-collection-focused") &&
                         rows.All(row => Mathf.Approximately(row.resolvedStyle.borderLeftWidth, markerWidth) &&
                             row.resolvedStyle.borderLeftColor == accent &&
@@ -658,6 +773,12 @@ namespace YLFramework.Tests.Resource
                 host.Add(field);
                 var box = field.Q(className: "yl-select-box");
                 yield return WaitFor(() => box.worldBound.width > 216, "input layout");
+                int changes = 0;
+                field.RegisterValueChangedCallback(_ => changes++);
+                field.SetValueWithoutNotify("文件名");
+                Assert.That(changes, Is.Zero, "静默更新显示文字不能触发选择回调。");
+                field.value = "完整资产路径";
+                Assert.That(changes, Is.EqualTo(1), "一次改选只发出一次通知。");
                 foreach (bool flip in new[] { false, true })
                 {
                     if (flip)
@@ -715,6 +836,211 @@ namespace YLFramework.Tests.Resource
                     Assert.That(field.value, Is.EqualTo(field.Choices[next]));
                     Assert.That(FindPopup(root), Is.Null);
                 }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator GroupSearchKeepsEntryFiltersAndRevealsLocatedGroups()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            string folder = "Assets/YLGroupSearch-" + Guid.NewGuid().ToString("N");
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                var settings = AddressableAssetSettings.Create(folder, "Settings", false, true);
+                var groups = Enumerable.Range(1, 18).Select(index => settings.CreateGroup($"Panel_{index:00}",
+                    index == 1, false, false, null, typeof(BundledAssetGroupSchema))).ToArray();
+                ResourceWorkbenchWindow.OpenForSelection(groups[^1]);
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                window.position = new Rect(80, 80, 1150, 600);
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ScrollView>("workbench-groups")?.verticalScroller.highValue > 0,
+                    "scrollable group list");
+                yield return WaitFor(LastGroupVisible, "initial navigation reveals the last group");
+                var list = root.Q<ScrollView>("workbench-groups");
+                list.scrollOffset = Vector2.zero;
+                window.position = new Rect(80, 80, 540, 360);
+                yield return WaitFor(() => root.Q("workbench-group-filter-chip")?.layout.height > 0, "compact scope");
+                var chip = root.Q<Button>("workbench-group-filter-chip");
+                var chipTitle = chip.Q<Label>(className: "yl-filter-title");
+                Assert.That(chipTitle.text, Does.Contain(groups[^1].Name));
+                Assert.That(chipTitle.layout.width, Is.GreaterThan(48));
+                Assert.That(chip.tooltip, Does.Contain(groups[^1].Name));
+                var clearGroup = chip.Q<Label>(className: "yl-filter-remove");
+                Assert.That(clearGroup, Is.Not.Null);
+                Assert.That(clearGroup.text, Is.EqualTo("×"));
+                Assert.That(clearGroup.worldBound.xMin, Is.GreaterThan(chipTitle.worldBound.xMax));
+                Assert.That(clearGroup.pickingMode, Is.EqualTo(PickingMode.Ignore));
+                Assert.That(chip.panel.Pick(clearGroup.worldBound.center), Is.SameAs(chip));
+                var collapse = root.Q<Button>("workbench-toggle-groups");
+                ResourceWorkbenchViewTests.SendPointerClick(collapse, 0);
+                yield return WaitFor(() => root.Q("workbench-group-section").resolvedStyle.display == DisplayStyle.None,
+                    "collapsed scope");
+                Assert.That(root.Q("workbench-group-filter-chip").Q<Label>(className: "yl-filter-title").text,
+                    Does.Contain(groups[^1].Name));
+                ResourceWorkbenchViewTests.SendPointerClick(collapse, 0);
+                window.position = new Rect(80, 80, 1150, 600);
+                yield return WaitFor(() => root.Q("workbench-group-filter-chip") == null, "wide scope restored");
+                ResourceWorkbenchWindow.OpenForSelection(groups[0]);
+                var entries = root.Q<ToolbarSearchField>("workbench-search");
+                entries.value = "unchanged";
+                var toggle = root.Q<Button>("workbench-toggle-group-search");
+                Assert.That(toggle, Is.Not.Null);
+                ResourceWorkbenchViewTests.SendPointerClick(toggle, 0);
+                var search = root.Q<ToolbarSearchField>("workbench-group-search");
+                yield return WaitFor(() => HasFocusWithin(search), "group search focus");
+                Assert.That(search.parent.ClassListContains("yl-search-wrapper--focused"), Is.True);
+                var options = root.Q("workbench-group-options");
+                search.value = "pANEL_03";
+                yield return WaitFor(() => options.Children().Where(row => row.resolvedStyle.display == DisplayStyle.Flex)
+                    .Select(row => row.userData).SequenceEqual(new object[] { groups[2] }), "matching group");
+                Assert.That(entries.value, Is.EqualTo("unchanged"));
+                Assert.That(options.Q("workbench-group-" + groups[0].Guid).ClassListContains("yl-group-button-active"), Is.True);
+                search.value = "unknown";
+                var clearGroups = root.Q<Button>("workbench-groups-empty");
+                yield return WaitFor(() => clearGroups?.layout.height > 0, "empty group search");
+                ResourceWorkbenchViewTests.SendPointerClick(clearGroups, 0);
+                yield return WaitFor(() => string.IsNullOrEmpty(search.value) && HasFocusWithin(search) &&
+                    clearGroups.resolvedStyle.display == DisplayStyle.None, "clear group filter in place");
+                Assert.That(entries.value, Is.EqualTo("unchanged"));
+                search.value = "unknown";
+                yield return WaitFor(() => clearGroups.layout.height > 0, "no hits again");
+                ResourceWorkbenchViewTests.SendPointerClick(root.Q<Button>("workbench-toggle-groups"), 0);
+                yield return WaitFor(() => root.Q("workbench-group-section").resolvedStyle.display == DisplayStyle.None,
+                    "collapse filtered group list");
+                Assert.That(search.value, Is.Empty);
+                Assert.That(search.parent.style.display.value, Is.EqualTo(DisplayStyle.None));
+                ResourceWorkbenchWindow.OpenForSelection(groups[^1]);
+                yield return WaitFor(LastGroupVisible, "external navigation reveals the last group");
+                yield return VerifyTargetGroupSearch(root, groups[^1].Name, groups[3].Name);
+
+                bool LastGroupVisible()
+                {
+                    var scroll = root.Q<ScrollView>("workbench-groups");
+                    var target = scroll.Q<Button>("workbench-group-" + groups[^1].Guid);
+                    return target.ClassListContains("yl-group-button-active") && target.layout.height > 0 &&
+                        scroll.scrollOffset.y > 0 && target.worldBound.yMin >= scroll.contentViewport.worldBound.yMin - 1 &&
+                        target.worldBound.yMax <= scroll.contentViewport.worldBound.yMax + 1;
+                }
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                if (AssetDatabase.IsValidFolder(folder))
+                {
+                    AssetDatabase.DeleteAsset(folder);
+                }
+            }
+        }
+
+        private static IEnumerator VerifyTargetGroupSearch(VisualElement root, string initialName, string chosenName)
+        {
+            ResourceWorkbenchViewTests.SendPointerClick(root.Q<Button>("workbench-add-assets"), 0);
+            var field = root.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group");
+            yield return WaitFor(() => field.layout.width > 0, "add target field");
+            field.Focus();
+            SendKey(field, KeyCode.Return, '\n');
+            var popup = FindPopup(root);
+            var filter = popup.Q<ToolbarSearchField>("workbench-menu-group-search");
+            Assert.That(filter, Is.Not.Null);
+            yield return WaitFor(() => HasFocusWithin(filter), "group picker search focus");
+            Assert.That(filter.parent.ClassListContains("yl-search-wrapper--focused"), Is.True);
+            filter.value = "分组";
+            SendKey(filter, KeyCode.Return, '\n');
+            yield return WaitFor(() => popup.Q("workbench-menu-empty").layout.height > 0,
+                "the target placeholder is not a matching group");
+            Assert.That(popup.Q(className: "yl-menu-first-match"), Is.Null);
+            Assert.That(field.value, Is.EqualTo(initialName));
+            filter.value = chosenName.ToLowerInvariant();
+            var rows = popup.Query(className: "yl-workbench-menu-row").ToList();
+            yield return WaitFor(() => rows.Count(row => row.enabledSelf) == 1 &&
+                CanPickMenuRow(rows.Single(row => row.enabledSelf)),
+                "one selectable group");
+            var match = rows.Single(row => row.enabledSelf);
+            Assert.That(match.Q<Label>(className: "yl-workbench-menu-caption").text, Is.EqualTo(chosenName));
+            Assert.That(popup.Q(className: "yl-menu-first-match"), Is.SameAs(match));
+            SendKey(filter, KeyCode.Return, '\n');
+            yield return WaitFor(() => field.value == chosenName && FindPopup(root) == null && HasFocus(field),
+                "filtered target selection and focus return");
+
+            ResourceWorkbenchViewTests.SendPointerClick(field.Q(className: "yl-select-box"), 0);
+            popup = FindPopup(root);
+            filter = popup.Q<ToolbarSearchField>("workbench-menu-group-search");
+            yield return WaitFor(() => HasFocusWithin(filter), "reopened group search");
+            Assert.That(filter.value, Is.Null.Or.Empty);
+            filter.value = initialName;
+            var original = popup.Query(className: "yl-workbench-menu-row").ToList().Single(row => row.enabledSelf);
+            yield return WaitFor(() => CanPickMenuRow(original), "filtered row is clickable");
+            SendKey(filter, KeyCode.DownArrow);
+            yield return WaitFor(() => HasFocus(popup.Q<ScrollView>().contentContainer), "group search transfers focus to menu");
+            Assert.That(filter.parent.ClassListContains("yl-search-wrapper--focused"), Is.False);
+            Assert.That(popup.Q(className: "yl-menu-first-match"), Is.Null);
+            ResourceWorkbenchViewTests.SendPointerClick(original, 0);
+            yield return WaitFor(() => field.value == initialName && FindPopup(root) == null && HasFocus(field),
+                "pointer selection after filtering");
+        }
+
+        [UnityTest]
+        public IEnumerator GroupMenuMarksOnlyTheMatchThatEnterWillChoose()
+        {
+            var window = OpenWindow();
+            try
+            {
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-shell")?.layout.height > 200, "shell layout");
+                var names = Enumerable.Range(1, 7).Select(index => "Panel_" + index).ToList();
+                names.Insert(0, "请选择目标分组");
+                names.Add("UI_Shared");
+                var field = new ResourceWorkbenchMenu.SelectField<string>("目标分组", names, "Panel_1",
+                    name => name, searchGroups: true);
+                field.style.position = Position.Absolute;
+                field.style.left = 12;
+                field.style.top = 48;
+                field.style.width = 360;
+                root.Q("workbench-shell").Add(field);
+                yield return WaitFor(() => field.layout.height > 0, "group selector layout");
+                field.Focus();
+                SendKey(field, KeyCode.Return, '\n');
+                var popup = FindPopup(root);
+                Assert.That(popup.Q("workbench-menu-group-search"), Is.Null, "eight groups without a search field");
+                var content = popup.Q<ScrollView>().contentContainer;
+                yield return WaitFor(() => HasFocus(content), "group list focus");
+                SendKey(content, KeyCode.Escape);
+                yield return WaitFor(() => FindPopup(root) == null && HasFocus(field), "closed short menu");
+
+                names.Add("UI_Shop");
+                SendKey(field, KeyCode.Return, '\n');
+                popup = FindPopup(root);
+                var filter = popup.Q<ToolbarSearchField>("workbench-menu-group-search");
+                Assert.That(filter, Is.Not.Null, "nine groups with a search field");
+                yield return WaitFor(() => HasFocusWithin(filter), "search focus");
+                filter.value = "ui_sho";
+                var rows = popup.Query(className: "yl-workbench-menu-row").ToList();
+                yield return WaitFor(() => CanPickMenuRow(rows[^1]), "last group after filtering");
+                Assert.That(popup.Q(className: "yl-menu-first-match"), Is.SameAs(rows[^1]));
+                filter.value = " ";
+                Assert.That(popup.Q(className: "yl-menu-first-match"), Is.Null);
+                SendKey(filter, KeyCode.Return, '\n');
+                yield return null;
+                Assert.That(FindPopup(root), Is.SameAs(popup));
+                Assert.That(HasFocusWithin(filter), Is.True);
+                Assert.That(field.value, Is.EqualTo("Panel_1"), "empty search must not submit the placeholder");
+
+                filter.value = "ui_s";
+                yield return WaitFor(() => CanPickMenuRow(rows[^2]) && CanPickMenuRow(rows[^1]), "both matches visible");
+                var first = popup.Query(className: "yl-menu-first-match").ToList().Single();
+                Assert.That(first, Is.SameAs(rows[^2]));
+                Assert.That(first.Q<Label>(className: "yl-workbench-menu-caption").text, Is.EqualTo("UI_Shared"));
+                SendKey(filter, KeyCode.KeypadEnter, '\n');
+                yield return WaitFor(() => field.value == "UI_Shared" && FindPopup(root) == null && HasFocus(field),
+                    "visible first match selected");
             }
             finally
             {

@@ -180,13 +180,27 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Special
 ### 专项条件
 
 - `Special/DOTween` 用 `-DOTweenArchive` 提供批准的完整 Standard SDK。`Special/HybridCLR` 和 `Special/ResourceAddressablesHybridCLR` 用批准的 Git SDK。原生安装和热更见[打包说明](../Packaging/README.md)。
-- `Special/CoreClipboard` 与 `Special/Behavior` 的原生窗口用例需要真实桌面并串行执行（原生窗口事件不代替完整拖拽、缩放与主题等人工交互；Behavior 另有离线 `Quick/Behavior` 与物理/作者资产 `Daily/Behavior` 入口）。`Special/AudioNative` 需要实际音频输出和 DSP。
+- `Special/CoreClipboard` 与 `Special/Behavior` 的原生窗口用例在[独立桌面](#ui-窗口与原生输入)串行执行（原生窗口事件不代替完整拖拽、缩放与主题等人工交互；Behavior 另有离线 `Quick/Behavior` 与物理/作者资产 `Daily/Behavior` 入口）。`Special/AudioNative` 需要实际音频输出和 DSP。
 - `Special/Gameplay` 的默认消费组和四域组 `gp-gameplay` 使用固定的本地 Bundle 文件名。每次发布仍生成独立资产和内容标识，核对默认组条目、实际打包文件、部署字节及 Player 读取的四域数据。Mono 与 IL2CPP 各自全量发布并在新目录中运行两次。该命名策略仅用于本专项，不改变日常测试或正式内容更新的命名规则。
 - `Special/StateMachine` 先生成并绑定用户程序集，重开验证后删除本轮资产。生成和清理各须一次真实域重载，清理使用增量编译并检查程序集已卸载。IL2CPP 与 Mono 每次构建前都按本轮 `selection.json` 比对当前编译图的 DLL 路径和 SHA-256，输入新增、缺失或内容变化会在创建构建目录前报错。通过预检仍须完成每个后端的两次独立 Player 运行与 CLI 最终完整输入校验。
 - `Special/PoolingPlayer` 和 `Special/PoolingIL2CPP` 分别用 Mono 与 IL2CPP 测同一负载。Release 记录耗时，Development 记录校准后的 `GC.Alloc` 事件数。详见[Pooling 验收夹具](../../Assets/Tests/YLFramework/Fixtures/Pooling/Editor/PoolingPlayerTests.cs)。
 - 实建 Catalog 合同（`ResourcePackedCatalog`）覆盖 Unity 2022 Packed 的 JSON 和 Unity 6 Schema Driven 的二进制编码。Unity 2022 的显式二进制用 `Special/ResourcePackedCatalogBinary`。
+- 核对工作台分包时，检查 `Special/ResourcePackedCatalog` 的结果目录。一个 `Packing-*/` 目录保存两份独立的 `A/`、`B/` 构建，另一个保存 `Labels/`。每份包含状态归档、官方布局、Bundle、Catalog 和 `summary.json`。A 使用 Login、Shop 直接引用未登记背景图，B 在调用工作台提取及撤销、重做后构建。按各包成员和官方定位器复核引用与依赖。Labels 单独比较空标签、枚举顺序、拼接歧义、文件夹和显式例外。
 
 ### UI 窗口与原生输入
+
+Windows 自动化通过 [Invoke-YLTestProcess](Common/Process.ps1) 启动。`Unity.exe`、带 `-batchmode` 的程序和同目录有 `UnityPlayer.dll` 的 Player 默认使用独立的 Windows 桌面。保持原来的图形、批处理及原生输入模式，不切换用户桌面。启动失败或无法在隔离桌面完成的操作按实际结果报告，不会回退到前台。隔离范围是窗口和焦点，系统剪贴板等资源仍可能共享。
+
+临时实拍也用同一入口。在自有宿主构造 `ProcessStartInfo`，指定工作目录，关闭 `UseShellExecute`，用 `ArgumentList` 传参。额外的图形探针显式传 `-IsolateDesktop`。使用新的日志路径。`isolatedDesktop` 表示请求隔离，需结合实际 PID、进程终态和交互结果判定。只捕获目标窗口，纯色、遮挡或未完成帧不得算通过。需要登录或操作用户桌面时报告阻塞。
+
+```powershell
+. ./Tools/Testing/Common/Process.ps1
+. ./Tools/Testing/Common/Results.ps1
+$fact = Invoke-YLTestProcess -StartInfo $start -Log $log -TimeoutMilliseconds 120000 -IsolateDesktop
+Assert-YLTestProcessSucceeded -ProcessResult $fact
+```
+
+**实拍取舍**　同一输入和宿主能连续检查的场景合并执行。先用断言、几何或事件记录覆盖状态组合，实拍只保留能解释变化、风险或失败的代表画面。普通界面任务通常选 3～10 组前后对照，小改动可更少。交付先展示最关键的几组。明确要求、真实风险和必验覆盖优先，超出时说明原因。按[结果复用](#结果复用)标明旧图的输入与适用范围，交互逻辑改变时用当前输入验证行为。
 
 通过 `Invoke-YLTests.ps1` 运行的 Windows 图形 Editor 测试可在 Editor 正常退出后清理本轮唯一残留的 Unity Hub。运行器核对 Windows Job 成员、父进程、创建时间和已登记的 Microsoft Store 安装路径，再通过进程句柄结束该实例。回执用 `ExitedWithOwnedHubCleanup` 记录这一结果。宽限期到点时发现其他残留，或收尾仍需整组清理时，结果为 `DescendantsAlive`。已有 Hub 位于本轮 Job 之外。
 
@@ -194,7 +208,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Special
 
 验证仅使用新版输入的项目时，在 `Daily/Core` 的 `Discover` 或 `Run` 命令后追加 `-InputSystemOnly`。它使用独立宿主，确认编译时已关闭旧输入后端，再执行包含 F1 快捷键的用例。该结果和默认 Both 配置各自记录，不能互用选集。
 
-需要验证构建和真实窗口时，单独运行 `Special/CoreUIPlayer`。请在可用于测试的 Windows 桌面串行执行。
+需要验证构建和真实窗口时，单独运行 `Special/CoreUIPlayer`。图形 Player 随测试 Editor 在独立桌面运行。
 
 ```powershell
 pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Invoke-YLTests.ps1 -Action Run -Suite Special -Module CoreUIPlayer -Unity $unity -WorkspaceRoot $workspace -TimeoutSeconds 1800
@@ -217,6 +231,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Invoke-YLTests.ps1 -
 ### Resource Addressables Win64 Player
 
 [Player 入口](Invoke-YLResourceAddressablesPlayer.ps1)默认执行 Win64 Release IL2CPP。`-Profile Unity2022` 和 `-Profile Unity6` 各自配对应 Editor。`-ScopeCloseBenchmark` 和 `-EncryptedRemoteGroup` 都使用 `Release -Graphics`。加密交付按需选后端与布局。Unity 2022.3 还可单独传 `-BinaryCatalog` 验证启用 `ENABLE_BINARY_CATALOG` 后的实际 Player，默认 JSON 仍需单独运行。
+
+普通资源 Player 在独立宿主中先构建共享 Mesh 尚未登记的 A，再按工作台提取预览登记并构建 B。核对结果目录的 `SharedExtraction/A/summary.json`、`SharedExtraction/extraction.json` 和 `SharedExtraction/B/summary.json`。B 的 `contentHash` 必须与 `build.json`、实际运行及退出回执一致。冷启动的直接加载、单键准备各请求一个远端包，多键准备合计三个。对照 `player-content-http.json`、`player-1.json` 和 `player-2.json` 验证五次 GET 和暖启动零重复下载。两轮都要求 `shopRetainedSharedMesh` 和 `sharedScopesDrained` 为真，分别验证先关 Login 后 Shop 仍能读原 Mesh，以及两方退出后的资源清理。加密交付与独立关闭基准保留各自的夹具。
 
 固定提交验收在干净 worktree 中同时给 `-ReleaseManifest` 和完整 `-SourceCommit`。安装和移除用 [Invoke-P0NativeDelivery.ps1](Invoke-P0NativeDelivery.ps1)，未提交诊断包用[本地打包入口](ResourceEncryption/Invoke-LocalEncryptionPack.ps1)。性能回放、读流测量和原生互读分别见[暖载门禁](ResourceEncryption/Compare-FrozenRemotePerformance.ps1)、[读流脚本](ResourceEncryption/Measure-EncryptionStreams.ps1)和[原生合同](ResourceEncryption/Invoke-Contracts.ps1)。暖载对照须匹配输入、环境和受控串行窗口。固定历史对照使用 Addressables 2.10.3。当前工具链与其比较时应得到 `NotComparable`，只能单独报告本次预算和测量值。恢复跨提交比较需先采集并登记同工具链的基准，保留历史回执原始身份。
 

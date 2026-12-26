@@ -20,7 +20,10 @@ namespace YLFramework.Tests.ResourceBuild
 {
     public class ResourceStartupCompilationTests
     {
-        private static readonly string[] RuntimeFiles = { "ResourceStartupExample.cs", "ResourceStartupExampleData.cs" };
+        private static readonly string[] RuntimeFiles =
+        {
+            "ResourceStartupExample.cs", "ResourceStartupExampleData.cs", "ResourcePreparationExample.cs"
+        };
         private static readonly string[] EditorFiles = { "ResourceStartupExampleEditor.cs", "ResourceContentBuildExample.cs" };
 
         [Test]
@@ -187,7 +190,7 @@ namespace YLFramework.Tests.ResourceBuild
         private static string[] AssertSampleSources(CompilationAssembly graph, string importedRoot, string part, string[] names)
         {
             var sources = Directory.GetFiles(Path.Combine(importedRoot, part), "*.cs", SearchOption.AllDirectories).Select(Path.GetFullPath).ToArray();
-            CollectionAssert.AreEquivalent(names, sources.Select(Path.GetFileName), "No extra or omitted source is admitted to the exact four-file sample.");
+            CollectionAssert.AreEquivalent(names, sources.Select(Path.GetFileName), "The imported sample must contain exactly the declared source files.");
             CollectionAssert.AreEquivalent(sources, graph.sourceFiles.Select(Physical));
             foreach (var source in sources)
             {

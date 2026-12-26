@@ -15,7 +15,8 @@ namespace YLFramework.Editor.Resource
             internal ResourceWorkbenchQuery.Row Row;
             internal Image Icon;
             internal Label Heading;
-            internal Label Group;
+            internal Button Group;
+            internal Button Locate;
             internal Label Path;
             internal Label Type;
             internal Label LabelCount;
@@ -24,16 +25,20 @@ namespace YLFramework.Editor.Resource
             internal VisualElement LabelOptions;
             internal readonly Dictionary<string, Button> Chips = new(StringComparer.Ordinal);
             internal VisualElement AddressEditor;
+            internal Label AddressState;
+            internal bool? LastAddressApplied;
             internal TextField AddressInput;
             internal Button ApplyAddress;
             internal VisualElement AddressConflict;
             internal string BaselineAddress;
             internal InlineAddressDraft? AddressSelection;
+            internal Button CopyAddress;
+            internal Button CopyConstant;
             internal VisualElement Actions;
             internal Label SourceNote;
             internal bool CanEdit;
             internal bool CanMove;
-            internal bool IsExpanded;
+            internal string FolderAction;
             internal string SourceAddress;
         }
 
@@ -78,7 +83,7 @@ namespace YLFramework.Editor.Resource
             _detailContent.Clear();
         }
 
-        private void RefreshSingleEntryDetail(ResourceWorkbenchQuery.Row row, bool canEdit, bool canEditAssets)
+        private void RefreshSingleEntryDetail(ResourceWorkbenchQuery.Row row, bool canEdit, bool canEditAssets, bool canMove)
         {
             if (_singleEntryDetail?.Row.Identity != row.Identity)
             {
@@ -95,7 +100,10 @@ namespace YLFramework.Editor.Resource
                 detail.Icon.image = GetAssetIcon(row);
             }
             detail.Heading.text = row.Address ?? "未设置地址";
-            detail.Group.text = row.Group.Name;
+            detail.Group.text = row.Group.Name + " ›";
+            detail.Locate.style.display = string.IsNullOrEmpty(row.Path) ? DisplayStyle.None : DisplayStyle.Flex;
+            detail.CopyAddress.SetEnabled(!string.IsNullOrEmpty(row.Address));
+            detail.CopyConstant.userData = row;
             detail.Path.text = string.IsNullOrEmpty(row.Path) ? "未找到资产" : row.Path;
             detail.Type.text = row.Type;
             detail.LabelCount.text = $"已选 {row.Labels.Length}";
@@ -105,23 +113,33 @@ namespace YLFramework.Editor.Resource
             // 没有本地编辑时跟随登记值。保留草稿的同时保留原地址，才能在外部修改后提示冲突。
             if (detail.AddressInput.value == detail.BaselineAddress)
             {
+                if (previous?.Address != row.Address)
+                {
+                    detail.LastAddressApplied = null;
+                }
                 AcceptRegisteredAddress(detail, row.Address);
             }
             UpdateInlineAddressState(detail);
 
-            bool canMove = canEditAssets && _query.Groups.Any(group => group.CanEdit && CanWriteGroup(group.Asset));
-            bool isExpanded = _expanded.Contains((row.Group.Asset, row.AssetGuid));
+            string folderAction = _filter.Length != 0 ? "查看全部成员" :
+                _expanded.Contains((row.Group.Asset, row.AssetGuid)) ? "折叠继承条目" : "展开继承条目";
             var source = row.IsInherited ? _query.ReadSource(row) : null;
             if (previous == null || previous.Path != row.Path || previous.IsContainer != row.IsContainer ||
                 previous.Address != row.Address || detail.CanEdit != canEdit || detail.CanMove != canMove ||
-                detail.IsExpanded != isExpanded || detail.SourceAddress != source?.Address)
+                detail.FolderAction != folderAction || detail.SourceAddress != source?.Address)
             {
                 detail.CanEdit = canEdit;
                 detail.CanMove = canMove;
-                detail.IsExpanded = isExpanded;
+                detail.FolderAction = folderAction;
                 detail.SourceAddress = source?.Address;
                 detail.Actions.Clear();
-                AddSingleEntryActions(detail.Actions, row, canEdit, canMove);
+                if (ResourceAtlasCreateView.CanOpenSourcesInInspector(row.Path))
+                {
+                    var atlas = Button("编辑图集来源", "yl-secondary",
+                        () => ResourceAtlasCreateView.OpenSourcesInInspector(detail.Row.Path));
+                    atlas.name = "workbench-edit-atlas-sources";
+                    detail.Actions.Add(atlas);
+                }
                 if (row.IsInherited)
                 {
                     string kind = source?.IsCollection == true ? "官方集合" : "文件夹";
@@ -130,9 +148,9 @@ namespace YLFramework.Editor.Resource
                 }
                 if (row.IsContainer && !row.IsInherited)
                 {
-                    detail.Actions.Add(Button(isExpanded ? "折叠继承条目" : "展开继承条目", "yl-secondary",
-                        () => ToggleFolder(row)));
+                    detail.Actions.Add(Button(folderAction, "yl-secondary", () => ToggleFolder(row)));
                 }
+                AddOwnershipActions(detail.Actions, canEdit, canMove);
             }
             RefreshConstantAction();
         }
@@ -146,18 +164,30 @@ namespace YLFramework.Editor.Resource
             heading.Add(detail.Icon);
             var headingCopy = Styled(new VisualElement(), "yl-entry-heading-copy");
             detail.Heading = Styled(LiteralLabel(""), "yl-entry-heading-address");
-            detail.Group = Styled(LiteralLabel(""), "yl-group-badge");
+            detail.Group = Button("", "yl-group-badge", () => ShowGroupDetails(detail.Row.Group.Asset));
+            detail.Group.name = "workbench-detail-group";
+            detail.Group.tooltip = "返回分组设置";
+            ResourceWorkbenchInteraction.ShowClippedText(detail.Group, detail.Group);
             headingCopy.Add(detail.Heading);
             headingCopy.Add(detail.Group);
             heading.Add(headingCopy);
+            detail.Locate = Button("定位", "yl-secondary", () => PingAsset(detail.Row));
+            detail.Locate.name = "workbench-detail-locate";
+            detail.Locate.tooltip = "在项目中定位";
+            detail.Locate.AddToClassList("yl-tool-action");
+            detail.Locate.AddToClassList("yl-detail-locate");
+            heading.Add(detail.Locate);
             card.Add(heading);
 
             var metadata = Styled(new VisualElement { name = "workbench-detail-metadata" }, "yl-entry-metadata");
             detail.Path = LiteralLabel("");
+            detail.Path.selection.isSelectable = true;
             detail.Type = LiteralLabel("");
             AddMetadata(metadata, "路径", detail.Path);
             AddMetadata(metadata, "类型", detail.Type);
-            AddMetadata(metadata, "GUID", LiteralLabel(string.IsNullOrEmpty(row.AssetGuid) ? "—" : row.AssetGuid));
+            var guid = LiteralLabel(string.IsNullOrEmpty(row.AssetGuid) ? "—" : row.AssetGuid);
+            guid.selection.isSelectable = true;
+            AddMetadata(metadata, "GUID", Styled(guid, "yl-metadata-guid"));
             detail.LabelScroll = Styled(new ScrollView
             {
                 name = "workbench-inline-label-scroll",
@@ -179,12 +209,23 @@ namespace YLFramework.Editor.Resource
             detail.LabelOptions.Add(_inlineLabelDraft.Add);
             detail.LabelOptions.Add(_inlineLabelDraft.Input);
             card.Add(CreateInlineAddressEditor(detail, row.Address));
+            var copy = Styled(Toolbar(), "yl-detail-copy");
+            copy.name = "workbench-detail-copy";
+            detail.CopyAddress = Button("复制地址", "yl-secondary", () => CopyAddresses(new[] { detail.Row }));
+            detail.CopyAddress.name = "workbench-copy-address";
+            detail.CopyAddress.tooltip = "复制已登记的地址";
+            detail.CopyAddress.AddToClassList("yl-tool-action");
+            copy.Add(detail.CopyAddress);
+            detail.CopyConstant = Button("复制常量名", "yl-secondary", () => CopyConstants(new[] { detail.Row }));
+            detail.CopyConstant.name = "workbench-copy-constant";
+            detail.CopyConstant.AddToClassList("yl-tool-action");
+            copy.Add(detail.CopyConstant);
+            card.Add(copy);
 
             detail.SourceNote = Styled(Wrapped(""), "yl-muted");
             detail.SourceNote.style.display = row.IsInherited ? DisplayStyle.Flex : DisplayStyle.None;
             card.Add(detail.SourceNote);
-            detail.Actions = Styled(Toolbar(), "yl-detail-actions");
-            detail.Actions.name = "workbench-detail-actions";
+            detail.Actions = CreateDetailActions();
             card.Add(detail.Actions);
             _detailContent.Add(card);
             if (_state.AddressDrafts.Remove(row.Identity, out var draft))
@@ -230,7 +271,9 @@ namespace YLFramework.Editor.Resource
         {
             var editor = Styled(new VisualElement { name = "workbench-inline-address-editor" }, "yl-inline-address-editor");
             detail.AddressEditor = editor;
-            editor.Add(Styled(LiteralLabel("地址"), "yl-inline-address-title"));
+            detail.AddressState = Styled(LiteralLabel("地址"), "yl-inline-address-title");
+            detail.AddressState.name = "workbench-inline-address-state";
+            editor.Add(detail.AddressState);
             var line = Styled(new VisualElement(), "yl-form-row", "yl-inline-address");
             var field = Styled(new TextField { name = "workbench-inline-address" }, "yl-form-field");
             detail.AddressInput = field;
@@ -242,6 +285,7 @@ namespace YLFramework.Editor.Resource
             field.RegisterValueChangedCallback(_ =>
             {
                 _restoreAddressSelection?.Pause();
+                ClearOutcome();
                 UpdateInlineAddressState(detail);
             });
             field.RegisterCallback<PointerDownEvent>(_ =>
@@ -286,6 +330,7 @@ namespace YLFramework.Editor.Resource
             conflict.Add(Wrapped("已登记地址在编辑期间发生变化。"));
             var reload = Button("载入当前地址", "yl-secondary", () =>
             {
+                ClearOutcome();
                 AcceptRegisteredAddress(detail, detail.Row.Address);
                 UpdateInlineAddressState(detail);
                 field.Focus();
@@ -296,6 +341,15 @@ namespace YLFramework.Editor.Resource
             editor.Add(conflict);
             return editor;
 
+            void ClearOutcome()
+            {
+                if (detail.LastAddressApplied == false)
+                {
+                    _showStatus?.Invoke(null);
+                }
+                detail.LastAddressApplied = null;
+            }
+
             void Apply()
             {
                 if (_singleEntryDetail != detail || !detail.ApplyAddress.enabledInHierarchy)
@@ -304,17 +358,22 @@ namespace YLFramework.Editor.Resource
                 }
 
                 var row = detail.Row;
-                ApplyInline(row, new ResourceEntryEdits.Edit
+                bool applied = ApplyInline(row, new ResourceEntryEdits.Edit
                 {
                     Addresses = new Dictionary<string, string>(StringComparer.Ordinal)
                     {
                         [row.AssetGuid] = field.value
                     }
-                }, address =>
+                }, address => AcceptRegisteredAddress(detail, address));
+                if (_singleEntryDetail == detail)
                 {
-                    AcceptRegisteredAddress(detail, address);
+                    if (applied)
+                    {
+                        ClearOutcome();
+                    }
+                    detail.LastAddressApplied = applied;
                     UpdateInlineAddressState(detail);
-                });
+                }
             }
         }
 
@@ -334,6 +393,18 @@ namespace YLFramework.Editor.Resource
             bool hasConflict = detail.BaselineAddress != (detail.Row.Address ?? "");
             detail.AddressConflict.style.display = hasConflict ? DisplayStyle.Flex : DisplayStyle.None;
             detail.ApplyAddress.SetEnabled(hasDraft && !hasConflict);
+            var title = detail.AddressState;
+            title.text = (hasConflict, detail.LastAddressApplied, hasDraft) switch
+            {
+                (true, _, _) => "地址 · 冲突",
+                (_, false, _) => "地址 · 应用失败",
+                (_, _, true) => "地址 · 待应用",
+                (_, true, _) => "地址 · 已应用",
+                _ => "地址"
+            };
+            title.EnableInClassList("yl-warning", hasConflict);
+            title.EnableInClassList("yl-error", !hasConflict && detail.LastAddressApplied == false);
+            title.EnableInClassList("yl-success", !hasConflict && !hasDraft && detail.LastAddressApplied == true);
         }
 
         private void UpdateInlineLabels(SingleEntryDetail detail, bool canEdit)
@@ -341,38 +412,32 @@ namespace YLFramework.Editor.Resource
             var row = detail.Row;
             var selectedLabels = new HashSet<string>(row.Labels, StringComparer.Ordinal);
             var labels = canEdit ? _query.Labels.Concat(row.Labels).Distinct(StringComparer.Ordinal) : row.Labels;
-            // 已挂载标签排在前面。复用同名按钮并调整顺序，切换标签时才能保留键盘焦点。
-            var ordered = labels.OrderByDescending(selectedLabels.Contains).ThenBy(label => label, StringComparer.Ordinal)
-                .ToArray();
-            var available = new HashSet<string>(ordered, StringComparer.Ordinal);
+            // 首次展示时已选在前。当前条目内只增删按钮，防止连续点击时误改移到原位置的其他标签。
+            var available = new HashSet<string>(labels, StringComparer.Ordinal);
             foreach (var name in detail.Chips.Keys.Where(name => !available.Contains(name)).ToArray())
             {
                 detail.Chips[name].RemoveFromHierarchy();
                 detail.Chips.Remove(name);
             }
-            for (int index = 0; index < ordered.Length; index++)
+            var added = available.Where(name => !detail.Chips.ContainsKey(name))
+                .OrderByDescending(selectedLabels.Contains).ThenBy(name => name, StringComparer.Ordinal);
+            foreach (var name in added)
             {
-                var name = ordered[index];
-                if (!detail.Chips.TryGetValue(name, out var chip))
-                {
-                    chip = Button(name, "yl-entry-label-chip", () => ToggleInlineLabel(detail, name));
-                    chip.userData = name;
-                    detail.Chips.Add(name, chip);
-                    detail.LabelOptions.Insert(index, chip);
-                }
-                else if (detail.LabelOptions[index] != chip)
-                {
-                    chip.PlaceBehind(detail.LabelOptions[index]);
-                }
-                bool isSelected = selectedLabels.Contains(name);
-                chip.EnableInClassList("yl-entry-label-chip--selected", isSelected);
+                var chip = Button(name, "yl-entry-label-chip", () => ToggleInlineLabel(detail, name));
+                chip.userData = name;
+                detail.LabelOptions.Insert(detail.Chips.Count, chip);
+                detail.Chips.Add(name, chip);
+            }
+            foreach (var (name, chip) in detail.Chips)
+            {
+                chip.EnableInClassList("yl-entry-label-chip--selected", selectedLabels.Contains(name));
                 chip.SetEnabled(canEdit);
             }
 
             _inlineLabelDraft.Row = row;
             _inlineLabelDraft.Add.style.display = canEdit ? DisplayStyle.Flex : DisplayStyle.None;
             _inlineLabelDraft.Input.SetEnabled(canEdit);
-            bool hasLabels = canEdit || ordered.Length != 0;
+            bool hasLabels = canEdit || detail.Chips.Count != 0;
             detail.LabelScroll.style.display = hasLabels ? DisplayStyle.Flex : DisplayStyle.None;
             detail.LabelCount.style.display = hasLabels ? DisplayStyle.Flex : DisplayStyle.None;
             detail.NoLabels.style.display = hasLabels ? DisplayStyle.None : DisplayStyle.Flex;
@@ -589,38 +654,6 @@ namespace YLFramework.Editor.Resource
                 _showError(error.Message);
                 return false;
             }
-        }
-
-        private void AddSingleEntryActions(VisualElement actions, ResourceWorkbenchQuery.Row row, bool canEdit, bool canMove)
-        {
-            var copy = Button("复制地址", "yl-secondary", () => CopyAddresses(new[] { row }));
-            copy.name = "workbench-copy-address";
-            copy.SetEnabled(!string.IsNullOrEmpty(row.Address));
-            actions.Add(copy);
-
-            var copyConstant = Button("复制常量名", "yl-secondary", () => CopyConstants(new[] { row }));
-            copyConstant.name = "workbench-copy-constant";
-            copyConstant.userData = row;
-            actions.Add(copyConstant);
-            var move = Button("移动到分组", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Move));
-            move.SetEnabled(canMove);
-            actions.Add(move);
-            var remove = Button("从分组移除", "yl-danger", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Remove));
-            remove.SetEnabled(canEdit);
-            actions.Add(remove);
-
-            if (!string.IsNullOrEmpty(row.Path))
-            {
-                actions.Add(Button("在项目中定位", "yl-secondary", () => PingAsset(row.Path)));
-                if (ResourceAtlasCreateView.CanOpenSourcesInInspector(row.Path))
-                {
-                    var atlas = Button("编辑图集来源", "yl-secondary",
-                        () => ResourceAtlasCreateView.OpenSourcesInInspector(row.Path));
-                    atlas.name = "workbench-edit-atlas-sources";
-                    actions.Add(atlas);
-                }
-            }
-            actions.Add(Button("返回分组设置", "yl-secondary", () => ShowGroupDetails(row.Group.Asset)));
         }
     }
 }

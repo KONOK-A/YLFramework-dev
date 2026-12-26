@@ -5,6 +5,7 @@ using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine;
 using UnityEngine.ResourceManagement.ResourceProviders;
+using UnityEngine.ResourceManagement.Util;
 using CompressionMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundleCompressionMode;
 using PackingMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundlePackingMode;
 
@@ -44,6 +45,60 @@ namespace YLFramework.Editor.Resource
             // 官方取值会初始化缺失的 Profile，浏览时只读已存值。
             using var serialized = new SerializedObject(settings);
             return serialized.FindProperty(ResourceActiveProfiles.ActiveIdProperty)?.stringValue;
+        }
+
+        internal static Hash128 GroupHash(AddressableAssetGroup group)
+        {
+            var hash = ConfigurationHash(group);
+            if (group.Schemas == null)
+            {
+                return hash;
+            }
+            foreach (var schema in group.Schemas)
+            {
+                if (schema)
+                {
+                    var schemaHash = ConfigurationHash(schema);
+                    hash.Append(ref schemaHash);
+                }
+            }
+            return hash;
+        }
+
+        internal static Hash128 ConfigurationHash(UnityEngine.Object asset)
+        {
+            using var serialized = new SerializedObject(asset);
+            var property = serialized.GetIterator();
+            var hash = new Hash128();
+            bool first = true;
+            while (property.Next(first))
+            {
+                first = false;
+                if (asset is AddressableAssetSettings settings)
+                {
+                    // 1.29 将临时哈希也写入 Settings。它会随通知重算，组及策略则按实际内容比较。
+                    if (property.name is "m_GroupAssets" or "m_currentHash")
+                    {
+                        continue;
+                    }
+#if YL_ADDRESSABLES_5
+                    if (property.name == "m_SharedBundleSettingsCustomGroupIndex" &&
+                        settings.SharedBundleSettings == UnityEditor.AddressableAssets.Build.SharedBundleSettings.CustomGroup)
+                    {
+                        int index = property.intValue;
+                        if (index < 0 || index >= settings.groups.Count)
+                        {
+                            throw new InvalidOperationException("共享包分组已失效。");
+                        }
+                        hash.Append(ResourceAddressablesAuthoring.ReadGroupIdentity(settings.groups[index]).Guid);
+                        continue;
+                    }
+#endif
+                }
+                var field = property.contentHash;
+                hash.Append(ref field);
+            }
+            return hash;
         }
 
         internal readonly struct PathPair
@@ -200,7 +255,7 @@ namespace YLFramework.Editor.Resource
             private (PackingMode, CompressionMode, bool, bool, bool, bool) CurrentPolicy =>
                 (Packing, Compression, InBuild, AddressKey, GuidKey, LabelKey);
 
-            internal ((string Variable, string Value) Build, (string Variable, string Value) Load, string Error)
+            internal ((string Variable, string Value) Build, (string Variable, string Value) Load, string Error, bool HasMissingValue)
                 DescribePaths(bool evaluate)
             {
                 if (evaluate)
@@ -220,14 +275,17 @@ namespace YLFramework.Editor.Resource
                 PathPair pair = SelectPair(Path);
                 if (Path != PathTemplate.Existing && !pair.Available)
                 {
-                    return (default, default, "当前资源设置缺少完整的构建与加载路径变量。");
+                    return (default, default, "当前资源设置缺少完整的构建与加载路径变量。", false);
                 }
 
                 var variables = ReadVariables(_settings);
                 var profiles = _settings.profileSettings;
                 bool hasProfile = !string.IsNullOrEmpty(_profileId) &&
                     !string.IsNullOrEmpty(profiles.GetProfileName(_profileId));
-                return (Describe(pair.BuildId), Describe(pair.LoadId), null);
+                bool hasMissingValue = false;
+                var build = Describe(pair.BuildId);
+                var load = Describe(pair.LoadId);
+                return (build, load, null, hasMissingValue);
 
                 (string Variable, string Value) Describe(string id)
                 {
@@ -245,10 +303,31 @@ namespace YLFramework.Editor.Resource
 
                     if (string.IsNullOrWhiteSpace(raw) || raw == AddressableAssetProfileSettings.undefinedEntryValue)
                     {
+                        hasMissingValue = true;
                         return (variable, "未配置");
                     }
 
                     return (variable, evaluate && hasProfile ? profiles.EvaluateString(_profileId, raw) : raw);
+                }
+            }
+
+            internal (string Build, string Load) PackingPaths()
+            {
+                if (!HasCurrentProfileFormat(_settings) || string.IsNullOrEmpty(_profileId) ||
+                    string.IsNullOrEmpty(_settings.profileSettings.GetProfileName(_profileId)))
+                {
+                    throw new InvalidOperationException("请核对活动 Profile 和路径变量。");
+                }
+                try
+                {
+                    var paths = DescribePaths(evaluate: false);
+                    return (_settings.profileSettings.EvaluateString(_profileId, paths.Build.Value),
+                        _settings.profileSettings.EvaluateString(_profileId, paths.Load.Value));
+                }
+                catch (Exception error) when (error is not ExitGUIException)
+                {
+                    // Profile 可调用工程提供的求值回调。预览不显示可能含私有参数的路径或回调错误。
+                    throw new InvalidOperationException("无法解析当前 Profile 的构建或加载路径。", error);
                 }
             }
 
@@ -311,16 +390,7 @@ namespace YLFramework.Editor.Resource
                     throw new InvalidOperationException("请先明确选择改用本组压缩设置。");
                 }
 
-                // 一次提交完整序列化变更，避免两个公开路径 setter 同步通知出不完整的路径对。
-                if (!_current.Matches(pair))
-                {
-                    var buildPath = Property(serialized, "m_BuildPath.m_Id");
-                    var loadPath = Property(serialized, "m_LoadPath.m_Id");
-                    buildPath.stringValue = pair.BuildId;
-                    loadPath.stringValue = pair.LoadId;
-                }
-
-                SetNumber(serialized, "m_BundleMode", (int)Packing);
+                SetPathsAndPacking(serialized, _current.Matches(pair) ? null : pair, Packing);
                 if (!InheritsDefaults || OverrideDefaults)
                 {
                     SetNumber(serialized, "m_Compression", (int)Compression);
@@ -553,8 +623,27 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-            return bundled && bundled.AssetBundleProviderType.Value == typeof(AssetBundleProvider) &&
-                bundled.BundledAssetProviderType.Value == typeof(BundledAssetProvider) ? bundled : null;
+            return bundled && IsStandard(bundled.AssetBundleProviderType, typeof(AssetBundleProvider)) &&
+                IsStandard(bundled.BundledAssetProviderType, typeof(BundledAssetProvider)) ? bundled : null;
+
+            static bool IsStandard(SerializedType provider, Type expected)
+            {
+                // Inspector 直接修改序列化字段后，官方 Value 仍可能是旧缓存。两版分别保存短名或全名。
+                return provider.ClassName == expected.FullName &&
+                    (provider.AssemblyName == expected.Assembly.GetName().Name ||
+                        provider.AssemblyName == expected.Assembly.FullName) && provider.Value == expected;
+            }
+        }
+
+        // 同一次序列化提交中写入完整路径对和分包方式，避免逐个 setter 在确认完成前向外发出中间状态。
+        internal static void SetPathsAndPacking(SerializedObject serialized, PathPair? paths, PackingMode packing)
+        {
+            if (paths is PathPair pair)
+            {
+                Property(serialized, "m_BuildPath.m_Id").stringValue = pair.BuildId;
+                Property(serialized, "m_LoadPath.m_Id").stringValue = pair.LoadId;
+            }
+            SetNumber(serialized, "m_BundleMode", (int)packing);
         }
 
         private static void SetFlag(SerializedObject serialized, string field, bool value)

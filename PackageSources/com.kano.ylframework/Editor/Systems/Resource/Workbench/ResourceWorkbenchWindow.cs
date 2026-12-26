@@ -61,10 +61,11 @@ namespace YLFramework.Editor.Resource
         private ResourceWorkbenchAuthoringView _refreshedAuthoring;
         private bool _isDarkTheme;
         private bool _isValidationStale;
-        private IReadOnlyList<ResourceAuthoringIssue> _issues;
+        private ResourceEditorOperations.BuildCheck _configurationCheck;
         private AddressableAssetGroup _pendingGroup;
         private string _pendingGroupGuid;
         private string _pendingAssetGuid;
+        private string _pendingSourceGuid;
         private string _pendingError;
         private readonly List<VisualElement> _tabHeaders = new();
         private ScrollView _tabScroll;
@@ -230,6 +231,7 @@ namespace YLFramework.Editor.Resource
         private void OnDisable()
         {
             ResourceWorkbenchInteraction.DismissToast(_shell);
+            ClearProblemFocus(forgetLocation: true);
             CancelPendingDeliveryBuild();
             AddressableAssetSettings.OnModificationGlobal -= OnModified;
             EditorApplication.projectChanged -= QueueRefresh;
@@ -251,6 +253,7 @@ namespace YLFramework.Editor.Resource
         /// <remarks>从当前安装包加载布局和样式。资源缺失时显示错误提示，不会创建替代资产。</remarks>
         public void CreateGUI()
         {
+            ClearProblemFocus(forgetLocation: true);
             CancelPendingDeliveryBuild();
             _filterUpdate?.Pause();
             _filterUpdate = null;
@@ -295,7 +298,7 @@ namespace YLFramework.Editor.Resource
             _feedback.style.display = DisplayStyle.None;
             _profileButton = _shell.Q<Button>("workbench-active-profile");
             _profileButton.enableRichText = false;
-            ResourceWorkbenchInteraction.ShowClippedText(_profileButton, _profileButton);
+            _profileButton.displayTooltipWhenElided = false;
             ResourceWorkbenchMenu.BindTrigger(_profileButton);
             _profileButton.clicked += OpenProfileMenu;
             _context = _shell.Q<Label>("workbench-context");
@@ -315,10 +318,7 @@ namespace YLFramework.Editor.Resource
                 }
                 else
                 {
-                    _authoring?.CloseDrawer();
-                    _isResultOpen = true;
-                    ShowProblems();
-                    FocusProblems();
+                    OpenProblems();
                 }
             };
             BindSearch();
@@ -329,10 +329,6 @@ namespace YLFramework.Editor.Resource
                 _page = Page.Overview;
             }
             CreateTabs(_shell.Q("workbench-tabs"));
-            if (_issues != null)
-            {
-                AppendIssues(0);
-            }
             DisplayPage();
             if (_pendingError != null)
             {
@@ -349,12 +345,13 @@ namespace YLFramework.Editor.Resource
                 return;
             }
             CancelPendingDeliveryBuild();
+            ClearProblemFocus(forgetLocation: true);
             settings = selected;
-            _issues = null;
+            _configurationCheck = null;
             _isValidationStale = false;
             _isResultOpen = false;
             _pendingGroup = null;
-            _pendingGroupGuid = _pendingAssetGuid = null;
+            _pendingGroupGuid = _pendingAssetGuid = _pendingSourceGuid = null;
             _pendingAddition = null;
             if (_shell == null)
             {
@@ -368,6 +365,11 @@ namespace YLFramework.Editor.Resource
         private void SetModalActive(bool isActive)
         {
             _isModalActive = isActive;
+            // 连续编排时，上一项的完成消息不应占用新弹窗的高度。仍保留警告和错误。
+            if (isActive && _authoring != null && _feedback.messageType == HelpBoxMessageType.Info)
+            {
+                _feedback.style.display = DisplayStyle.None;
+            }
             _topbar?.SetEnabled(!isActive);
             _problems?.SetEnabled(!isActive);
         }
@@ -501,6 +503,8 @@ namespace YLFramework.Editor.Resource
         {
             // 确认和真正构建之间有延迟回调，通知到达时立即让旧确认失效。
             _buildRevision++;
+            // 只使通知前的结果过期。等待刷新期间主动完成的新检查仍有效。
+            _isValidationStale = _configurationCheck != null;
             // 本地编辑可能已同步重建列表。之后收到外部变更时，即使已排队也必须重新读取。
             _refreshedAuthoring = null;
             if (_isRefreshQueued || _shell == null)
@@ -520,7 +524,6 @@ namespace YLFramework.Editor.Resource
             }
             var refreshed = _refreshedAuthoring;
             _refreshedAuthoring = null;
-            _isValidationStale = _issues != null;
             ObserveSelectedSettings();
             UpdateTopbarContext();
             if (_authoring != refreshed)
@@ -711,9 +714,9 @@ namespace YLFramework.Editor.Resource
 
         private void Feedback(string text, HelpBoxMessageType type)
         {
-            _feedback.text = text;
+            _feedback.text = text ?? "";
             _feedback.messageType = type;
-            _feedback.style.display = DisplayStyle.Flex;
+            _feedback.style.display = string.IsNullOrEmpty(text) ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
         private void ShowError(string text)

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
-using UnityEngine;
 using Object = UnityEngine.Object;
 
 namespace YLFramework.Editor.Resource
@@ -13,10 +12,14 @@ namespace YLFramework.Editor.Resource
         private void BeginSelectedEdit(ResourceEntryEditView.Operation operation)
         {
             var selected = SelectedRows();
-            if (selected.Length != 0 && selected.All(row => row.CanEdit))
+            string blocked = EntryEditBlocked(selected, requiresAsset: operation != ResourceEntryEditView.Operation.Remove);
+            if (blocked != null)
             {
-                BeginEdit(operation, selected.Select(row => row.AssetGuid));
+                RefreshDetails();
+                _showError(blocked);
+                return;
             }
+            BeginEdit(operation, selected.Select(row => row.AssetGuid));
         }
 
         private void AddSelectedAssets() => BeginAddProjectAssets(Selection.objects);
@@ -37,14 +40,13 @@ namespace YLFramework.Editor.Resource
                 }
                 target = defaultGroup;
             }
-            return _query.Groups.Any(group => group.Asset == target && group.CanEdit) && CanWriteGroup(target)
-                ? target : null;
+            return _query.Groups.Any(group => group.Asset == target && IsWritableTarget(group)) ? target : null;
         }
 
+        private bool IsWritableTarget(ResourceWorkbenchQuery.Group group) => group.CanEdit && CanWriteGroup(group.Asset);
+
         private bool CanWriteGroup(AddressableAssetGroup group) =>
-            group && _settings && _settings.groups.Contains(group) && _query.CanExpand(group) &&
-            !group.ReadOnly && (group.hideFlags & HideFlags.NotEditable) == 0 &&
-            (!EditorUtility.IsPersistent(group) || AssetDatabase.IsOpenForEdit(group));
+            _settings && ResourceEntryEdits.IsWritableGroup(_settings, group);
 
         private void BeginEdit(ResourceEntryEditView.Operation operation, IEnumerable<string> guids = null,
             AddressableAssetGroup target = null, IEnumerable<Object> sources = null, IReadOnlyList<string> skipped = null)
@@ -57,7 +59,7 @@ namespace YLFramework.Editor.Resource
 
             try
             {
-                var targets = _query.Groups.Where(group => group.CanEdit && CanWriteGroup(group.Asset)).ToArray();
+                var targets = _query.Groups.Where(IsWritableTarget).ToArray();
                 var dialog = ResourceEntryEditView.Create(_settings, operation, guids, targets, _query.Labels, target,
                     sources, (changedGuids, destination) => CompleteEntryEdit(operation, changedGuids, destination),
                     CloseEditor, skipped);
@@ -95,13 +97,13 @@ namespace YLFramework.Editor.Resource
                 var message = operation switch
                 {
                     ResourceGroupLifecycleEdits.Operation.Create => "已创建标准分组。",
-                    ResourceGroupLifecycleEdits.Operation.Delete => "已删除分组并取消其 Addressables 登记。项目中的原始资源文件已保留。",
+                    ResourceGroupLifecycleEdits.Operation.Delete => "已删除分组并取消登记，原文件已保留。",
                     ResourceGroupLifecycleEdits.Operation.Rename => "已重命名分组。",
                     _ => "已切换默认分组并保存资源设置。"
                 };
                 if (operation != ResourceGroupLifecycleEdits.Operation.SetDefault && ResourceGroupLifecycleEdits.HasOpenGroupsWindow)
                 {
-                    message += " 若官方 Groups 窗口仍显示原有分组结构，请重新打开。";
+                    message += " 若 Groups 仍显示旧分组，请重新打开该窗口。";
                 }
                 _showStatus?.Invoke(message);
             }, CloseEditor));
@@ -120,7 +122,7 @@ namespace YLFramework.Editor.Resource
                 Refresh();
                 FocusEntry(ResourceAddressablesAuthoring.ReadGroupIdentity(group).Guid, guid);
                 _changed(true);
-                _showStatus?.Invoke("图集已创建并登记。撤销可取消条目登记，已创建的 .spriteatlasv2 文件会保留。");
+                _showStatus?.Invoke("图集已创建并登记。撤销仅取消登记，保留 .spriteatlasv2 文件。");
             }, CloseEditor));
         }
 

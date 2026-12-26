@@ -19,6 +19,9 @@ using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
+using AddressRule = YLFramework.Editor.Resource.ResourceEntryCollector.AddressRule;
+using CollectionMode = YLFramework.Editor.Resource.ResourceEntryCollector.Mode;
+using Filter = YLFramework.Editor.Resource.ResourceEntryCollector.Filter;
 using Object = UnityEngine.Object;
 
 namespace YLFramework.Tests.Resource
@@ -354,7 +357,11 @@ namespace YLFramework.Tests.Resource
                 if (_settings.groups.Any(group => group && group.GetAssetEntry("Resources") != null))
                 {
                     edit.Addresses = Addresses((candidateGuid, ResourceKey));
-                    Assert.That(draft.Preview(edit).Errors, Has.Some.Contains(ResourceKey));
+                    var collision = draft.Preview(edit);
+                    Assert.That(collision.Errors, Has.Some.Contains(ResourceKey));
+                    var occupied = collision.Conflicts.Values.Single(issue => issue.Key == ResourceKey);
+                    Assert.That(occupied.Existing, Is.True);
+                    Assert.That(occupied.Second.Guid, Is.EqualTo(builtInGuid));
                     var builtIn = ResourceAddressablesAuthoring.FindEntryByGuid(_settings, builtInGuid);
                     Assert.That(builtIn?.address, Is.EqualTo(ResourceKey));
                     Assert.That(builtIn?.ParentEntry?.guid, Is.EqualTo("Resources"));
@@ -464,7 +471,12 @@ namespace YLFramework.Tests.Resource
 
             var duplicate = new ResourceEntryEdits.Edit { Addresses = Addresses((first, "swap/one")) };
             draft = Capture(first);
-            string issue = draft.Preview(duplicate).Errors.Single();
+            var occupied = draft.Preview(duplicate);
+            string issue = occupied.Errors.Single();
+            var conflict = occupied.Conflicts[issue];
+            Assert.That(conflict.Existing, Is.True);
+            Assert.That(conflict.First.Guid, Is.EqualTo(first));
+            Assert.That(conflict.Second.Guid, Is.EqualTo(second));
             Assert.That(issue, Does.Contain("swap/one").And.Contain("first.txt").And.Contain("second.txt"));
             Assert.That(() => draft.Apply(duplicate), Throws.InvalidOperationException);
             Assert.That(_source.GetAssetEntry(first).address, Is.EqualTo("swap/two"));
@@ -980,7 +992,10 @@ namespace YLFramework.Tests.Resource
             var groupBytes = File.ReadAllBytes(AssetDatabase.GetAssetPath(_source));
             var rename = new ResourceEntryEdits.Edit { Addresses = Addresses((folder, "new-folder")) };
 
-            Assert.That(Capture(folder).Preview(rename).Errors.Single(),
+            var renamed = Capture(folder).Preview(rename);
+            Assert.That(renamed.IsInConflict(folder), Is.True);
+            Assert.That(renamed.Conflicts.Values.Single().First.Guid, Is.EqualTo(inherited));
+            Assert.That(renamed.Errors.Single(),
                 Does.Contain("new-folder/inherited.txt").And.Contain("outside.txt"));
             Assert.That(Capture(inherited).Preview(new ResourceEntryEdits.Edit { TargetGroup = _destination }).Errors.Single(),
                 Does.Contain("继承").And.Contain("Folder"));
@@ -1061,6 +1076,7 @@ namespace YLFramework.Tests.Resource
             _destination.GetAssetEntry(second).SetAddress(key, false);
             var errors = ResourceAddressablesAuthoring.Validate(_settings);
             Assert.That(preview.Errors.Any(), Is.EqualTo(conflicts), string.Join("\n", preview.Errors));
+            Assert.That(preview.IsInConflict(second), Is.EqualTo(conflicts), source);
             Assert.That(errors.Any(), Is.EqualTo(conflicts), string.Join("\n", errors));
             if (conflicts)
             {
@@ -1137,6 +1153,1144 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator AddDialogCollectsOnlyMatchingMainAssetsFromFolders()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var selection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                var folder = AssetDatabase.CreateFolder(_assetFolder, "Nested");
+                var direct = Asset("direct");
+                var nested = Asset("nested", _assetFolder + "/Nested");
+                var other = _assetFolder + "/other.asset";
+                AssetDatabase.CreateAsset(new Texture2D(4, 4), other);
+                Selection.activeObject = _source;
+                ResourceWorkbenchAssetsMenu.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                yield return WaitForDialogLayout(() => root.Q("workbench-shell")?.panel != null, "workbench panel");
+
+                var query = new ResourceWorkbenchQuery(_settings);
+                var dialog = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Add, null,
+                    query.Groups.Where(group => group.CanEdit).ToArray(), query.Labels, _destination,
+                    new[] { AssetDatabase.LoadMainAssetAtPath(_assetFolder) },
+                    (changed, group) => Assert.That(changed, Is.EquivalentTo(new[] { direct, nested })), () => { });
+                root.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(dialog, () => { }));
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                var preview = dialog.Q<ListView>("workbench-edit-changes");
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "original folder registration");
+                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection");
+                Assert.That(mode, Is.Not.Null, "The Add dialog must offer a folder expansion mode.");
+                var depth = dialog.Q<IntegerField>("workbench-add-depth");
+                Assert.That(depth, Is.Not.Null, "The Add dialog must allow selecting an exact folder depth.");
+                Assert.That(depth.value, Is.EqualTo(1));
+                Assert.That(depth.parent.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(mode.value, Is.EqualTo(CollectionMode.KeepFolders));
+                mode.value = CollectionMode.DirectFolders;
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "direct subfolders");
+                Assert.That(preview.itemsSource.Cast<string>().Single(), Does.StartWith(AssetDatabase.GUIDToAssetPath(folder) + "\n"));
+                mode.value = CollectionMode.FoldersAtDepth;
+                Assert.That(depth.parent.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(depth.tooltip, Does.Contain("直接子文件夹").And.Contain("第 1 层"));
+                Assert.That(depth.parent.Q(className: "yl-depth-hint"), Is.Null);
+                var relative = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                relative.value = AddressRule.Relative;
+                Assert.That(dialog.Q("workbench-keep-extension").style.display.value, Is.EqualTo(DisplayStyle.None));
+                depth.value = -1;
+                Assert.That(depth.value, Is.EqualTo(1));
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy && depth.layout.width > 0, "first depth");
+                window.Focus();
+                depth.Focus();
+                yield return WaitForDialogLayout(() => HasFocus(depth), "delayed folder depth");
+                depth.SelectAll();
+                SendEditKey(window, KeyCode.None, '2');
+                Assert.That(depth.value, Is.EqualTo(1), "层级的文字输入应等待确认。");
+                SendEditKey(window, KeyCode.Return, '\n');
+                SendEditKey(window, KeyCode.Return, '\n', EventType.KeyUp);
+                yield return WaitForDialogLayout(() => depth.value == 2, "accepted folder depth");
+                Assert.That(_destination.entries, Is.Empty, "目录层级回车仅完成字段输入。");
+                yield return WaitForDialogLayout(() => dialog.Query<Label>().ToList()
+                    .Any(label => label.text?.Contains("没有第 2 层文件夹") == true), "no matching folders");
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                var shop = AssetDatabase.CreateFolder(_assetFolder + "/Nested", "Shop");
+                PressEditButton(dialog.Q<Button>("workbench-add-rescan"));
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "second-level folder");
+                Assert.That(preview.itemsSource.Cast<string>().Single(), Does.Contain("Nested/Shop"));
+                AssetDatabase.CreateFolder(_assetFolder + "/Nested", "Login");
+                PressEditButton(apply);
+                Assert.That(_destination.entries, Is.Empty);
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "rechecked folders");
+                Assert.That(preview.itemsSource.Count, Is.EqualTo(2));
+                Assert.That(_settings.FindAssetEntry(shop), Is.Null);
+                mode.value = CollectionMode.DirectAssets;
+                var filter = dialog.Q<ResourceWorkbenchMenu.SelectField<Filter>>("workbench-add-type");
+                filter.value = Filter.TextAsset;
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "top-level main assets");
+                Assert.That(preview.itemsSource.Cast<string>().Single(), Does.Contain("/direct.txt"));
+                mode.value = CollectionMode.RecursiveAssets;
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "recursive TextAssets");
+                Assert.That(preview.itemsSource.Count, Is.EqualTo(2));
+                Assert.That(_destination.entries, Is.Empty);
+                PressEditButton(apply);
+                Assert.That(_destination.entries.Select(entry => entry.guid), Is.EquivalentTo(new[] { direct, nested }));
+                Assert.That(_settings.FindAssetEntry(AssetDatabase.AssetPathToGUID(other)), Is.Null);
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = selection;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CollectionPreviewBoundsErrorsAndExplainsEmptyFilters()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var selection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                AssetDatabase.CreateFolder(_assetFolder, "Nested");
+                for (var i = 0; i < 12; i++)
+                {
+                    Asset($"Panel{i}");
+                    Asset($"Panel{i}", _assetFolder + "/Nested");
+                }
+
+                Selection.activeObject = _source;
+                ResourceWorkbenchAssetsMenu.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                yield return WaitForDialogLayout(() => root.Q("workbench-shell")?.panel != null, "workbench panel");
+                var query = new ResourceWorkbenchQuery(_settings);
+                var dialog = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Add, null,
+                    query.Groups.Where(group => group.CanEdit).ToArray(), query.Labels, _destination,
+                    new[] { AssetDatabase.LoadMainAssetAtPath(_assetFolder) },
+                    (_, _) => Assert.Fail("Invalid previews cannot be submitted."), () => { });
+                root.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(dialog, () => { }));
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                var preview = dialog.Q<ListView>("workbench-edit-changes");
+                var messages = dialog.Q("workbench-edit-messages");
+                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection");
+                var filter = dialog.Q<ResourceWorkbenchMenu.SelectField<Filter>>("workbench-add-type");
+                var address = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                mode.value = CollectionMode.RecursiveAssets;
+                address.value = AddressRule.Filename;
+                yield return WaitForDialogLayout(() => preview.itemsSource?.Count == 24, "conflicting filenames");
+                Assert.That(messages.Query<Label>(className: "yl-error").ToList(), Has.Count.EqualTo(8));
+                Assert.That(messages.Q<Label>("workbench-collection-summary").text, Does.Contain("问题 12"));
+                var problem = dialog.Q<Button>("workbench-edit-problem");
+                Assert.That(problem, Is.Not.Null);
+                Assert.That(problem.text, Does.Contain("12"));
+                var firstIssue = messages.Q<Label>(className: "yl-error");
+                Assert.That(messages.Query<Button>("workbench-conflict-asset").ToList(), Has.Count.EqualTo(16));
+                Assert.That(messages.Query<Label>().ToList().Any(item => item.text.Contains("同批")), Is.True);
+                PressEditButton(problem);
+                yield return WaitForDialogLayout(() => HasFocus(firstIssue) &&
+                    dialog.Q<ScrollView>("workbench-edit-scroll").contentViewport.worldBound.Contains(firstIssue.worldBound.center),
+                    "visible conflict key");
+                var viewport = dialog.Q<ScrollView>("workbench-edit-scroll").contentViewport;
+                var owners = messages.Query<Button>("workbench-conflict-asset").ToList().Take(2);
+                yield return WaitForDialogLayout(() => owners.All(button => viewport.worldBound.Contains(button.worldBound.center)),
+                    "both publishers of the first conflict");
+                Assert.That(apply.enabledInHierarchy, Is.False);
+
+                filter.value = Filter.Prefab;
+                yield return WaitForDialogLayout(() => preview.itemsSource == null, "empty Prefab filter");
+                var summary = messages.Q<Label>("workbench-collection-summary");
+                Assert.That(summary, Is.Not.Null, "The scan summary must remain visible for an empty filter.");
+                Assert.That(summary.text, Does.Contain("扫描 24").And.Contain("已过滤 24"));
+                Assert.That(messages.Query<Label>().ToList().Select(label => label.text),
+                    Has.Some.Contains("类型不符").And.Some.Contains("Prefab"));
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                Assert.That(_destination.entries, Is.Empty);
+
+                filter.value = Filter.TextAsset;
+                address.value = AddressRule.Relative;
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "distinct relative addresses");
+                Assert.That(problem.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(messages.Q<Button>("workbench-conflict-asset"), Is.Null);
+                // 保持来源不变，令其他分组在预览之后占用这些地址。
+                for (var i = 0; i < 12; i++)
+                {
+                    Register(Asset($"Other{i}", _root), _source, $"Panel{i}");
+                }
+                PressEditButton(apply);
+                yield return WaitForDialogLayout(() => messages.Q<Label>("workbench-collection-summary")?.text
+                    .Contains("问题 12") == true, "rejected stale collection");
+                var conflicts = messages.Query<Label>().ToList().Where(label => label.text.Contains("资源目录键")).ToArray();
+                Assert.That(conflicts, Has.Length.EqualTo(8));
+                Assert.That(conflicts.Select(label => label.text), Has.None.Contains("\n"));
+                Assert.That(messages.Query<Label>().ToList().Any(item => item.text.Contains("已占用")), Is.True);
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                Assert.That(_destination.entries, Is.Empty);
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = selection;
+            }
+        }
+
+        [Test]
+        public void RecursiveCollectionFiltersEditorSourcesAndDeduplicatesOverlappingRoots()
+        {
+            var root = AssetDatabase.AssetPathToGUID(_assetFolder);
+            var subFolder = AssetDatabase.CreateFolder(_assetFolder, "Nested");
+            var single = Asset("entry", _assetFolder + "/Nested");
+            var later = Asset("other");
+            AssetDatabase.CreateFolder(_assetFolder, "Editor");
+            Asset("editor-only", _assetFolder + "/Editor");
+            var path = _assetFolder + "/picture.png";
+            var image = new Texture2D(8, 8);
+            try
+            {
+                File.WriteAllBytes(path, image.EncodeToPNG());
+            }
+            finally
+            {
+                Object.DestroyImmediate(image);
+            }
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single;
+            importer.SaveAndReimport();
+
+            var sources = new[] { subFolder, root, single };
+            var result = ResourceEntryCollector.Collect(sources, ResourceEntryCollector.Mode.RecursiveAssets,
+                ResourceEntryCollector.Filter.TextAsset);
+            Assert.That(result.Items.Select(item => item.Guid), Is.EqualTo(new[] { single, later }));
+            var sprites = ResourceEntryCollector.Collect(sources, ResourceEntryCollector.Mode.RecursiveAssets,
+                ResourceEntryCollector.Filter.Sprite);
+            Assert.That(sprites.Items.Single().Guid, Is.EqualTo(AssetDatabase.AssetPathToGUID(path)));
+            Assert.That(sprites.Items.Single().Path, Is.EqualTo(path));
+            Assert.That(_source.entries, Is.Empty);
+            Assert.That(_destination.entries, Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator CollectionShowsOnlyRelevantCountsAndKeepsFullSourcePathsAccessible()
+        {
+            yield return ShowCollectionPreview(CheckSummary);
+
+            IEnumerator CheckSummary(VisualElement dialog)
+            {
+                var summary = dialog.Q<Label>("workbench-collection-summary");
+                Assert.That(summary.text, Is.EqualTo("新增 1 项"));
+                Assert.That(summary.tooltip, Does.Contain("扫描 1"));
+                var packing = dialog.Q<Label>("workbench-packing-summary");
+                Assert.That(packing.text, Does.Contain("预计").And.Not.Contain("正式构建"));
+                Assert.That(packing.tooltip, Does.Contain("正式构建"));
+                var list = dialog.Q<ListView>("workbench-edit-changes");
+                string path = _assetFolder + "/new.txt";
+                Assert.That(list.itemsSource.Cast<string>().Single(), Is.EqualTo(path + "\n新增 · 使用资产路径"));
+                yield return WaitForDialogLayout(() => list.Q(className: "yl-change-preview") != null, "first change");
+                var row = list.Q(className: "yl-change-preview");
+                Assert.That(row.Q<Label>().text, Is.EqualTo("new.txt"));
+                Assert.That(row.Q<Label>().tooltip, Is.EqualTo(path));
+                PressEditButton(dialog.Q<Button>("workbench-preview-packing"));
+                yield return WaitForDialogLayout(() => list.Query<Label>().ToList().Any(item => item.text.Contains("包")),
+                    "packing preview");
+                Assert.That(list.Q(className: "yl-change-preview").Q<Label>().tooltip, Is.EqualTo(path));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator PackingSummaryDistinguishesRegisteredSkipsFromEnabledScenes()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var scene = _assetFolder + "/Installed.unity";
+            Assert.That(AssetDatabase.CopyAsset(ResourceAddressablesTestContent.Root + "/OwnedScene.unity", scene), Is.True);
+            var original = EditorBuildSettings.scenes;
+            try
+            {
+                EditorBuildSettings.scenes = original.Append(new EditorBuildSettingsScene(scene, true)).ToArray();
+                Register(Asset("existing"), _source, "original");
+                yield return ShowCollectionPreview(CheckSummary);
+            }
+            finally
+            {
+                EditorBuildSettings.scenes = original;
+            }
+
+            IEnumerator CheckSummary(VisualElement dialog)
+            {
+                Assert.That(dialog.Q<Label>("workbench-collection-summary").text, Does.Contain("跳过 2"));
+                PressEditButton(dialog.Q<Button>("workbench-preview-packing"));
+                var rows = dialog.Q<ListView>("workbench-edit-changes").itemsSource.Cast<string>();
+                Assert.That(rows.Count(row => row.Contains("跳过")), Is.EqualTo(2));
+                Assert.That(dialog.Q<Label>("workbench-packing-summary").text, Does.Contain("跳过 1 项已登记"));
+                yield break;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TargetLabelWarningIgnoresSkippedRegistrations()
+        {
+            var existing = Asset("existing");
+            Register(existing, _source, "original");
+            _settings.AddLabel("Chapter");
+            Assert.That(_source.GetAssetEntry(existing).SetLabel("Chapter", true), Is.True);
+            yield return ShowCollectionPreview(CheckLabel);
+
+            IEnumerator CheckLabel(VisualElement dialog)
+            {
+                var policy = dialog.Q<Label>("workbench-target-policy");
+                Assert.That(policy.text, Does.Not.Contain("不发布标签"));
+                dialog.Q<Toggle>("workbench-add-skip-registered").value = false;
+                yield return WaitForDialogLayout(() => dialog.Q<Button>("workbench-apply-edit").enabledInHierarchy,
+                    "move the labelled entry");
+                Assert.That(policy.text, Does.Contain("不发布标签"));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TargetLabelWarningIgnoresHiddenCollectionLabels()
+        {
+            _settings.AddLabel("Chapter");
+            yield return ShowCollectionPreview(CheckLabel);
+
+            IEnumerator CheckLabel(VisualElement dialog)
+            {
+                var policy = dialog.Q<Label>("workbench-target-policy");
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                var labels = dialog.Q<ListView>("workbench-edit-label-list");
+                Toggle Chapter() => labels.Query<Toggle>().ToList().FirstOrDefault(toggle => toggle.text == "Chapter");
+                yield return WaitForDialogLayout(() => Chapter() != null, "collection label");
+                Chapter().value = true;
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "labelled files");
+                Assert.That(policy.text, Does.Contain("不发布标签"));
+                dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
+                    CollectionMode.KeepFolders;
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "unlabelled folder");
+                Assert.That(policy.text, Does.Not.Contain("不发布标签"));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AddDialogPreviewsCustomAddressAndChecksConflictsBeforeRegistering()
+        {
+            var first = Asset("LoginPanel");
+            Register(Asset("other"), _source, "UI/Other");
+            yield return ShowAddDialog(AssetDatabase.GUIDToAssetPath(first), CheckAddress,
+                (changed, _) => Assert.That(changed, Is.EqualTo(new[] { first })));
+
+            IEnumerator CheckAddress(VisualElement dialog)
+            {
+                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                var changes = dialog.Q<ListView>("workbench-edit-changes");
+                var custom = dialog.Q<TextField>("workbench-add-custom-address");
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "default asset path");
+                Assert.That(mode.value, Is.EqualTo(AddressRule.FullPath));
+                Assert.That(custom, Is.Not.Null);
+                Assert.That(custom.style.display.value, Is.EqualTo(DisplayStyle.None));
+                mode.value = mode.Choices.Last();
+                Assert.That(custom.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(dialog.Q("workbench-keep-extension").style.display.value, Is.EqualTo(DisplayStyle.None));
+                yield return WaitForDialogLayout(() => dialog.Q(className: "yl-error") != null, "empty custom address");
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                custom.value = "UI/Other";
+                yield return WaitForDialogLayout(() => dialog.Query<Label>(className: "yl-error").ToList()
+                    .Any(label => label.text.Contains("UI/Other")), "conflicting key");
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                Assert.That(_destination.entries, Is.Empty);
+                custom.value = "UI/Login";
+                mode.value = AddressRule.Filename;
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "filename without hidden custom input");
+                Assert.That(changes.itemsSource.Cast<string>().Single(), Does.EndWith("新增 → LoginPanel"));
+                mode.value = mode.Choices.Last();
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "restored custom address");
+                Assert.That(changes.itemsSource.Cast<string>().Single(), Does.EndWith("新增 → UI/Login"));
+                var picker = dialog.Q<ObjectField>("workbench-add-asset-picker");
+                picker.value = AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(first));
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "same asset picked again");
+                Assert.That(custom.value, Is.EqualTo("UI/Login"));
+                PressEditButton(apply);
+                Assert.That(_destination.GetAssetEntry(first).address, Is.EqualTo("UI/Login"));
+                Undo.PerformUndo();
+                Assert.That(_destination.GetAssetEntry(first), Is.Null);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AddDialogDiscardsCustomAddressIfAnotherEditorRegistersTheAsset()
+        {
+            var login = Asset("Login");
+            yield return ShowAddDialog(AssetDatabase.GUIDToAssetPath(login), CheckRegistration,
+                (changed, _) => Assert.That(changed, Is.EqualTo(new[] { login })));
+
+            IEnumerator CheckRegistration(VisualElement dialog)
+            {
+                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "new entry");
+                mode.value = mode.Choices.Last();
+                var custom = dialog.Q<TextField>("workbench-add-custom-address");
+                Assert.That(custom, Is.Not.Null);
+                custom.value = "UI/Login";
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "custom address");
+                Register(login, _source, "already/registered");
+                PressEditButton(apply);
+                Assert.That(_destination.entries, Is.Empty);
+                // 此时应用按钮已失焦。明确向地址规则发送选择事件，在下一次预览前打开菜单。
+                using (var open = NavigationSubmitEvent.GetPooled())
+                {
+                    open.target = mode;
+                    mode.SendEvent(open);
+                }
+                var menu = dialog.panel.visualTree.Q("workbench-menu");
+                Assert.That(menu, Is.Not.Null);
+                var stale = menu.Query(className: "yl-workbench-menu-row").ToList().Last();
+                Assert.That(stale.Q<Label>(className: "yl-workbench-menu-caption").text, Is.EqualTo("自定义"));
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "updated move preview");
+                Assert.That(mode.Choices, Is.EqualTo(new[] { AddressRule.FullPath, AddressRule.Filename }));
+                Assert.That(custom.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(stale.panel, Is.SameAs(dialog.panel));
+                ResourceWorkbenchViewTests.SendPointerClick(stale, 0);
+                yield return WaitForDialogLayout(() => menu.panel == null, "close stale address menu");
+                yield return null;
+                Assert.That(mode.value, Is.EqualTo(AddressRule.FullPath));
+                PressEditButton(apply);
+                Assert.That(_destination.GetAssetEntry(login).address, Is.EqualTo("already/registered"));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AddDialogKeepsThePickerAvailableAndDistinguishesEqualFilenamesByParent()
+        {
+            var login = CreateIcon("登录");
+            var shop = CreateIcon("商店");
+            yield return ShowAddDialog(login, CheckSources, (_, _) => Assert.Fail("Browsing must not register assets."));
+
+            string CreateIcon(string parent)
+            {
+                AssetDatabase.CreateFolder(_assetFolder, parent);
+                AssetDatabase.CreateFolder(_assetFolder + "/" + parent, "Icons");
+                return AssetDatabase.GUIDToAssetPath(Asset("Icon", $"{_assetFolder}/{parent}/Icons"));
+            }
+
+            IEnumerator CheckSources(VisualElement dialog)
+            {
+                var picker = dialog.Q<ObjectField>("workbench-add-asset-picker");
+                var sources = dialog.Q<ListView>("workbench-add-sources");
+                picker.value = AssetDatabase.LoadMainAssetAtPath(shop);
+                picker.value = AssetDatabase.LoadMainAssetAtPath(login);
+                yield return WaitForDialogLayout(() => sources.itemsSource.Count == 2 &&
+                    sources.GetRootElementForIndex(1) != null, "two distinct paths");
+                Assert.That(picker.value, Is.Null);
+                Assert.That(picker.label, Is.EqualTo("已选 2 项"));
+                var prompt = picker.Q<Label>("workbench-source-prompt");
+                Assert.That(prompt.text, Is.EqualTo("继续添加…"));
+                Assert.That(prompt.pickingMode, Is.EqualTo(PickingMode.Ignore));
+                var display = picker.Q(className: "unity-object-field-display");
+                var selector = picker.Q(className: "unity-object-field__selector");
+                Assert.That(display.visible && selector.visible, Is.True);
+                Assert.That(display.Query<Image>().ToList().Any(image => image.image && image.visible &&
+                    image.resolvedStyle.display != DisplayStyle.None && image.worldBound.Overlaps(prompt.worldBound)), Is.False);
+                var first = sources.GetRootElementForIndex(0).Q<Label>("workbench-source-name");
+                var second = sources.GetRootElementForIndex(1).Q<Label>("workbench-source-name");
+                Assert.That(first.text, Is.EqualTo("Icon.txt"));
+                Assert.That(second.text, Is.EqualTo(first.text));
+                var loginParent = sources.GetRootElementForIndex(0).Q<Label>("workbench-source-folder");
+                var shopParent = sources.GetRootElementForIndex(1).Q<Label>("workbench-source-folder");
+                Assert.That(loginParent.text, Is.EqualTo("登录/Icons"));
+                Assert.That(shopParent.text, Is.EqualTo("商店/Icons"));
+                yield return WaitForDialogLayout(() => loginParent.layout.width > 0 && shopParent.layout.width > 0, "parents");
+                Assert.That(loginParent.worldBound.xMin, Is.EqualTo(shopParent.worldBound.xMin).Within(1));
+                Assert.That(first.tooltip, Is.EqualTo(login));
+                Assert.That(second.tooltip, Is.EqualTo(shop));
+                PressEditButton(sources.GetRootElementForIndex(0).Q<Button>("workbench-remove-source"));
+                yield return WaitForDialogLayout(() => sources.itemsSource.Count == 1 &&
+                    sources.GetRootElementForIndex(0)?.Q<Label>("workbench-source-name")?.tooltip == shop, "one source");
+                Assert.That(picker.label, Is.EqualTo("已选 1 项"));
+                Assert.That(sources.GetRootElementForIndex(0).Q<Label>("workbench-source-name").text, Is.EqualTo("Icon.txt"));
+                Assert.That(_destination.entries, Is.Empty);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EqualSubAssetNamesShowTheirOwnMainFilesWithoutRegisteringEitherOwner()
+        {
+            var first = CreateChild("Login");
+            var second = CreateChild("Shop");
+            yield return ShowAddDialog(AssetDatabase.GetAssetPath(first), CheckSources,
+                (_, _) => Assert.Fail("Choosing a main asset must not commit the preview."));
+
+            Object CreateChild(string folder)
+            {
+                AssetDatabase.CreateFolder(_assetFolder, folder);
+                var path = $"{_assetFolder}/{folder}/Icons.asset";
+                var main = new TextAsset("main") { name = "Icons" };
+                AssetDatabase.CreateAsset(main, path);
+                AssetDatabase.AddObjectToAsset(new TextAsset("child") { name = "Small" }, main);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                return AssetDatabase.LoadAllAssetsAtPath(path).Single(AssetDatabase.IsSubAsset);
+            }
+
+            IEnumerator CheckSources(VisualElement dialog)
+            {
+                var picker = dialog.Q<ObjectField>("workbench-add-asset-picker");
+                var sources = dialog.Q<ListView>("workbench-add-sources");
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                yield return WaitForDialogLayout(() => sources.GetRootElementForIndex(0) != null && apply.enabledInHierarchy,
+                    "original parent");
+                PressEditButton(sources.GetRootElementForIndex(0).Q<Button>("workbench-remove-source"));
+                picker.value = first;
+                picker.value = second;
+                yield return WaitForDialogLayout(() => sources.GetRootElementForIndex(1) != null &&
+                    dialog.Q<Label>(className: "yl-error") != null, "two skipped sub-assets");
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                for (int index = 0; index < 2; index++)
+                {
+                    var item = sources.GetRootElementForIndex(index);
+                    var location = item.Q<Label>("workbench-source-folder");
+                    Assert.That(location.text, Is.EqualTo(index == 0 ? "Login/Icons.asset" : "Shop/Icons.asset"));
+                    Assert.That(location.tooltip, Is.EqualTo(AssetDatabase.GetAssetPath(index == 0 ? first : second)));
+                }
+                var chooseShop = sources.GetRootElementForIndex(1).Query<Button>().ToList()
+                    .Single(button => button.text == "选用主资产");
+                PressEditButton(chooseShop);
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "explicit main asset");
+                var preview = dialog.Q<ListView>("workbench-edit-changes").itemsSource.Cast<string>().Single();
+                Assert.That(preview, Does.StartWith(AssetDatabase.GetAssetPath(second)));
+                Assert.That(_destination.entries, Is.Empty);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SingleAddressDraftBelongsToItsOriginalSourceAndRespectsAnExplicitNewRule()
+        {
+            var first = Asset("Login");
+            var second = Asset("Shop");
+            yield return ShowAddDialog(AssetDatabase.GUIDToAssetPath(first), CheckDraft,
+                (_, _) => Assert.Fail("Browsing address rules must not apply the dialog."));
+
+            IEnumerator CheckDraft(VisualElement dialog)
+            {
+                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var field = dialog.Q<TextField>("workbench-add-custom-address");
+                var picker = dialog.Q<ObjectField>("workbench-add-asset-picker");
+                var sources = dialog.Q<ListView>("workbench-add-sources");
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                var preview = dialog.Q<ListView>("workbench-edit-changes");
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "first source");
+                mode.value = AddressRule.Custom;
+                field.value = "UI/Original";
+                yield return Add(second);
+                Assert.That(preview.itemsSource.Cast<string>(), Has.None.Contains("UI/Original"));
+                yield return Remove(1);
+                Assert.That(mode.value, Is.EqualTo(AddressRule.Custom));
+                Assert.That(field.value, Is.EqualTo("UI/Original"));
+                Assert.That(preview.itemsSource.Cast<string>().Single(), Does.EndWith("新增 → UI/Original"));
+
+                yield return Add(second);
+                mode.value = AddressRule.Filename;
+                yield return Remove(1);
+                Assert.That(mode.value, Is.EqualTo(AddressRule.Filename));
+                Assert.That(preview.itemsSource.Cast<string>().Single(), Does.EndWith("新增 → Login"));
+
+                mode.value = AddressRule.Custom;
+                field.value = "UI/Changed";
+                yield return Add(second);
+                yield return Remove(0);
+                Assert.That(mode.value, Is.EqualTo(AddressRule.FullPath));
+                Assert.That(field.value, Is.Empty);
+                yield return Add(first);
+                yield return Remove(0);
+                Assert.That(mode.value, Is.EqualTo(AddressRule.FullPath));
+                Assert.That(field.value, Is.Empty, "重新添加已移除的原资产不能复活旧草稿。");
+                Assert.That(_destination.entries, Is.Empty);
+
+                IEnumerator Add(string guid)
+                {
+                    picker.value = AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(guid));
+                    yield return WaitForDialogLayout(() => sources.GetRootElementForIndex(1) != null &&
+                        sources.itemsSource.Count == 2 && apply.enabledInHierarchy, "batch preview");
+                    Assert.That(mode.Choices, Has.No.Member(AddressRule.Custom));
+                }
+
+                IEnumerator Remove(int index)
+                {
+                    var row = sources.GetRootElementForIndex(index);
+                    PressEditButton(row.Q<Button>("workbench-remove-source"));
+                    yield return WaitForDialogLayout(() => sources.itemsSource.Count == 1 &&
+                        apply.enabledInHierarchy, "single source preview");
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ReplacingAnAddSourceAtTheSamePathNeverAppliesTheOldAddress()
+        {
+            var first = Asset("Login");
+            var path = AssetDatabase.GUIDToAssetPath(first);
+            yield return ShowAddDialog(path, CheckReplacement, (_, _) => Assert.Fail("The previous asset was removed."));
+
+            IEnumerator CheckReplacement(VisualElement dialog)
+            {
+                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var custom = dialog.Q<TextField>("workbench-add-custom-address");
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "original source");
+                mode.value = AddressRule.Custom;
+                custom.value = "UI/Original";
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "custom preview");
+                // Unity 有时会为刚删除又重建的同路径文件恢复原 GUID，先导入独立资产再替换。
+                var replacement = Asset("Replacement");
+                Assert.That(replacement, Is.Not.EqualTo(first));
+                Assert.That(AssetDatabase.DeleteAsset(path), Is.True);
+                Assert.That(AssetDatabase.MoveAsset(AssetDatabase.GUIDToAssetPath(replacement), path), Is.Empty);
+                Assert.That(AssetDatabase.AssetPathToGUID(path), Is.EqualTo(replacement));
+                PressEditButton(apply);
+                Assert.That(_destination.entries, Is.Empty);
+                dialog.Q<ObjectField>("workbench-add-asset-picker").value = AssetDatabase.LoadMainAssetAtPath(path);
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "new asset preview");
+                Assert.That(mode.value, Is.EqualTo(AddressRule.FullPath));
+                Assert.That(custom.value, Is.Empty);
+                Assert.That(_settings.FindAssetEntry(replacement), Is.Null);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AddingMultipleAssetsRequiresASeparateConfirmationAfterPrefixReturn() =>
+            CheckPrefixReturn(expandedFolder: false);
+
+        [UnityTest]
+        public IEnumerator ExpandingOneFolderRequiresASeparateConfirmationAfterPrefixReturn() =>
+            CheckPrefixReturn(expandedFolder: true);
+
+        private IEnumerator CheckPrefixReturn(bool expandedFolder)
+        {
+            var login = Asset("Login");
+            var shop = Asset("Shop");
+            var path = expandedFolder ? _assetFolder : AssetDatabase.GUIDToAssetPath(login);
+            var expected = new[] { login, shop };
+            int commits = 0;
+            foreach (var pending in new[] { true, false })
+            {
+                foreach (var key in new[] { KeyCode.Return, KeyCode.KeypadEnter })
+                {
+                    commits = 0;
+                    yield return ShowAddDialog(path, dialog => CheckKeys(dialog, key, pending), (changed, group) =>
+                    {
+                        commits++;
+                        Assert.That(changed, Is.EquivalentTo(expected));
+                        Assert.That(group, Is.SameAs(_destination));
+                    });
+                }
+            }
+
+            IEnumerator CheckKeys(VisualElement dialog, KeyCode key, bool pending)
+            {
+                var window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                window.rootVisualElement.style.width = 540;
+                window.rootVisualElement.style.height = 360;
+                window.Focus();
+                if (expandedFolder)
+                {
+                    dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
+                        CollectionMode.RecursiveAssets;
+                }
+                else
+                {
+                    dialog.Q<ObjectField>("workbench-add-asset-picker").value =
+                        AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(shop));
+                }
+                dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode").value =
+                    AddressRule.Filename;
+                var prefix = dialog.Q<TextField>("workbench-add-prefix");
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                var changes = dialog.Q<ListView>("workbench-edit-changes");
+                prefix.value = "Before";
+                yield return WaitForDialogLayout(() => prefix.layout.height > 0 && apply.enabledInHierarchy &&
+                    changes.itemsSource?.Count == 2, "initial prefix preview");
+                dialog.Q<ScrollView>("workbench-edit-scroll").ScrollTo(prefix);
+                prefix.Focus();
+                yield return WaitForDialogLayout(() => HasFocus(prefix), "prefix keyboard focus");
+                prefix.value = "UI";
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                if (!pending)
+                {
+                    yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "completed prefix preview");
+                }
+
+                SendEditKey(window, key, '\n');
+                AssertNotApplied("KeyDown");
+                Assert.That(apply.enabledInHierarchy, Is.True);
+                Assert.That(HasFocus(apply), Is.True, $"焦点应转到确认按钮。{key}, pending={pending}");
+                Assert.That(changes.itemsSource.Cast<string>(), Has.Some.EndsWith("新增 → UI/Login"));
+                Assert.That(changes.itemsSource.Cast<string>(), Has.Some.EndsWith("新增 → UI/Shop"));
+                SendEditKey(window, key, '\n');
+                AssertNotApplied("repeat");
+                PressEditButton(apply);
+                AssertNotApplied("NavigationSubmit");
+                var other = key == KeyCode.Return ? KeyCode.KeypadEnter : KeyCode.Return;
+                SendEditKey(window, other, '\n');
+                SendEditKey(window, other, '\n', EventType.KeyUp);
+                SendEditKey(window, key, '\n');
+                AssertNotApplied("overlapping keys");
+                SendEditKey(window, key, '\n', EventType.KeyUp);
+                yield return null;
+                AssertNotApplied("KeyUp");
+                var viewport = dialog.Q<ScrollView>("workbench-edit-scroll").contentViewport;
+                yield return WaitForDialogLayout(() => changes.GetRootElementForIndex(0) is { } row &&
+                    viewport.worldBound.Contains(row.worldBound.center), "first reviewed address before confirmation");
+                Assert.That(dialog.worldBound.Contains(apply.worldBound.center), Is.True);
+                Assert.That(HasFocus(apply), Is.True);
+
+                Undo.IncrementCurrentGroup();
+                SendEditKey(window, key, '\n');
+                SendEditKey(window, key, '\n', EventType.KeyUp);
+                Assert.That(commits, Is.EqualTo(1));
+                Assert.That(_destination.GetAssetEntry(login).address, Is.EqualTo("UI/Login"));
+                Assert.That(_destination.GetAssetEntry(shop).address, Is.EqualTo("UI/Shop"));
+                Undo.PerformUndo();
+                Assert.That(_destination.entries, Is.Empty);
+                Assert.That(expected.Select(guid => _settings.FindAssetEntry(guid)), Is.All.Null);
+
+                void AssertNotApplied(string step)
+                {
+                    string state = $"{step}，{key}，等待预览 {pending}";
+                    Assert.That(commits, Is.Zero, state);
+                    Assert.That(_destination.entries, Is.Empty, state);
+                    Assert.That(expected.Select(guid => _settings.FindAssetEntry(guid)), Is.All.Null, state);
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator PrefixReturnWaitsForShiftedKeypadEnterToBeReleased() =>
+            CheckOverlappingPrefixKeys(KeyCode.Return, KeyCode.KeypadEnter);
+
+        [UnityTest]
+        public IEnumerator PrefixKeypadEnterWaitsForShiftedReturnToBeReleased() =>
+            CheckOverlappingPrefixKeys(KeyCode.KeypadEnter, KeyCode.Return);
+
+        [UnityTest]
+        public IEnumerator PrefixReviewTracksASecondReturnPressedOnTheBackdrop() =>
+            CheckOverlappingPrefixKeys(KeyCode.Return, KeyCode.KeypadEnter, pressBackdrop: true);
+
+        private IEnumerator CheckOverlappingPrefixKeys(KeyCode reviewKey, KeyCode heldKey, bool pressBackdrop = false)
+        {
+            var first = Asset("Login");
+            var second = Asset("Shop");
+            int commits = 0;
+            yield return ShowAddDialog(AssetDatabase.GUIDToAssetPath(first), CheckKeys, (changed, group) =>
+            {
+                commits++;
+                Assert.That(changed, Is.EquivalentTo(new[] { first, second }));
+                Assert.That(group, Is.SameAs(_destination));
+            });
+
+            IEnumerator CheckKeys(VisualElement dialog)
+            {
+                var window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                window.rootVisualElement.style.width = 540;
+                window.rootVisualElement.style.height = 360;
+                window.Focus();
+                dialog.Q<ObjectField>("workbench-add-asset-picker").value =
+                    AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(second));
+                var prefix = dialog.Q<TextField>("workbench-add-prefix");
+                var confirm = dialog.Q<Button>("workbench-apply-edit");
+                yield return WaitForDialogLayout(() => prefix.layout.height > 0 && confirm.enabledInHierarchy, "batch prefix");
+                dialog.Q<ScrollView>("workbench-edit-scroll").ScrollTo(prefix);
+                prefix.Focus();
+                yield return WaitForDialogLayout(() => HasFocus(prefix), "prefix keyboard focus");
+                SendEditKey(window, reviewKey, '\n');
+                Assert.That(HasFocus(confirm), Is.True);
+                Assert.That(commits, Is.Zero);
+                if (pressBackdrop)
+                {
+                    var overlay = dialog.parent;
+                    ResourceWorkbenchViewTests.SendPointerClick(overlay, 0);
+                    Assert.That(overlay.focusController.focusedElement, Is.SameAs(overlay));
+                }
+
+                SendEditKey(window, KeyCode.LeftShift, '\0', modifiers: EventModifiers.Shift);
+                SendEditKey(window, heldKey, '\n', modifiers: EventModifiers.Shift);
+                SendEditKey(window, reviewKey, '\n', EventType.KeyUp, EventModifiers.Shift);
+                if (pressBackdrop)
+                {
+                    SendEditKey(window, KeyCode.Tab, '\t', modifiers: EventModifiers.Shift);
+                    SendEditKey(window, KeyCode.Tab, '\t', EventType.KeyUp, EventModifiers.Shift);
+                }
+                SendEditKey(window, KeyCode.LeftShift, '\0', EventType.KeyUp);
+                Assert.That(HasFocus(confirm), Is.True);
+                Assert.That(commits, Is.Zero);
+                SendEditKey(window, heldKey, '\n');
+                Assert.That(commits, Is.Zero, $"{heldKey} 尚未松开，放开 Shift 后的重复按键不能提交。");
+                Assert.That(_destination.entries, Is.Empty);
+                SendEditKey(window, heldKey, '\n', EventType.KeyUp);
+                yield return null;
+                Assert.That(commits, Is.Zero);
+                Assert.That(HasFocus(confirm), Is.True);
+
+                Undo.IncrementCurrentGroup();
+                SendEditKey(window, heldKey, '\n');
+                SendEditKey(window, heldKey, '\n', EventType.KeyUp);
+                Assert.That(commits, Is.EqualTo(1));
+                Assert.That(_destination.entries, Has.Count.EqualTo(2));
+                Undo.PerformUndo();
+                Assert.That(_destination.entries, Is.Empty);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator PrefixReturnExplainsWhenAllSourcesAreAlreadyInTheTargetGroup() =>
+            CheckPrefixWithoutChanges(expandedFolder: false);
+
+        [UnityTest]
+        public IEnumerator PrefixReturnExplainsWhenCollectionSkipsEveryRegisteredAsset() =>
+            CheckPrefixWithoutChanges(expandedFolder: true);
+
+        private IEnumerator CheckPrefixWithoutChanges(bool expandedFolder)
+        {
+            var first = Asset("Login");
+            var second = Asset("Shop");
+            var originalGroup = expandedFolder ? _source : _destination;
+            Register(first, originalGroup, "original/login");
+            Register(second, originalGroup, "original/shop");
+            var path = expandedFolder ? _assetFolder : AssetDatabase.GUIDToAssetPath(first);
+            yield return ShowAddDialog(path, CheckReview, (_, _) => Assert.Fail("没有变化时不能提交。"));
+
+            IEnumerator CheckReview(VisualElement dialog)
+            {
+                var window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                window.rootVisualElement.style.width = 540;
+                window.rootVisualElement.style.height = 360;
+                window.Focus();
+                if (expandedFolder)
+                {
+                    dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
+                        CollectionMode.RecursiveAssets;
+                }
+                else
+                {
+                    dialog.Q<ObjectField>("workbench-add-asset-picker").value =
+                        AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(second));
+                }
+                var prefix = dialog.Q<TextField>("workbench-add-prefix");
+                var changes = dialog.Q<ListView>("workbench-edit-changes");
+                var scroll = dialog.Q<ScrollView>("workbench-edit-scroll");
+                yield return WaitForDialogLayout(() => prefix.layout.height > 0 && changes.itemsSource?.Count == 2,
+                    "two registered assets");
+                scroll.ScrollTo(prefix);
+                prefix.Focus();
+                yield return WaitForDialogLayout(() => HasFocus(prefix), "prefix keyboard focus");
+                prefix.value = "UI";
+                var key = expandedFolder ? KeyCode.KeypadEnter : KeyCode.Return;
+                SendEditKey(window, key, '\n');
+                SendEditKey(window, key, '\n', EventType.KeyUp);
+
+                Assert.That(dialog.Q<Button>("workbench-apply-edit").enabledInHierarchy, Is.False);
+                Assert.That(originalGroup.GetAssetEntry(first).address, Is.EqualTo("original/login"));
+                Assert.That(originalGroup.GetAssetEntry(second).address, Is.EqualTo("original/shop"));
+                if (expandedFolder)
+                {
+                    Assert.That(dialog.Q<Label>("workbench-collection-summary").text, Does.Contain("跳过 2"));
+                    Assert.That(_destination.entries, Is.Empty);
+                }
+                var messages = dialog.Q("workbench-edit-messages");
+                Assert.That(messages.Q<Label>(className: "yl-error"), Is.Null);
+                var reason = messages.Query<Label>().ToList().Single(label => label.text == "没有需要应用的修改。");
+                Assert.That(HasFocus(reason), Is.True, "前缀核对应定位到无变化说明。");
+                Assert.That(reason.name, Is.EqualTo("workbench-edit-unchanged"));
+                yield return WaitForDialogLayout(() => scroll.contentViewport.worldBound.Contains(reason.worldBound.center),
+                    "visible explanation for an unchanged batch");
+                yield return null;
+                Assert.That(HasFocus(reason), Is.True, "预览布局完成后应保留说明焦点。");
+                var problem = dialog.Q<Button>("workbench-edit-problem");
+                Assert.That(problem.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(problem.text, Is.EqualTo("无变化 · 查看"));
+                Assert.That(problem.ClassListContains("yl-no-match"), Is.True);
+                Assert.That(problem.tooltip, Is.EqualTo(reason.text));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ReleasingPrefixReturnInProjectAllowsTheNextConfirmation() =>
+            VerifyReturnReleasedInProject(pressBackdrop: false);
+
+        [UnityTest]
+        public IEnumerator ReleasingPrefixReturnInProjectAfterPressingTheBackdropAllowsConfirmation() =>
+            VerifyReturnReleasedInProject(pressBackdrop: true);
+
+        private IEnumerator VerifyReturnReleasedInProject(bool pressBackdrop)
+        {
+            var first = Asset("Login");
+            var second = Asset("Shop");
+            int commits = 0;
+            yield return ShowAddDialog(AssetDatabase.GUIDToAssetPath(first), CheckRelease, (changed, _) =>
+            {
+                Assert.That(changed, Is.EquivalentTo(new[] { first, second }));
+                commits++;
+            });
+
+            IEnumerator CheckRelease(VisualElement dialog)
+            {
+                var window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var projectType = typeof(EditorWindow).Assembly.GetType("UnityEditor.ProjectBrowser");
+                var existing = Resources.FindObjectsOfTypeAll(projectType);
+                var project = EditorWindow.GetWindow(projectType);
+                try
+                {
+                    window.Focus();
+                    dialog.Q<ObjectField>("workbench-add-asset-picker").value =
+                        AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(second));
+                    var prefix = dialog.Q<TextField>("workbench-add-prefix");
+                    var confirm = dialog.Q<Button>("workbench-apply-edit");
+                    yield return WaitForDialogLayout(() => prefix.layout.height > 0 && confirm.enabledInHierarchy, "batch prefix");
+                    prefix.Focus();
+                    yield return WaitForDialogLayout(() => HasFocus(prefix), "prefix keyboard focus");
+                    SendEditKey(window, KeyCode.Return, '\n');
+                    Assert.That(HasFocus(confirm), Is.True);
+                    if (pressBackdrop)
+                    {
+                        var overlay = dialog.parent;
+                        ResourceWorkbenchViewTests.SendPointerClick(overlay, 0);
+                        Assert.That(overlay.focusController.focusedElement, Is.SameAs(overlay));
+                    }
+                    project.ShowTab();
+                    project.Focus();
+                    bool shown = false;
+                    project.rootVisualElement.schedule.Execute(() => shown = true);
+                    yield return WaitForDialogLayout(() => shown && EditorWindow.focusedWindow == project, "Project window");
+                    Assert.That(project.rootVisualElement.panel, Is.Not.SameAs(dialog.panel));
+                    SendEditKey(project, KeyCode.Return, '\n', EventType.KeyUp);
+                    window.Focus();
+                    yield return WaitForDialogLayout(() => EditorWindow.focusedWindow == window, "return from Project");
+                    Assert.That(commits, Is.Zero);
+                    Assert.That(_destination.entries, Is.Empty);
+                    Undo.IncrementCurrentGroup();
+                    if (pressBackdrop)
+                    {
+                        ResourceWorkbenchViewTests.SendPointerClick(confirm, 0);
+                    }
+                    else
+                    {
+                        PressEditButton(confirm);
+                    }
+                    Assert.That(commits, Is.EqualTo(1));
+                    Undo.PerformUndo();
+                    Assert.That(_destination.entries, Is.Empty);
+                }
+                finally
+                {
+                    if (project && !existing.Contains(project))
+                    {
+                        project.Close();
+                    }
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AddDialogSwitchesToBatchPrefixWithoutRewritingRegisteredAddresses()
+        {
+            var first = Asset("Login");
+            var second = Asset("Shop");
+            var existing = Asset("Old");
+            Register(existing, _source, "keep");
+            yield return ShowAddDialog(AssetDatabase.GUIDToAssetPath(first), CheckPrefix,
+                (changed, _) => Assert.That(changed, Is.EquivalentTo(new[] { first, second, existing })));
+
+            IEnumerator CheckPrefix(VisualElement dialog)
+            {
+                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                var prefix = dialog.Q<TextField>("workbench-add-prefix");
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "single asset");
+                Assert.That(prefix.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                mode.value = mode.Choices.Last();
+                dialog.Q<TextField>("workbench-add-custom-address").value = "single";
+                var picker = dialog.Q<ObjectField>("workbench-add-asset-picker");
+                picker.value = AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(second));
+                picker.value = AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(existing));
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy && prefix.layout.height > 0, "batch prefix");
+                Assert.That(mode.value, Is.EqualTo(AddressRule.FullPath));
+                Assert.That(mode.Choices, Is.EqualTo(new[] { AddressRule.FullPath, AddressRule.Filename }));
+                mode.value = AddressRule.Filename;
+                prefix.value = "UI/../";
+                yield return WaitForDialogLayout(() => dialog.Q(className: "yl-error") != null, "invalid prefix");
+                Assert.That(apply.enabledInHierarchy, Is.False);
+                prefix.value = "UI/";
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "batch preview");
+                var keep = dialog.Q<Toggle>("workbench-keep-extension").Q(className: Toggle.checkmarkUssClassName);
+                var prefixInput = prefix.Q(className: "unity-base-field__input");
+                Assert.That(keep.worldBound.xMin, Is.EqualTo(prefixInput.worldBound.xMin).Within(1));
+                var changes = dialog.Q<ListView>("workbench-edit-changes").itemsSource.Cast<string>();
+                Assert.That(changes, Has.Some.EndsWith("新增 → UI/Login"));
+                Assert.That(changes, Has.Some.EndsWith("新增 → UI/Shop"));
+                PressEditButton(apply);
+                Assert.That(_destination.GetAssetEntry(existing).address, Is.EqualTo("keep"));
+                Assert.That(_destination.GetAssetEntry(first).address, Is.EqualTo("UI/Login"));
+                Assert.That(_destination.GetAssetEntry(second).address, Is.EqualTo("UI/Shop"));
+            }
+        }
+
+        private IEnumerator ShowCollectionPreview(Func<VisualElement, IEnumerator> check)
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            Asset("new");
+            _destination.GetSchema<BundledAssetGroupSchema>().IncludeLabelsInCatalog = false;
+            yield return ShowAddDialog(_assetFolder, CheckCollection, (_, _) => Assert.Fail("Preview must not commit."));
+            Assert.That(_destination.entries, Is.Empty);
+
+            IEnumerator CheckCollection(VisualElement dialog)
+            {
+                dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
+                    CollectionMode.RecursiveAssets;
+                yield return WaitForDialogLayout(() => dialog.Q<Button>("workbench-apply-edit").enabledInHierarchy,
+                    "recursive collection");
+                yield return check(dialog);
+            }
+        }
+
+        private IEnumerator ShowAddDialog(string path, Func<VisualElement, IEnumerator> check,
+            Action<IReadOnlyList<string>, AddressableAssetGroup> applied)
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var selection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                Selection.activeObject = _source;
+                ResourceWorkbenchAssetsMenu.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                yield return WaitForDialogLayout(() => root.Q("workbench-shell")?.panel != null, "workbench panel");
+                var query = new ResourceWorkbenchQuery(_settings);
+                var dialog = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Add, null,
+                    query.Groups.Where(group => group.CanEdit).ToArray(), query.Labels, _destination,
+                    new[] { AssetDatabase.LoadMainAssetAtPath(path) }, applied, () => { });
+                root.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(dialog, () => { }));
+                yield return check(dialog);
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = selection;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ExpandedAddRequiresReviewWhenTheDirectoryChangesAndOnlyAddsMissingEntries()
+        {
+            Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
+            var selection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                var existing = Asset("existing");
+                Register(existing, _source, "original");
+                _settings.AddLabel("Chapter");
+                AssetDatabase.CreateFolder(_assetFolder, "Nested");
+                var first = Asset("one", _assetFolder + "/Nested");
+                Selection.activeObject = _source;
+                ResourceWorkbenchAssetsMenu.OpenWorkbench();
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                yield return WaitForDialogLayout(() => root.Q("workbench-shell")?.panel != null, "workbench panel");
+
+                var query = new ResourceWorkbenchQuery(_settings);
+                IReadOnlyList<string> applied = null;
+                var dialog = ResourceEntryEditView.Create(_settings, ResourceEntryEditView.Operation.Add, null,
+                    query.Groups.Where(group => group.CanEdit).ToArray(), query.Labels, _destination,
+                    new[] { AssetDatabase.LoadMainAssetAtPath(_assetFolder) },
+                    (changed, _) => applied = changed, () => { });
+                root.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(dialog, () => { }));
+                var apply = dialog.Q<Button>("workbench-apply-edit");
+                var preview = dialog.Q<ListView>("workbench-edit-changes");
+                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection");
+                mode.value = CollectionMode.RecursiveAssets;
+                var address = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                Assert.That(address.Choices, Has.Member(AddressRule.Relative));
+                address.value = AddressRule.Relative;
+                mode.value = CollectionMode.KeepFolders;
+                Assert.That(address.Choices, Has.No.Member(AddressRule.Relative));
+                Assert.That(address.value, Is.EqualTo(AddressRule.FullPath));
+                mode.value = CollectionMode.RecursiveAssets;
+                address.value = AddressRule.Relative;
+                dialog.Q<TextField>("workbench-add-prefix").value = "ui/";
+                var labels = dialog.Q<ListView>("workbench-edit-label-list");
+                Toggle Chapter() => labels.Query<Toggle>().ToList().FirstOrDefault(toggle => toggle.text == "Chapter");
+                yield return WaitForDialogLayout(() => Chapter() != null, "existing label on Add");
+                Chapter().value = true;
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "relative address preview");
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.Contains("ui/Nested/one"));
+                var originalRows = preview.itemsSource;
+                PressEditButton(dialog.Q<Button>("workbench-preview-packing"));
+                Assert.That(dialog.Q<Label>("workbench-packing-summary").tooltip, Does.Contain("正式构建"));
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.Contains("新包"));
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.Contains("跳过"));
+                PressEditButton(dialog.Q<Button>("workbench-preview-entries"));
+                Assert.That(preview.itemsSource, Is.SameAs(originalRows));
+
+                var form = (ResourceEntryEditView)dialog.userData;
+                form.RefreshTargetSummary();
+                Assert.That(preview.itemsSource, Is.SameAs(originalRows), "Unrelated refresh must keep the current preview.");
+                PressEditButton(dialog.Q<Button>("workbench-preview-packing"));
+                _destination.GetSchema<BundledAssetGroupSchema>().BundleMode =
+                    BundledAssetGroupSchema.BundlePackingMode.PackSeparately;
+                form.RefreshTargetSummary();
+                Assert.That(dialog.Q<Label>("workbench-target-policy").text, Does.Contain("按条目单独打包"));
+                Assert.That(dialog.Q("workbench-packing-summary"), Is.Null);
+                Assert.That(preview.itemsSource, Is.Null);
+                Assert.That(apply.text, Is.EqualTo("重新预览"));
+                PressEditButton(apply);
+                Assert.That(applied, Is.Null, "The policy changed without changing a registration row.");
+                Assert.That(_destination.entries, Is.Empty);
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "new policy confirmation");
+                Assert.That(apply.text, Is.EqualTo("应用修改"));
+                Assert.That(dialog.Q("workbench-packing-summary"), Is.Not.Null);
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.Contains("新包"));
+                PressEditButton(dialog.Q<Button>("workbench-preview-entries"));
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.Contains("ui/Nested/one"));
+                Assert.That(dialog.Q<Label>("workbench-target-policy").text, Does.Contain("按条目单独打包"));
+                Assert.That(dialog.Q<TextField>("workbench-add-prefix").value, Is.EqualTo("ui/"));
+                Assert.That(Chapter().value, Is.True);
+
+                var second = Asset("one");
+                PressEditButton(apply);
+                Assert.That(applied, Is.Null, "A changed directory must be previewed before registration.");
+                Assert.That(_destination.entries, Is.Empty);
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "refreshed directory");
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.Contains("ui/one"));
+                PressEditButton(apply);
+                Assert.That(applied, Is.EquivalentTo(new[] { first, second }));
+                Assert.That(_destination.GetAssetEntry(first).address, Is.EqualTo("ui/Nested/one"));
+                Assert.That(_destination.GetAssetEntry(second).address, Is.EqualTo("ui/one"));
+                Assert.That(_destination.GetAssetEntry(first).labels, Does.Contain("Chapter"));
+                Assert.That(_source.GetAssetEntry(existing).address, Is.EqualTo("original"));
+                Assert.That(_source.GetAssetEntry(existing).labels, Is.Empty);
+                Undo.PerformUndo();
+                Assert.That(_destination.entries, Is.Empty);
+                Undo.PerformRedo();
+                Assert.That(_destination.GetAssetEntry(second).labels, Does.Contain("Chapter"));
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = selection;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator AddDialogCombinesProjectSelectionPickerAndDropsBeforeOneCommit()
         {
             Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
@@ -1164,7 +2318,9 @@ namespace YLFramework.Tests.Resource
                     new Object[] { null }, (_, _) => Assert.Fail("An empty Add dialog cannot apply."), () => { });
                 root.Add(empty);
                 Assert.That(empty.Q<VisualElement>(className: "yl-error"), Is.Null);
-                Assert.That(empty.Q<Label>("workbench-add-drop").text, Does.Contain("选择或拖入"));
+                var dropHint = empty.Q<Label>("workbench-add-drop");
+                Assert.That(dropHint.text, Is.EqualTo("拖入资产或文件夹"));
+                Assert.That(dropHint.tooltip, Does.Contain("主资产"));
                 Assert.That(empty.Q("workbench-edit-messages").Query<Label>().ToList(), Is.Empty);
                 Assert.That(empty.Q<ListView>("workbench-add-sources").itemsSource, Is.Empty);
                 Assert.That(empty.Q<Button>("workbench-apply-edit").enabledInHierarchy, Is.False);
@@ -1182,6 +2338,9 @@ namespace YLFramework.Tests.Resource
                 var settingsIdentity = dialog.Q<Label>("workbench-add-settings-path");
                 Assert.That(settingsIdentity.text, Does.Contain(AssetDatabase.GetAssetPath(_settings)));
                 Assert.That(settingsIdentity.enableRichText, Is.False);
+                var configuration = settingsIdentity.GetFirstAncestorOfType<Foldout>();
+                Assert.That(configuration.text, Does.Contain(_settings.name));
+                Assert.That(configuration.value, Is.True, "Show the full path for non-default Settings.");
                 var apply = dialog.Q<Button>("workbench-apply-edit");
                 var sources = dialog.Q<ListView>("workbench-add-sources");
                 yield return WaitForDialogLayout(() => sources.itemsSource?.Count == 1, "seeded Add sources");
@@ -1237,8 +2396,8 @@ namespace YLFramework.Tests.Resource
                 dialog.style.width = oldWidth;
                 yield return WaitForDialogLayout(() => target.layout.width > 0 && dialog.layout.width > 380, "restore add form");
                 target.value = _destination.Name;
-                var addressMode = dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-add-address-mode");
-                addressMode.Index = 1;
+                var addressMode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                addressMode.value = AddressRule.Filename;
                 var keepExtension = dialog.Q<Toggle>("workbench-keep-extension");
                 Assert.That(keepExtension.text, Is.EqualTo("保留扩展名"));
                 Assert.That(keepExtension.label, Is.Empty);
@@ -1246,7 +2405,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(apply.enabledInHierarchy, Is.False);
                 yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "combined live Add preview");
                 var preview = dialog.Q<ListView>("workbench-edit-changes");
-                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.EndsWith("无地址 → old-selection"));
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.EndsWith("新增 → old-selection"));
                 Assert.That(sources.itemsSource.Count, Is.EqualTo(expected.Length));
                 Assert.That(expected.Select(guid => _destination.GetAssetEntry(guid)), Is.All.Null);
 
@@ -1307,7 +2466,7 @@ namespace YLFramework.Tests.Resource
                 keepExtension.value = true;
                 Assert.That(apply.enabledInHierarchy, Is.False);
                 yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "Add preview with file extensions");
-                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.EndsWith("无地址 → old-selection.txt"));
+                Assert.That(preview.itemsSource.Cast<string>(), Has.Some.EndsWith("新增 → old-selection.txt"));
                 dialog.Focus();
                 yield return WaitForDialogLayout(() => dialog.focusController?.focusedElement == dialog, "dialog root focus");
                 SendDialogReturn(dialog);
@@ -1485,6 +2644,19 @@ namespace YLFramework.Tests.Resource
                     Assert.That(body.verticalScroller.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), action.text);
                     CheckDialogActions(dialog);
 
+                    if (action.name == "workbench-new-label")
+                    {
+                        var input = dialog.Q<TextField>();
+                        input.value = "dialog-label-a";
+                        var messages = dialog.Q("workbench-edit-messages");
+                        yield return WaitForDialogLayout(() => messages.Query<Label>().ToList().Any(label =>
+                            label.text.Contains("标签已存在")), "duplicate label");
+                        Assert.That(apply.enabledInHierarchy, Is.False);
+                        input.value = "dialog-label-c";
+                        yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "new label after duplicate");
+                        Assert.That(messages.Query<Label>().ToList().Any(label => label.text.Contains("标签已存在")), Is.False);
+                        Assert.That(_settings.GetLabels(), Does.Not.Contain(input.value));
+                    }
                     PressEditButton(dialog.Q<Button>("workbench-cancel-edit"));
                     Assert.That(root.Q("workbench-edit-preview"), Is.Null);
                 }
@@ -1521,19 +2693,28 @@ namespace YLFramework.Tests.Resource
                 Toggle MixedLabel() => labelDialog.Query<Toggle>().ToList().FirstOrDefault(toggle => toggle.text == "dialog-label-a");
                 yield return WaitForDialogLayout(() => MixedLabel()?.showMixedValue == true, "mixed label checkbox");
                 Assert.That(MixedLabel().label, Is.Empty);
+                VisualElement Checkmark() => MixedLabel().Q(className: Toggle.checkmarkUssClassName);
+                yield return WaitForDialogLayout(() => Checkmark().resolvedStyle.unityBackgroundImageTintColor.a > 0f,
+                    "混合选择的标记可见");
                 var caption = MixedLabel().Q<Label>(className: Toggle.textUssClassName);
                 Assert.That(caption.text, Is.EqualTo("dialog-label-a"));
                 Assert.That(caption.enableRichText, Is.False);
                 Assert.That(applyLabels.enabledInHierarchy, Is.False);
                 Assert.That(MixedLabel().value, Is.False);
+                Assert.That(MixedLabel().tooltip, Does.Contain("/" + guids.Length));
                 MixedLabel().value = true;
                 Assert.That(MixedLabel().showMixedValue, Is.False);
+                Assert.That(MixedLabel().tooltip, Is.Null.Or.Empty);
                 Assert.That(applyLabels.enabledInHierarchy, Is.False);
                 yield return WaitForDialogLayout(() => applyLabels.enabledInHierarchy, "all selected label preview");
+                Assert.That(Checkmark().resolvedStyle.unityBackgroundImageTintColor.a, Is.GreaterThan(0f));
                 Assert.That(_source.GetAssetEntry(guids[1]).labels, Does.Not.Contain("dialog-label-a"));
                 MixedLabel().value = false;
                 Assert.That(applyLabels.enabledInHierarchy, Is.False);
                 yield return WaitForDialogLayout(() => applyLabels.enabledInHierarchy, "cleared mixed label preview");
+                var emptyMark = Checkmark().resolvedStyle;
+                Assert.That(emptyMark.unityBackgroundImageTintColor.a, Is.Zero);
+                Assert.That(emptyMark.borderTopWidth, Is.GreaterThan(0f));
 
                 PressEditButton(applyLabels);
                 Assert.That(_source.GetAssetEntry(guids[0]).labels, Does.Not.Contain("dialog-label-a"));
@@ -1589,8 +2770,9 @@ namespace YLFramework.Tests.Resource
                     list.Query<TextField>().ToList().SingleOrDefault(field => Equals(field.userData, key));
                 yield return WaitForDialogLayout(() => preview.itemsSource?.Count == 2 && preview.layout.height > 0 &&
                     FindField(first) != null && FindField(second) != null, "batch address preview");
-                Assert.That(preview.ClassListContains("yl-readonly-preview"), Is.True);
-                Assert.That(preview.selectionType, Is.EqualTo(SelectionType.None));
+                Assert.That(preview.ClassListContains("yl-modal-selection-list"), Is.True);
+                Assert.That(preview.selectionType, Is.EqualTo(SelectionType.Single));
+                Assert.That(preview.Query<TextField>().ToList(), Is.Empty, "选中预览行只用于查看全文。");
                 var firstField = FindField(first);
                 var modeBox = dialog.Q("workbench-edit-address-mode").Q(className: "yl-select-box");
                 var firstBox = firstField.Q(className: "unity-base-field__input");
@@ -1613,6 +2795,19 @@ namespace YLFramework.Tests.Resource
                     Assert.That(tooltip.tooltip, Is.EqualTo(pathLabel.text));
                 }
                 pathLabel.style.maxWidth = StyleKeyword.Null;
+                preview.SetSelection(0);
+                var detail = dialog.Q<Label>("workbench-preview-detail");
+                Assert.That(detail.text, Is.EqualTo(preview.itemsSource[0]));
+                Assert.That(detail.enableRichText, Is.False);
+                yield return WaitForDialogLayout(() => detail.layout.height > 0, "selected row detail");
+                preview.Q<ScrollView>().contentContainer.Focus();
+                yield return WaitForDialogLayout(() => HasFocus(preview), "keyboard preview");
+                SendEditKey(window, KeyCode.Tab, '\t');
+                var viewport = dialog.Q<ScrollView>("workbench-edit-scroll").contentViewport;
+                yield return WaitForDialogLayout(() => HasFocus(detail) && viewport.worldBound.Contains(detail.worldBound.center),
+                    "full text in viewport");
+                SendEditKey(window, KeyCode.Tab, '\t', modifiers: EventModifiers.Shift);
+                yield return WaitForDialogLayout(() => HasFocus(preview), "back to preview");
                 bool isFirstFocused = false;
                 firstField.RegisterCallback<FocusInEvent>(_ => isFirstFocused = true);
                 firstField.Focus();
@@ -1635,16 +2830,29 @@ namespace YLFramework.Tests.Resource
                 Assert.That(applies, Is.Zero);
                 SendEditKey(window, KeyCode.Return, '\n', EventType.KeyUp);
 
+                // 重新核对时列表行仍挂载，文件改名只应更新标题，不应把标题当作地址草稿。
+                var renamed = _assetFolder + "/renamed-first.txt";
+                Assert.That(AssetDatabase.MoveAsset(AssetDatabase.GUIDToAssetPath(first), renamed), Is.Empty);
+                Assert.That(AssetDatabase.AssetPathToGUID(renamed), Is.EqualTo(first));
                 _source.GetAssetEntry(second).SetAddress(ExternalAddress, postEvent: false);
                 SendEditKey(window, KeyCode.Return, '\n');
                 var messages = dialog.Q("workbench-edit-messages").Query<Label>().ToList().Select(label => label.text)
                     .ToArray();
                 Assert.That(messages, Has.Some.Contains("所选条目已变化"));
+                Assert.That(FindField(first).label, Is.EqualTo("renamed-first.txt"));
+                Assert.That(FindField(first).value, Is.EqualTo("batch/next"));
+                Assert.That(preview.itemsSource.Cast<string>().Any(line => line.Contains("batch/next")), Is.True);
                 Assert.That(apply.enabledInHierarchy, Is.True, string.Join("\n", messages));
                 Assert.That(_source.GetAssetEntry(first).address, Is.EqualTo(FirstAddress));
                 Assert.That(_source.GetAssetEntry(second).address, Is.EqualTo(ExternalAddress));
                 Assert.That(applies, Is.Zero);
                 SendEditKey(window, KeyCode.Return, '\n', EventType.KeyUp);
+
+                FindField(second).value = "batch/revised-second";
+                yield return WaitForDialogLayout(() => apply.enabledInHierarchy &&
+                    preview.itemsSource.Cast<string>().Any(line => line.Contains("batch/revised-second")),
+                    "改名后再次刷新两项地址");
+                Assert.That(preview.itemsSource.Cast<string>().Any(line => line.Contains("batch/next")), Is.True);
 
                 FindField(first).Focus();
                 FindField(first).value = "batch/applied-first";
@@ -1715,8 +2923,8 @@ namespace YLFramework.Tests.Resource
                     var scroll = list.Q<ScrollView>();
                     var cancel = dialog.Q<Button>("workbench-cancel-edit");
                     VisualElement before = isAddress ? dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-address-mode") : cancel;
-                    VisualElement after = isAddress ? cancel : dialog.Query<TextField>().ToList().Last();
                     var preview = dialog.Q<ListView>("workbench-edit-changes");
+                    VisualElement after = isAddress ? preview : dialog.Query<TextField>().ToList().Last();
                     yield return WaitForDialogLayout(() => preview.itemsSource?.Count == guids.Length &&
                         list.itemsSource?.Count == keys.Length &&
                         scroll.verticalScroller.highValue > 0 && list.GetRootElementForIndex(0) != null,
@@ -1747,6 +2955,14 @@ namespace YLFramework.Tests.Resource
                     Tab();
                     yield return WaitForDialogLayout(() => HasFocus(after), "outer control after virtual list");
                     Assert.That(activeInput, Is.Null);
+                    if (isAddress)
+                    {
+                        // 可浏览的只读预览占一个 Tab 位置，继续前进仍能直接到固定操作区。
+                        Tab();
+                        yield return WaitForDialogLayout(() => HasFocus(cancel), "cancel after preview");
+                        Tab(backwards: true);
+                        yield return WaitForDialogLayout(() => HasFocus(preview), "return to preview");
+                    }
 
                     foreach (var key in keys.Reverse())
                     {

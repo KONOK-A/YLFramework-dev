@@ -50,48 +50,89 @@ namespace YLFramework.Editor.Resource
                 _table.SetSelection(index);
             }
 
-            var selected = SelectedRows();
-            string removeBlocked = EntryEditBlocked(selected, requiresAsset: false);
-            string editBlocked = EntryEditBlocked(selected);
-            string moveBlocked = editBlocked ?? (_query.Groups.Any(group => group.CanEdit && CanWriteGroup(group.Asset))
-                ? null : "没有可写目标分组。");
-            string copyBlocked = selected.All(item => !string.IsNullOrEmpty(item.Address))
-                ? null : "所选条目中有空地址。";
-            string constBlocked = selected.Select(ConstantBlock).FirstOrDefault(reason => reason != null);
-            var menu = new ResourceWorkbenchMenu();
-            menu.Add("编辑地址", () => WithSelectedRows(selected, EditSelectedAddresses), editBlocked, "F2");
-            menu.Add("简化地址", () => EditRows(ResourceEntryEditView.Operation.SimplifyAddress), editBlocked);
-            menu.Add("编辑标签", () => EditRows(ResourceEntryEditView.Operation.Labels), editBlocked);
-            menu.Add("移动到分组", () => EditRows(ResourceEntryEditView.Operation.Move), moveBlocked);
-            menu.AddSeparator();
-            menu.Add("复制地址", () => CopyAddresses(selected), copyBlocked, "Ctrl+C");
-            menu.Add("复制常量名", () => CopyConstants(selected), constBlocked);
-            menu.Add("在项目中定位", () => PingAsset(row.Path), string.IsNullOrEmpty(row.Path) ? "资产已丢失。" : null);
-            menu.AddSeparator();
-            menu.Add("从分组移除", () => EditRows(ResourceEntryEditView.Operation.Remove), removeBlocked, "Del",
-                isDangerous: true);
-
             var content = _table.Q<ScrollView>().contentContainer;
             var bounds = _table.GetRootElementForIndex(index)?.worldBound ?? _table.worldBound;
-            menu.Open(content, pointerPosition ?? new Vector2(bounds.xMin, bounds.yMax));
-
-            void EditRows(ResourceEntryEditView.Operation operation) =>
-                WithSelectedRows(selected, () => BeginSelectedEdit(operation));
+            EntryMenu(row).Open(content, pointerPosition ?? new Vector2(bounds.xMin, bounds.yMax));
         }
 
-        private void WithSelectedRows(ResourceWorkbenchQuery.Row[] selected, Action edit)
+        private void OpenMoreActions() => EntryMenu(null).Open(_moreActions);
+
+        private ResourceWorkbenchMenu EntryMenu(ResourceWorkbenchQuery.Row clickedRow)
+        {
+            // “更多”只补充工具栏放不下的操作，行菜单额外提供复制及对当前单项的定位。
+            var menu = new ResourceWorkbenchMenu();
+            var selected = SelectedRows();
+            bool isContextMenu = clickedRow != null;
+            string count = selected.Length > 1 ? $"（{selected.Length} 项）" : "";
+            string editBlocked = EntryEditBlocked(selected);
+            const string NoWritableGroup = "没有可写目标分组。";
+            if (!isContextMenu && _createAtlas.style.display == DisplayStyle.None)
+            {
+                menu.Add(_createAtlas.text, BeginCreateAtlas,
+                    _createAtlas.enabledSelf ? null : CanAuthor ? NoWritableGroup : AuthoringBusy);
+            }
+            if (isContextMenu || _address.style.display == DisplayStyle.None)
+            {
+                AddEdit(_address.text, ResourceEntryEditView.Operation.Address, editBlocked, "F2");
+            }
+            AddEdit("简化地址", ResourceEntryEditView.Operation.SimplifyAddress, editBlocked);
+            if (isContextMenu || _labels.style.display == DisplayStyle.None)
+            {
+                AddEdit(_labels.text, ResourceEntryEditView.Operation.Labels, editBlocked);
+            }
+            if (isContextMenu || _move.style.display == DisplayStyle.None)
+            {
+                string reason = editBlocked ?? (_query.Groups.Any(IsWritableTarget) ? null : NoWritableGroup);
+                AddEdit(_move.text, ResourceEntryEditView.Operation.Move, reason);
+            }
+
+            if (isContextMenu)
+            {
+                menu.AddSeparator();
+                var copyBlocked = selected.All(item => !string.IsNullOrEmpty(item.Address)) ? null : "所选条目中有空地址。";
+                menu.Add("复制地址" + count, () => WithSelectedRows(selected, CopyAddresses),
+                    copyBlocked, "Ctrl+C");
+                menu.Add("复制常量名" + count, () => WithSelectedRows(selected, CopyConstants),
+                    selected.Select(ConstantBlock).FirstOrDefault(reason => reason != null));
+                string locate = selected.Length == 1 ? "在项目中定位" : "定位 · " + clickedRow.Address;
+                menu.Add(locate, () => PingAsset(clickedRow), string.IsNullOrEmpty(clickedRow.Path) ? "资产已丢失。" : null,
+                    tooltip: clickedRow.Path);
+            }
+            menu.AddSeparator();
+            AddEdit("从分组移除", ResourceEntryEditView.Operation.Remove,
+                EntryEditBlocked(selected, requiresAsset: false), "Del");
+            return menu;
+
+            void AddEdit(string caption, ResourceEntryEditView.Operation operation, string reason, string shortcut = null)
+            {
+                bool remove = operation == ResourceEntryEditView.Operation.Remove;
+                menu.Add(caption + count + "…", () => WithSelectedRows(selected, current =>
+                {
+                    var blocked = EntryEditBlocked(current, requiresAsset: !remove);
+                    if (blocked != null)
+                    {
+                        _showError(blocked);
+                        return;
+                    }
+                    BeginEdit(operation, current.Select(item => item.AssetGuid));
+                }), reason, shortcut, isDangerous: remove);
+            }
+        }
+
+        private void WithSelectedRows(ResourceWorkbenchQuery.Row[] selected, Action<ResourceWorkbenchQuery.Row[]> invoke)
         {
             if (_editor != null)
             {
                 return;
             }
             // 菜单关闭后才执行命令。等待期间选区可能已经改变，因此按条目身份再次核对，而非沿用行号。
-            if (!SelectedRows().Select(item => item.Identity).SequenceEqual(selected.Select(item => item.Identity)))
+            var current = SelectedRows();
+            if (!current.Select(item => item.Identity).SequenceEqual(selected.Select(item => item.Identity)))
             {
                 _showStatus?.Invoke("资源选区已变化，请重新打开菜单。");
                 return;
             }
-            edit();
+            invoke(current);
         }
 
         private string EntryEditBlocked(ResourceWorkbenchQuery.Row[] rows, bool requiresAsset = true)
@@ -104,7 +145,8 @@ namespace YLFramework.Editor.Resource
             {
                 return "请先选择条目。";
             }
-            if (rows.Any(row => !row.CanEdit || !CanWriteGroup(row.Group.Asset)))
+            if (rows.Any(row => !row.CanEdit) ||
+                rows.Select(row => row.Group.Asset).Distinct().Any(group => !CanWriteGroup(group)))
             {
                 return "所选条目包含只读或继承的条目。";
             }
@@ -160,7 +202,7 @@ namespace YLFramework.Editor.Resource
             var menu = new ResourceWorkbenchMenu();
             Add("添加资产到该组…",
                 () => BeginEdit(ResourceEntryEditView.Operation.Add, target: group.Asset, sources: Selection.objects),
-                editBlocked ?? (group.CanEdit && CanWriteGroup(group.Asset) ? null : "该分组只读。"));
+                editBlocked ?? (IsWritableTarget(group) ? null : "该分组只读。"));
             Add("重命名分组…", () => BeginGroupLifecycle(ResourceGroupLifecycleEdits.Operation.Rename, group.Asset),
                 renameBlocked);
             Add("设为默认分组…", () => BeginGroupLifecycle(ResourceGroupLifecycleEdits.Operation.SetDefault, group.Asset),
@@ -187,10 +229,6 @@ namespace YLFramework.Editor.Resource
                 }, disabledReason, isDangerous: isDangerous);
             }
         }
-
-        private static bool IsMenuKey(KeyDownEvent evt) =>
-            !evt.ctrlKey && !evt.commandKey && !evt.altKey &&
-            (evt.keyCode == KeyCode.Menu || (evt.shiftKey && evt.keyCode == KeyCode.F10));
 
         private void OnTableKeyDown(KeyDownEvent evt)
         {
@@ -226,11 +264,11 @@ namespace YLFramework.Editor.Resource
             }
             else if (!evt.shiftKey && evt.keyCode == KeyCode.F2 && EntryEditBlocked(selected) == null)
             {
-                EditSelectedAddresses();
+                BeginEdit(ResourceEntryEditView.Operation.Address, selected.Select(row => row.AssetGuid));
             }
             else if (!evt.shiftKey && evt.keyCode == KeyCode.Delete && EntryEditBlocked(selected, requiresAsset: false) == null)
             {
-                BeginSelectedEdit(ResourceEntryEditView.Operation.Remove);
+                BeginEdit(ResourceEntryEditView.Operation.Remove, selected.Select(row => row.AssetGuid));
             }
             else
             {
@@ -241,13 +279,8 @@ namespace YLFramework.Editor.Resource
         }
 
         private void CopyAddresses(IEnumerable<ResourceWorkbenchQuery.Row> rows) =>
-            CopyToClipboard(string.Join("\n", rows.Select(row => row.Address)), "已复制地址");
-
-        private void CopyToClipboard(string text, string confirmation)
-        {
-            EditorGUIUtility.systemCopyBuffer = text;
-            ResourceWorkbenchInteraction.ShowToast(Root, confirmation);
-        }
+            ResourceWorkbenchInteraction.CopyToClipboard(Root,
+                string.Join("\n", rows.Select(row => row.Address)), "已复制地址");
 
         // 浏览时只判断当前条目和已知错误。完整发布校验会遍历所有组和继承资产，留到显式复制时执行。
         private string ConstantBlock(ResourceWorkbenchQuery.Row row)
@@ -296,7 +329,7 @@ namespace YLFramework.Editor.Resource
 
             if (names.Count != 0)
             {
-                CopyToClipboard(string.Join("\n", names), "已复制常量名");
+                ResourceWorkbenchInteraction.CopyToClipboard(Root, string.Join("\n", names), "已复制常量名");
             }
             RefreshConstantAction();
         }
@@ -312,14 +345,6 @@ namespace YLFramework.Editor.Resource
             string reason = ConstantBlock(row);
             button.SetEnabled(reason == null);
             button.tooltip = reason ?? "复制前检查全部发布键和常量名冲突";
-        }
-
-        private void EditSelectedAddresses()
-        {
-            if (EntryEditBlocked(SelectedRows()) == null)
-            {
-                BeginSelectedEdit(ResourceEntryEditView.Operation.Address);
-            }
         }
 
         private void CompleteEntryEdit(ResourceEntryEditView.Operation operation, IReadOnlyList<string> guids,
@@ -475,8 +500,7 @@ namespace YLFramework.Editor.Resource
             {
                 return CanWriteGroup(group);
             }
-            return _activeGroup ? ResolveAddTarget() != null :
-                _query.Groups.Any(item => item.CanEdit && CanWriteGroup(item.Asset));
+            return _activeGroup ? ResolveAddTarget() != null : _query.Groups.Any(IsWritableTarget);
         }
     }
 }

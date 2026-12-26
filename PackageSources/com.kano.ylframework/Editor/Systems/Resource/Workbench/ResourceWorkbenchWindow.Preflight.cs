@@ -7,6 +7,7 @@ using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 using BuildCheck = YLFramework.Editor.Resource.ResourceEditorOperations.BuildCheck;
 using BuildCheckKind = YLFramework.Editor.Resource.ResourceEditorOperations.BuildCheckKind;
 using BuildCheckState = YLFramework.Editor.Resource.ResourceEditorOperations.BuildCheckState;
+using ExtensionNotice = YLFramework.Editor.Resource.ResourceWorkbenchExtensionHost.Notice;
 using static YLFramework.Editor.Resource.ResourceDeliveryChecks;
 
 namespace YLFramework.Editor.Resource
@@ -17,33 +18,45 @@ namespace YLFramework.Editor.Resource
         {
             private void CheckBuild(bool validateConfiguration)
             {
-                ShowPreflight(ResourceEditorOperations.InspectBuild(_settings, validateConfiguration), validateConfiguration);
+                ShowPreflight(ResourceEditorOperations.InspectBuild(_settings, validateConfiguration));
             }
 
-            private void ShowPreflight(ResourceEditorOperations.BuildPreflight state, bool validateConfiguration)
+            internal void RefreshFromValidation(BuildCheck configuration)
             {
-                if (_preflight != null && (!SameBuildContext(_preflight, state) ||
-                    !SavedAuthoringChecks(_preflight).SequenceEqual(SavedAuthoringChecks(state))))
+                ShowPreflight(ResourceEditorOperations.InspectBuild(_settings, validateConfiguration: false), configuration);
+            }
+
+            private void ShowPreflight(ResourceEditorOperations.BuildPreflight state, BuildCheck configuration = null)
+            {
+                bool contextChanged = _preflight != null && (!SameBuildContext(_preflight, state) ||
+                    !SavedAuthoringChecks(_preflight).SequenceEqual(SavedAuthoringChecks(state)));
+                if (contextChanged)
                 {
                     _window._buildRevision++;
-                    InvalidateConfiguration();
                 }
 
                 _preflight = state;
-                if (validateConfiguration)
+                configuration ??= state.CompletedConfiguration;
+                if (configuration != null)
                 {
-                    _configuredCheck = state.Checks.FirstOrDefault(check => check.Kind == BuildCheckKind.Configuration);
-                    _isConfigurationStale = false;
+                    _window.SetConfigurationResult(configuration);
+                }
+                else if (contextChanged && _window._configurationCheck != null)
+                {
+                    _window._isValidationStale = true;
+                    _window.ShowProblems();
                 }
 
-                // 定时检查不遍历全部发布键。无输入变化时沿用上次完整检查的展示结果，用户确认构建时仍会重查。
+                // 顶栏和交付页只共享配置检查的展示结果，正式构建仍使用本次预检的原始检查项。
+                var current = _window._isValidationStale ? null : _window._configurationCheck;
                 var checks = state.Checks.Select(check =>
-                    check.Kind == BuildCheckKind.Configuration ? _configuredCheck ?? check : check).ToArray();
-                if (validateConfiguration || _renderedChecks == null || _isRenderedConfigurationStale != _isConfigurationStale ||
+                    check.Kind == BuildCheckKind.Configuration ? current ?? check : check).ToArray();
+                if (configuration != null || _renderedChecks == null ||
+                    _isRenderedConfigurationStale != _window._isValidationStale ||
                     !_renderedChecks.Select(CheckIdentity).SequenceEqual(checks.Select(CheckIdentity)))
                 {
                     _renderedChecks = checks;
-                    _isRenderedConfigurationStale = _isConfigurationStale;
+                    _isRenderedConfigurationStale = _window._isValidationStale;
                     ShowChecks(checks);
                 }
 
@@ -75,31 +88,32 @@ namespace YLFramework.Editor.Resource
                 }
                 else if (hasBlocker)
                 {
-                    commonBlocker = "请处理受阻的构建前预检项。";
-                }
-
-                var fullBlocker = commonBlocker;
-                if (fullBlocker == null && string.IsNullOrWhiteSpace(_fullPath.value))
-                {
-                    fullBlocker = "请选择新的状态归档路径。";
+                    commonBlocker = "请先处理上方受阻项。";
                 }
 
                 var isRemoteCatalogDisabled = _settings && !_preflight.IsRemoteCatalogEnabled;
-                var updateBlocker = commonBlocker;
-                if (isRemoteCatalogDisabled)
-                {
-                    updateBlocker = UpdateRequiresRemoteCatalog;
-                }
-                else if (updateBlocker == null && string.IsNullOrWhiteSpace(_updatePath.value))
-                {
-                    updateBlocker = "请选择目标 Player 的历史归档。";
-                }
-
+                var updateBlocker = isRemoteCatalogDisabled
+                    ? "内容更新不可用。请开启并保存远端 Catalog。"
+                    : commonBlocker;
                 var isBusy = _window._pendingDeliveryBuild != null;
+                var fullBlocker = commonBlocker;
+                if (!isBusy && fullBlocker == null && IsPreviousArchive(_session.LastFullArchivePath, _fullPath.value))
+                {
+                    fullBlocker = "上次全量构建已使用此归档，请选择新路径。";
+                }
+                if (string.IsNullOrWhiteSpace(_fullPath.value))
+                {
+                    fullBlocker ??= "请选择新归档路径。";
+                }
+                if (string.IsNullOrWhiteSpace(_updatePath.value))
+                {
+                    updateBlocker ??= "请选择目标 Player 对应的可信历史归档。";
+                }
                 _fullBuild.SetEnabled(!isBusy && fullBlocker == null);
                 _updateBuild.SetEnabled(!isBusy && updateBlocker == null);
+                _updateSettings.style.display = isRemoteCatalogDisabled ? DisplayStyle.Flex : DisplayStyle.None;
                 ShowMessage(_fullAvailability, fullBlocker, isNeutral: true);
-                ShowMessage(_updateAvailability, updateBlocker, isError: isRemoteCatalogDisabled, isNeutral: true);
+                ShowMessage(_updateAvailability, updateBlocker, isNeutral: true);
             }
 
             private void ShowChecks(IReadOnlyList<BuildCheck> checks)
@@ -122,6 +136,7 @@ namespace YLFramework.Editor.Resource
                         passed++;
                     }
                 }
+                _checks.style.display = _checks.childCount == 0 ? DisplayStyle.None : DisplayStyle.Flex;
                 _passedChecks.text = $"已通过（{passed}）";
                 _passedChecks.style.display = passed == 0 ? DisplayStyle.None : DisplayStyle.Flex;
             }
@@ -134,10 +149,12 @@ namespace YLFramework.Editor.Resource
                     BuildCheckState.Ready => "通过",
                     BuildCheckState.Warning => "提示",
                     BuildCheckState.Blocked => "受阻",
-                    _ when check.Kind == BuildCheckKind.Configuration && _isConfigurationStale => "已过期",
+                    _ when check.Kind == BuildCheckKind.Configuration && _window._isValidationStale => "已过期",
                     _ => "待检查"
                 };
-                var row = StatusRow("workbench-build-check-" + id, check.Title, result + " · " + check.Detail,
+                var status = check.State == BuildCheckState.Pending && check.Kind == BuildCheckKind.Configuration && _settings
+                    ? result : result + " · " + check.Detail;
+                var row = StatusRow("workbench-build-check-" + id, check.Title, status,
                     check.State.ToString().ToLowerInvariant());
                 row.tooltip = check.Kind switch
                 {
@@ -174,7 +191,7 @@ namespace YLFramework.Editor.Resource
                 else if (check.Kind == BuildCheckKind.Configuration &&
                     (check.State == BuildCheckState.Blocked || check.State == BuildCheckState.Warning))
                 {
-                    AddAction(actions, "workbench-build-locate-" + id, "查看问题", _window.ValidateSettings);
+                    AddAction(actions, "workbench-build-locate-" + id, "查看问题", _window.OpenProblems);
                 }
                 else if (check.State == BuildCheckState.Blocked && check.Target)
                 {
@@ -256,7 +273,14 @@ namespace YLFramework.Editor.Resource
                             card.Add(list);
                             section.Add(card);
                         }
-                        _buildNotices.AddRange(notices);
+                        foreach (var notice in notices)
+                        {
+                            if (!_buildNotices.Any(item => item.Source == title &&
+                                item.Notice.Text == notice.Text && item.Notice.Severity == notice.Severity))
+                            {
+                                _buildNotices.Add((title, notice));
+                            }
+                        }
                     }, typeName =>
                     {
                         var card = ExtensionCard(section, "扩展报告暂不可用");
@@ -276,7 +300,7 @@ namespace YLFramework.Editor.Resource
                 ShowBuildNotices(_updateNoticeSlot);
                 if (_confirmationNoticeSlot != null)
                 {
-                    ShowBuildNotices(_confirmationNoticeSlot);
+                    ShowBuildNotices(_confirmationNoticeSlot, _pinnedNoticeSlot);
                 }
             }
 
@@ -295,31 +319,66 @@ namespace YLFramework.Editor.Resource
                 _ => "pending"
             };
 
-            private void ShowBuildNotices(VisualElement slot)
+            private (string Source, ExtensionNotice Notice)[] PinnedBuildNotices()
+            {
+                const int MaxPinnedCharacters = 64;
+                // 固定区只容纳两条短警告。框架包的交付提醒优先，同一来源不挤占另一来源的位置。
+                var candidates = _buildNotices.Where(item =>
+                {
+                    if (item.Notice.Severity is not (HelpBoxMessageType.Warning or HelpBoxMessageType.Error))
+                    {
+                        return false;
+                    }
+                    string text = item.Source + " · " + item.Notice.Text;
+                    return text.Length <= MaxPinnedCharacters && !text.Contains('\n') && !text.Contains('\r');
+                }).OrderByDescending(item => item.Notice.FromFrameworkPackage).ToArray();
+                var firstPerSource = candidates.GroupBy(item => item.Source).Select(group => group.First());
+                return firstPerSource.Concat(candidates).Distinct().Take(2).ToArray();
+            }
+
+            private void ShowBuildNotices(VisualElement slot, VisualElement pinned = null)
             {
                 slot.Clear();
+                if (pinned != null)
+                {
+                    pinned.Clear();
+                    pinned.style.display = DisplayStyle.None;
+                }
                 if (_buildNotices.Count == 0)
                 {
                     return;
                 }
 
+                var fixedNotices = pinned == null ? null : PinnedBuildNotices();
                 var list = new VisualElement { name = "workbench-delivery-build-notices" };
-                foreach (var notice in _buildNotices)
+                foreach (var (source, notice) in _buildNotices)
                 {
-                    var (caption, style) = notice.Severity switch
+                    var style = notice.Severity switch
                     {
-                        HelpBoxMessageType.Error => ("注意", "error"),
-                        HelpBoxMessageType.Warning => ("提醒", "warning"),
-                        _ => ("提示", "info")
+                        HelpBoxMessageType.Error => "error",
+                        HelpBoxMessageType.Warning => "warning",
+                        _ => "info"
                     };
                     var row = Styled(new VisualElement { name = "workbench-delivery-build-notice" },
                         "yl-delivery-check", "yl-delivery-build-notice", "yl-delivery-notice-" + style);
                     row.Add(Styled(new VisualElement { pickingMode = PickingMode.Ignore },
                         "yl-delivery-dot", "yl-delivery-dot-" + ExtensionState(notice.Severity)));
-                    row.Add(Styled(LiteralLabel(caption + " · " + notice.Text), "yl-delivery-check-detail"));
-                    list.Add(row);
+                    string text = source + " · " + notice.Text;
+                    row.Add(Styled(LiteralLabel(text), "yl-delivery-check-detail"));
+                    if (fixedNotices != null && fixedNotices.Contains((source, notice)))
+                    {
+                        pinned.Add(row);
+                        pinned.style.display = DisplayStyle.Flex;
+                    }
+                    else
+                    {
+                        list.Add(row);
+                    }
                 }
-                slot.Add(list);
+                if (list.childCount > 0)
+                {
+                    slot.Add(list);
+                }
             }
 
             private static string ExtensionAssetGuid(string path)

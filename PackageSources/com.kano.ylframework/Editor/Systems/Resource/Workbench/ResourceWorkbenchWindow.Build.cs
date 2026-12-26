@@ -50,16 +50,15 @@ namespace YLFramework.Editor.Resource
                 {
                     return;
                 }
-                var message = BuildMessage(isUpdate);
                 ReportBuildStatus(isUpdate, null);
-                TryShow(message, () =>
+                try
                 {
                     CheckBuild(validateConfiguration: true);
                     RefreshExtensions();
                     var blocker = BuildBlocker(isUpdate, _settings, _preflight, "预检未通过。请处理受阻项后重新检查。");
                     if (blocker != null)
                     {
-                        ShowMessage(message, blocker, isError: true);
+                        ReportBuildStatus(isUpdate, blocker, BuildOutcome.Failed);
                         return;
                     }
 
@@ -76,6 +75,16 @@ namespace YLFramework.Editor.Resource
                     var body = Styled(new VisualElement(), "yl-entry-edit-content");
                     scroll.Add(body);
                     dialog.Add(scroll);
+                    if (ResourceBuildLayoutReader.IsReportEnabled() == false)
+                    {
+                        var notice = ActionRow(body);
+                        notice.Add(Styled(Wrapped("未开启构建报告，本次无法分析重复资源。"), "yl-warning"));
+                        AddAction(notice, "workbench-open-layout-preferences", "打开设置", () =>
+                        {
+                            CloseConfirmation();
+                            SettingsService.OpenUserPreferences("Preferences/Addressables");
+                        }, tooltip: "在 Addressables 中勾选 Debug Build Layout，再回来确认构建。");
+                    }
                     AddFacts(body, new[]
                     {
                         ("构建目标", BuildTargetName(context.Target)),
@@ -83,19 +92,24 @@ namespace YLFramework.Editor.Resource
                         ("Player Builder", context.BuilderName),
                         (isUpdate ? "使用的输入归档" : "本次新建归档", path)
                     });
-                    AddCopy(body, isUpdate
-                        ? "请确认归档来自本机或受信构建流水线，并与目标 Player 配套。本次会更新当前 Addressables 内容输出。"
-                        : "这次全量构建将写入当前 Addressables 输出，并新建上述状态归档。");
                     _confirmationNoticeSlot = new VisualElement();
                     body.Add(_confirmationNoticeSlot);
-                    ShowBuildNotices(_confirmationNoticeSlot);
+
+                    var impact = Styled(Wrapped(isUpdate
+                        ? "将更新当前输出。请确认输入归档可信且与目标 Player 配套。"
+                        : "将写入当前 Addressables 输出，并新建状态归档。"), "yl-lifecycle-warning");
+                    impact.name = "workbench-build-impact";
+                    dialog.Add(impact);
+                    _pinnedNoticeSlot = new VisualElement { name = "workbench-build-pinned-notice" };
+                    dialog.Add(_pinnedNoticeSlot);
+                    ShowBuildNotices(_confirmationNoticeSlot, _pinnedNoticeSlot);
 
                     var buttons = Styled(new VisualElement(), "yl-toolbar", "yl-entry-edit-actions");
                     dialog.Add(buttons);
                     void Cancel()
                     {
                         CloseConfirmation();
-                        ShowMessage(message, "构建已取消。", isNeutral: true);
+                        ReportBuildStatus(isUpdate, "构建已取消。", BuildOutcome.Canceled);
                     }
 
                     var cancel = AddAction(buttons, "workbench-build-cancel", "取消", Cancel);
@@ -113,7 +127,11 @@ namespace YLFramework.Editor.Resource
                     page.Add(_confirmation);
                     _window.SetModalActive(true);
                     cancel.Focus();
-                });
+                }
+                catch (Exception error) when (error is not ExitGUIException)
+                {
+                    ReportBuildStatus(isUpdate, error.Message, BuildOutcome.Failed);
+                }
             }
 
             private string SelectedArchive(bool isUpdate) => isUpdate ? _session.UpdateArchivePath : _session.FullArchivePath;
@@ -127,6 +145,7 @@ namespace YLFramework.Editor.Resource
                 _confirmation.RemoveFromHierarchy();
                 _confirmation = null;
                 _confirmationNoticeSlot = null;
+                _pinnedNoticeSlot = null;
                 foreach (var child in _window._content.Children())
                 {
                     child.SetEnabled(true);
@@ -170,22 +189,22 @@ namespace YLFramework.Editor.Resource
                     {
                         throw;
                     }
-                    ReportBuildStatus(isUpdate, error.Message, isError: true);
+                    ReportBuildStatus(isUpdate, error.Message, BuildOutcome.Failed);
                 }
             }
 
             private void ShowBuildPending(bool isUpdate) =>
                 ShowMessage(BuildMessage(isUpdate), "正在构建…", isNeutral: true);
 
-            private void ReportBuildStatus(bool isUpdate, string text, bool isError = false)
+            private void ReportBuildStatus(bool isUpdate, string text, BuildOutcome outcome = BuildOutcome.Succeeded)
             {
                 if (isUpdate)
                 {
-                    _session.UpdateBuildResult = (text, isError);
+                    _session.UpdateBuildResult = (text, outcome);
                 }
                 else
                 {
-                    _session.FullBuildResult = (text, isError);
+                    _session.FullBuildResult = (text, outcome);
                 }
                 var current = _window._delivery;
                 if (current?._session == _session)
@@ -196,8 +215,9 @@ namespace YLFramework.Editor.Resource
 
             private void ShowBuildResult(bool isUpdate)
             {
-                var (text, isError) = isUpdate ? _session.UpdateBuildResult : _session.FullBuildResult;
-                ShowMessage(BuildMessage(isUpdate), text, isError);
+                var (text, outcome) = isUpdate ? _session.UpdateBuildResult : _session.FullBuildResult;
+                ShowMessage(BuildMessage(isUpdate), text, isError: outcome == BuildOutcome.Failed,
+                    isNeutral: outcome == BuildOutcome.Canceled);
             }
 
             private void RunBuild(bool isUpdate, string path, string expectedArchiveHash,
@@ -209,14 +229,21 @@ namespace YLFramework.Editor.Resource
                 {
                     if (!_settings || _window.settings != _settings)
                     {
-                        ReportBuildStatus(isUpdate, ContextChanged, isError: true);
+                        ReportBuildStatus(isUpdate, ContextChanged, BuildOutcome.Failed);
                         return;
                     }
 
                     // 执行入口负责重新完整检查；界面用同一份结果更新检查项和核对已确认的上下文。
                     void Verify(BuildPreflight preflight)
                     {
-                        _window._delivery?.ShowPreflight(preflight, validateConfiguration: true);
+                        if (_window._delivery != null)
+                        {
+                            _window._delivery.ShowPreflight(preflight);
+                        }
+                        else if (preflight.CompletedConfiguration is { } configuration)
+                        {
+                            _window.SetConfigurationResult(configuration);
+                        }
                         var blocker = BuildBlocker(isUpdate, _settings, preflight, "构建条件已变化。请处理受阻项后重新检查。");
                         if (blocker != null)
                         {
@@ -229,27 +256,32 @@ namespace YLFramework.Editor.Resource
                         {
                             throw new InvalidOperationException(ContextChanged);
                         }
+                        _session.Analysis?.Invalidate();
                         hasStarted = true;
                     }
 
+                    var before = ResourceBuildLayoutReader.CaptureReports();
                     var report = isUpdate
                         ? ResourceEditorOperations.BuildContentUpdate(_settings, path, expectedArchiveHash, default, Verify)
                         : ResourceEditorOperations.BuildContent(_settings, path, default, Verify);
-                    _window.RecordBuildReceipt(_settings, report, DateTimeOffset.Now);
-                    ReportBuildStatus(isUpdate, isUpdate ? "已完成内容更新。" : "已完成全量构建并归档状态。");
+                    _window.RecordBuildReceipt(_settings, report, DateTimeOffset.Now, before);
+                    ReportBuildStatus(isUpdate, isUpdate ? "已完成内容更新。" : "已构建并归档。");
                 }
                 catch (Exception error) when (error is not ExitGUIException)
                 {
                     var text = hasStarted ? "构建失败。若官方构建已开始，请核对当前输出目录。\n" + error.Message : error.Message;
-                    ReportBuildStatus(isUpdate, text, isError: true);
+                    ReportBuildStatus(isUpdate, text, BuildOutcome.Failed);
                 }
                 finally
                 {
-                    var current = _window._delivery;
-                    if (hasStarted && current != null && current._settings == _settings)
+                    if (hasStarted && _window._shell != null && _window.settings == _settings)
                     {
-                        current.InvalidateConfiguration();
-                        current.CheckBuild(validateConfiguration: false);
+                        if (!_settings || revision.Events != _window._buildRevision || revision.Content != _settings.currentHash)
+                        {
+                            _window._isValidationStale = true;
+                            _window.ShowProblems();
+                        }
+                        _window._delivery?.CheckBuild(validateConfiguration: false);
                     }
                 }
             }

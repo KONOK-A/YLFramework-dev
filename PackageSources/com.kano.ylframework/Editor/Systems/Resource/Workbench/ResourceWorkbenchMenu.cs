@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -9,10 +11,43 @@ namespace YLFramework.Editor.Resource
     internal sealed class ResourceWorkbenchMenu
     {
         private const float MinimumWidth = 216;
+        private const int GroupSearchThreshold = 8;
+        private const string FirstMatchClass = "yl-menu-first-match";
         private const string TriggerClass = "yl-menu-trigger";
         private const string OpenClass = "yl-menu-trigger-open";
         private readonly GenericDropdownMenu _menu = new();
         private VisualElement _actionOwner;
+        private HashSet<string> _disabledReasons;
+
+        // 选择字段按值找索引。占位符和实际组不能共用一个值，重名时才附带身份。
+        internal static List<string> GroupChoices(IEnumerable<(string Guid, string Name)> groups, string placeholder)
+        {
+            var items = groups.ToArray();
+            var duplicates = items.GroupBy(item => item.Name, StringComparer.Ordinal).Where(group => group.Count() > 1)
+                .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+            duplicates.Add(placeholder);
+            var names = new List<string> { placeholder };
+            // 先保留真实组名。另一个合法组名可能正好等于追加 GUID 后的文字。
+            var reserved = items.Select(item => item.Name).ToHashSet(StringComparer.Ordinal);
+            reserved.Add(placeholder);
+            foreach (var (guid, name) in items)
+            {
+                if (!duplicates.Contains(name))
+                {
+                    names.Add(name);
+                    continue;
+                }
+
+                string qualified = $"{name}  [{guid}]";
+                string caption = qualified;
+                for (int suffix = 2; !reserved.Add(caption); suffix++)
+                {
+                    caption = $"{qualified} ({suffix})";
+                }
+                names.Add(caption);
+            }
+            return names;
+        }
 
         // 字段负责值与焦点，菜单只负责一次选择。用输入框定位，避免把左侧标题算进菜单宽度。
         internal sealed class SelectField<T> : BaseField<T>
@@ -21,18 +56,21 @@ namespace YLFramework.Editor.Resource
             private readonly Func<T, string> _format;
             private readonly Label _caption;
             private readonly VisualElement _box;
+            private readonly bool _searchGroups;
 
-            internal SelectField(string label, List<T> options, T initial, Func<T, string> format)
-                : this(label, options, initial, format, new VisualElement())
+            internal SelectField(string label, List<T> options, T initial, Func<T, string> format, bool searchGroups = false)
+                : this(label, options, initial, format, searchGroups, new VisualElement())
             {
             }
 
-            private SelectField(string label, List<T> options, T initial, Func<T, string> format, VisualElement box)
+            private SelectField(string label, List<T> options, T initial, Func<T, string> format, bool searchGroups,
+                VisualElement box)
                 : base(label, box)
             {
                 _choices = options;
                 _format = format;
                 _box = box;
+                _searchGroups = searchGroups;
                 focusable = true;
                 delegatesFocus = false;
                 box.focusable = false;
@@ -42,7 +80,9 @@ namespace YLFramework.Editor.Resource
                 _caption.AddToClassList("yl-select-caption");
                 box.Add(_caption);
                 ResourceWorkbenchInteraction.ShowClippedText(this, _caption);
-                box.Add(new Label("▾") { pickingMode = PickingMode.Ignore });
+                var arrow = new Label("▾") { pickingMode = PickingMode.Ignore };
+                arrow.AddToClassList("yl-select-arrow");
+                box.Add(arrow);
                 SetValueWithoutNotify(initial);
                 BindTrigger(this);
                 this.AddManipulator(new Clickable(ShowChoices));
@@ -67,7 +107,8 @@ namespace YLFramework.Editor.Resource
                 base.SetValueWithoutNotify(newValue);
                 if (_caption != null)
                 {
-                    _caption.text = _format(newValue);
+                    // 字符串选项只由字段本身发出通知，避免标题的变化事件再次到达调用方。
+                    ((INotifyValueChanged<string>)_caption).SetValueWithoutNotify(_format(newValue));
                 }
             }
 
@@ -96,10 +137,19 @@ namespace YLFramework.Editor.Resource
                 var menu = new ResourceWorkbenchMenu();
                 foreach (var choice in _choices)
                 {
-                    menu.Add(_format(choice), () => value = choice,
-                        isChecked: EqualityComparer<T>.Default.Equals(choice, value));
+                    menu.Add(_format(choice), () =>
+                    {
+                        // 弹出期间重新预览可能移除自定义地址等选项，旧菜单不能再写回失效的选项。
+                        if (_choices.Contains(choice))
+                        {
+                            value = choice;
+                        }
+                    }, isChecked: EqualityComparer<T>.Default.Equals(choice, value));
                 }
+                var search = _searchGroups && _choices.Count - 1 > GroupSearchThreshold ? menu.AddGroupSearch() : null;
                 menu.Open(this, placement: _box);
+                // 原生菜单在打开时调度列表获焦，分组搜索在它之后接手输入。
+                search?.schedule.Execute(() => search.Q<TextField>().Focus());
             }
         }
 
@@ -179,6 +229,124 @@ namespace YLFramework.Editor.Resource
                 hint.AddToClassList("yl-workbench-menu-shortcut");
                 itemContent.Add(hint);
             }
+
+            if (isDisabled)
+            {
+                // 相同限制只说明一次。Profile 菜单已经把只读原因作为首行标题。
+                _disabledReasons ??= new HashSet<string>(StringComparer.Ordinal);
+                if (_disabledReasons.Add(disabledReason) && disabledReason != caption)
+                {
+                    // 两版原生菜单的图标与文字层级不同，只对文字分栏，避免原因换行后覆盖下一条命令。
+                    var text = new VisualElement { pickingMode = PickingMode.Ignore };
+                    text.AddToClassList("yl-workbench-menu-text");
+                    itemContent.Insert(itemContent.IndexOf(label), text);
+                    text.Add(label);
+                    var reason = new Label(disabledReason) { enableRichText = false, pickingMode = PickingMode.Ignore };
+                    reason.AddToClassList("yl-workbench-menu-reason");
+                    text.Add(reason);
+                    row.AddToClassList("yl-workbench-menu-row--with-reason");
+                }
+            }
+        }
+
+        private ToolbarSearchField AddGroupSearch()
+        {
+            var content = _menu.contentContainer;
+            var rows = content.Children().Select(row => (Row: row, Name: row.Q<Label>(
+                className: "yl-workbench-menu-caption").text)).ToArray();
+            var scroll = content.GetFirstAncestorOfType<ScrollView>();
+            var header = new VisualElement();
+            header.AddToClassList("yl-shell");
+            header.AddToClassList("yl-group-search");
+            var search = new ToolbarSearchField { name = "workbench-menu-group-search", tooltip = "搜索分组" };
+            header.Add(search);
+            ResourceWorkbenchInteraction.BindSearchFocus(search);
+            scroll.hierarchy.Insert(0, header);
+            var empty = new Label("未找到匹配分组") { name = "workbench-menu-empty", pickingMode = PickingMode.Ignore };
+            empty.style.display = DisplayStyle.None;
+            content.Add(empty);
+
+            // 原生菜单把列表失焦当作关闭，把指针松开当作选择。搜索框仅在菜单内转移焦点。
+            scroll.RegisterCallback<FocusOutEvent>(evt =>
+            {
+                if (evt.relatedTarget is VisualElement next && scroll.Contains(next))
+                {
+                    evt.StopPropagation();
+                }
+            }, TrickleDown.TrickleDown);
+            header.RegisterCallback<PointerDownEvent>(evt => evt.StopPropagation());
+            header.RegisterCallback<PointerUpEvent>(evt => evt.StopPropagation());
+            // 输入框持有焦点时提示回车目标。转交给原生列表后，只保留其键盘导航高亮。
+            VisualElement firstMatch = null;
+            search.RegisterCallback<FocusEvent>(_ => firstMatch?.AddToClassList(FirstMatchClass), TrickleDown.TrickleDown);
+            search.RegisterCallback<BlurEvent>(_ => firstMatch?.RemoveFromClassList(FirstMatchClass), TrickleDown.TrickleDown);
+            search.RegisterValueChangedCallback(evt =>
+            {
+                string query = evt.newValue?.Trim() ?? "";
+                firstMatch?.RemoveFromClassList(FirstMatchClass);
+                firstMatch = null;
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    // GroupChoices 的首项是占位符。实际组名可以与它相同，不能按名称排除。
+                    var (row, name) = rows[i];
+                    bool matches = query.Length == 0 || (i > 0 && name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0);
+                    // 原生键盘导航按可用性跳过候选项，仅隐藏仍会选到筛选外的分组。
+                    row.SetEnabled(matches);
+                    row.style.display = matches ? DisplayStyle.Flex : DisplayStyle.None;
+                    if (matches && query.Length > 0)
+                    {
+                        firstMatch ??= row;
+                    }
+                }
+                if (ResourceWorkbenchFocus.IsInside(search, search.focusController?.focusedElement as VisualElement))
+                {
+                    firstMatch?.AddToClassList(FirstMatchClass);
+                }
+                empty.style.display = query.Length == 0 || firstMatch != null ? DisplayStyle.None : DisplayStyle.Flex;
+                scroll.scrollOffset = Vector2.zero;
+            });
+            search.RegisterCallback<KeyDownEvent>(evt => NavigateGroupSearch(evt, content,
+                hasMatch: firstMatch != null, isEmpty: string.IsNullOrWhiteSpace(search.value)), TrickleDown.TrickleDown);
+            return search;
+        }
+
+        private static void NavigateGroupSearch(KeyDownEvent evt, VisualElement content, bool hasMatch, bool isEmpty)
+        {
+            bool submit = evt.keyCode is KeyCode.Return or KeyCode.KeypadEnter;
+            if ((!submit && evt.keyCode is not (KeyCode.UpArrow or KeyCode.DownArrow or KeyCode.Escape)) ||
+                ResourceWorkbenchFocus.IsComposingText())
+            {
+                return;
+            }
+            evt.StopImmediatePropagation();
+#if !UNITY_6000_0_OR_NEWER
+            evt.PreventDefault();
+#endif
+            evt.imguiEvent?.Use();
+            if (evt.keyCode == KeyCode.Escape)
+            {
+                using var cancel = NavigationCancelEvent.GetPooled();
+                cancel.target = content;
+                content.SendEvent(cancel);
+                return;
+            }
+            // 清空搜索后仍可手动导航，但回车不能把目标组重置成占位符。
+            if (!hasMatch && (submit || !isEmpty))
+            {
+                return;
+            }
+            // 交给原生菜单定位首尾可见项，保留其滚动、提交和焦点归还行为。
+            content.Focus();
+            var key = evt.keyCode == KeyCode.UpArrow ? KeyCode.End : KeyCode.Home;
+            using var move = KeyDownEvent.GetPooled('\0', key, EventModifiers.None);
+            move.target = content;
+            content.SendEvent(move);
+            if (submit)
+            {
+                using var choose = NavigationSubmitEvent.GetPooled();
+                choose.target = content;
+                content.SendEvent(choose);
+            }
         }
 
         internal void AddSeparator()
@@ -224,10 +392,10 @@ namespace YLFramework.Editor.Resource
             scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             float panelWidth = anchor.panel.visualTree.layout.width;
             var trigger = placement ?? anchor;
-            var bounds = trigger.worldBound;
-            bool isAnchored = !pointerPosition.HasValue;
-            float minimum = isAnchored ? Mathf.Max(MinimumWidth, bounds.width) : MinimumWidth;
-            popup.style.minWidth = Mathf.Min(minimum, panelWidth);
+            // 右键菜单以点击位置选边，不能把整个表格的宽高当作锚点。
+            Rect? pointerBounds = pointerPosition is Vector2 point ? new Rect(point, Vector2.zero) : null;
+            var origin = pointerBounds ?? trigger.worldBound;
+            popup.style.minWidth = Mathf.Min(Mathf.Max(MinimumWidth, origin.width), panelWidth);
             ResourceWorkbenchInteraction.BindPopup(popup, anchor);
             // 原生菜单在释放指针时提交当前候选项，不区分鼠标按钮。
             popup.RegisterCallback<PointerDownEvent>(evt => IgnoreSecondaryButton(evt, evt.button),
@@ -244,7 +412,6 @@ namespace YLFramework.Editor.Resource
                 }
             });
 
-            var origin = pointerPosition is Vector2 point ? new Rect(point, Vector2.zero) : bounds;
 #if UNITY_6000_3_OR_NEWER
             _menu.DropDown(origin, anchor, DropdownMenuSizeMode.Content);
 #elif UNITY_2023_1_OR_NEWER
@@ -270,10 +437,7 @@ namespace YLFramework.Editor.Resource
 
             // Unity 6 在 DropDown 内部清空 maxWidth，弹出后恢复当前面板的宽度限制。
             popup.style.maxWidth = panelWidth;
-            if (isAnchored)
-            {
-                AnchorPopup(popup, scroll, trigger, placement != null);
-            }
+            AnchorPopup(popup, scroll, trigger, pointerBounds, matchWidth: placement != null);
             anchor.AddToClassList(openClass);
             if (!ResourceWorkbenchInteraction.IsKeyboard(anchor))
             {
@@ -282,7 +446,7 @@ namespace YLFramework.Editor.Resource
         }
 
         private static void AnchorPopup(VisualElement popup, ScrollView scroll, VisualElement trigger,
-            bool matchWidth)
+            Rect? pointerBounds, bool matchWidth)
         {
             // 两版原生菜单都会在测量后重新限制位置。以弹层父级为坐标系，按完整内容高度选边，
             // 两侧都放不下时只占较宽的一侧，交给菜单自带的 ScrollView 滚动。
@@ -292,6 +456,7 @@ namespace YLFramework.Editor.Resource
                 dialog = dialog.hierarchy.parent;
             }
             var content = scroll.contentContainer;
+            var search = scroll.Q(className: "yl-group-search");
             popup.RegisterCallback<GeometryChangedEvent>(OnLayout);
             scroll.contentViewport.RegisterCallback<GeometryChangedEvent>(OnLayout);
             content.RegisterCallback<GeometryChangedEvent>(OnLayout);
@@ -323,7 +488,7 @@ namespace YLFramework.Editor.Resource
                     return;
                 }
                 var panel = overlay.WorldToLocal(trigger.panel.visualTree.worldBound);
-                var bounds = overlay.WorldToLocal(trigger.worldBound);
+                var bounds = overlay.WorldToLocal(pointerBounds ?? trigger.worldBound);
                 float width = Mathf.Min(Mathf.Max(MinimumWidth, bounds.width), panel.width);
                 popup.style.minWidth = width;
                 if (matchWidth)
@@ -336,8 +501,13 @@ namespace YLFramework.Editor.Resource
                 }
                 float above = Mathf.Clamp(bounds.yMin - panel.yMin, 0, panel.height);
                 float below = Mathf.Clamp(panel.yMax - bounds.yMax, 0, panel.height);
-                float desiredHeight = MeasureMenuHeight(popup, content);
-                bool flip = desiredHeight > below && above > below;
+                float desiredHeight = MeasureMenuHeight(popup, content) + (search?.layout.height ?? 0);
+                // 搜索时结果数会变化。搜索框始终贴着触发字段，避免输入过程中弹层上下跳动。
+                bool flip = (search != null || desiredHeight > below) && above > below;
+                if (search != null)
+                {
+                    scroll.style.flexDirection = flip ? FlexDirection.ColumnReverse : FlexDirection.Column;
+                }
                 float available = flip ? above : below;
                 bool needsScroll = desiredHeight > available;
                 var visibility = needsScroll ? ScrollerVisibility.Auto : ScrollerVisibility.Hidden;

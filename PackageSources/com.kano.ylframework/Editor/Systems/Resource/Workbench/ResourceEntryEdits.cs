@@ -21,6 +21,7 @@ namespace YLFramework.Editor.Resource
     internal static partial class ResourceEntryEdits
     {
         private const string UndoName = "编辑资源条目";
+        private const string StalePreviewMessage = "预览结果已变化，请核对更新后的预览再确认。";
         private const string UndoOwnerKey = "YLFramework.Resource.EntryEdit.Undo.";
         private static bool _isCommitting;
         private static readonly HashSet<string> _editorExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -42,7 +43,19 @@ namespace YLFramework.Editor.Resource
             {
                 get; set;
             }
+            internal bool PreviewPacking
+            {
+                get; set;
+            }
+            internal bool SkipRegistered
+            {
+                get; set;
+            }
             internal bool UseFilenameForNewEntries
+            {
+                get; set;
+            }
+            internal string NewAddressPrefix
             {
                 get; set;
             }
@@ -106,14 +119,24 @@ namespace YLFramework.Editor.Resource
 
         internal sealed class Preview
         {
+            private static readonly IReadOnlyDictionary<string, KeyConflict> NoConflicts =
+                new Dictionary<string, KeyConflict>(StringComparer.Ordinal);
             private readonly Dictionary<AddressableAssetGroup, string> _groupNames;
+            private readonly HashSet<string> _conflictGuids;
+            private readonly Dictionary<string, (string Message, bool InvalidAddress)> _rowErrors;
 
-            internal Preview(List<Row> rows, List<string> errors, string newLabel, bool isStale = false)
+            internal Preview(List<Row> rows, List<string> errors, string newLabel, bool isStale = false,
+                PackingPreview packing = null, ConflictIndex conflicts = null,
+                Dictionary<string, (string Message, bool InvalidAddress)> rowErrors = null)
             {
                 Rows = rows;
                 Errors = errors;
                 NewLabel = newLabel;
                 IsStale = isStale;
+                Packing = packing;
+                Conflicts = conflicts?.ByError ?? NoConflicts;
+                _conflictGuids = conflicts?.Guids;
+                _rowErrors = rowErrors;
                 _groupNames = rows.Where(row => row.OldGroup != row.NewGroup)
                     .SelectMany(row => new[] { row.OldGroup, row.NewGroup }).Where(group => group).Distinct()
                     .ToDictionary(group => group, group => ResourceAddressablesAuthoring.ReadGroupIdentity(group).Name);
@@ -127,11 +150,23 @@ namespace YLFramework.Editor.Resource
             {
                 get;
             }
+            internal IReadOnlyDictionary<string, KeyConflict> Conflicts
+            {
+                get;
+            }
+            internal bool IsInConflict(string guid) => _conflictGuids?.Contains(guid) == true;
+            internal (string Message, bool InvalidAddress) RowError(string guid) =>
+                _rowErrors != null && _rowErrors.TryGetValue(guid, out var error) ? error : default;
+
             internal string NewLabel
             {
                 get;
             }
             internal bool IsStale
+            {
+                get;
+            }
+            internal PackingPreview Packing
             {
                 get;
             }
@@ -143,6 +178,7 @@ namespace YLFramework.Editor.Resource
             internal bool Matches(Preview current)
             {
                 if (NewLabel != current.NewLabel || Rows.Count != current.Rows.Count ||
+                    (Packing == null ? current.Packing != null : !Packing.Matches(current.Packing)) ||
                     _groupNames.Count != current._groupNames.Count ||
                     _groupNames.Any(pair => !current._groupNames.TryGetValue(pair.Key, out var name) || name != pair.Value))
                 {
@@ -244,30 +280,36 @@ namespace YLFramework.Editor.Resource
                 }
 
                 bool isStale = false;
+                Dictionary<string, (string Message, bool InvalidAddress)> rowErrors = null;
+                var settingsFolder = ReadDefaultSettingsFolder();
                 foreach (var captured in _selection)
                 {
                     var current = catalog.Get(captured.Guid);
                     if (!captured.Matches(current))
                     {
                         isStale = true;
-                        errors.Add($"条目“{captured.DisplayPath}”已变化，请核对更新后的预览。");
+                        AddRowError(captured.Guid, $"条目“{captured.DisplayPath}”已变化，请核对更新后的预览。");
+                        continue;
+                    }
+                    if (edit.SkipRegistered && (current.Group || current.ImplicitSource != null))
+                    {
                         continue;
                     }
                     if (current.ImplicitSource != null)
                     {
-                        errors.Add($"“{current.DisplayPath}”继承自文件夹“{current.ImplicitSource}”，请编辑文件夹条目。");
+                        AddRowError(current.Guid, $"“{current.DisplayPath}”继承自文件夹“{current.ImplicitSource}”，请编辑文件夹条目。");
                         continue;
                     }
                     if (current.Group && (!CanWrite(current.Group) || current.ReadOnly))
                     {
-                        errors.Add($"条目“{current.DisplayPath}”或所属分组为只读。");
+                        AddRowError(current.Guid, $"条目“{current.DisplayPath}”或所属分组为只读。");
                         continue;
                     }
                     if (edit.Remove)
                     {
                         if (!current.Group)
                         {
-                            errors.Add($"“{current.DisplayPath}”没有显式条目可移除。");
+                            AddRowError(current.Guid, $"“{current.DisplayPath}”没有显式条目可移除。");
                             continue;
                         }
                         rows.Add(new Row(current, null));
@@ -276,18 +318,18 @@ namespace YLFramework.Editor.Resource
 
                     if (edit.RequiresExistingEntry && !current.Group)
                     {
-                        errors.Add($"“{current.DisplayPath}”没有可编辑的显式条目。");
+                        AddRowError(current.Guid, $"“{current.DisplayPath}”没有可编辑的显式条目。");
                         continue;
                     }
                     var group = edit.TargetGroup ?? current.Group;
                     if (!group)
                     {
-                        errors.Add($"请为“{current.DisplayPath}”选择目标分组。");
+                        AddRowError(current.Guid, $"请为“{current.DisplayPath}”选择目标分组。");
                         continue;
                     }
-                    if (string.IsNullOrEmpty(current.Path) || (!current.Group && !CanRegister(current.Path)))
+                    if (string.IsNullOrEmpty(current.Path) || (!current.Group && !CanRegister(current.Path, null, settingsFolder)))
                     {
-                        errors.Add($"“{current.DisplayPath}”无法登记为可编辑的资源条目。");
+                        AddRowError(current.Guid, $"“{current.DisplayPath}”无法登记为可编辑的资源条目。");
                         continue;
                     }
                     var address = current.Group ? current.Address : current.Path;
@@ -299,9 +341,14 @@ namespace YLFramework.Editor.Resource
                     {
                         address = FilenameAddress(current.Path, current.IsFolder, edit.KeepExtension);
                     }
+                    if (!current.Group && !string.IsNullOrEmpty(edit.NewAddressPrefix))
+                    {
+                        address = edit.NewAddressPrefix + address;
+                    }
                     if (address != current.Address && !IsKey(address))
                     {
-                        errors.Add($"“{current.DisplayPath}”的新地址不能为空，也不能包含控制字符或成对的方括号。");
+                        AddRowError(current.Guid, $"“{current.DisplayPath}”的新地址不能为空，也不能包含控制字符或成对的方括号。",
+                            invalidAddress: true);
                     }
                     var labels = new HashSet<string>(current.Labels, StringComparer.Ordinal);
                     labels.ExceptWith(removes);
@@ -309,7 +356,7 @@ namespace YLFramework.Editor.Resource
 #if YL_ADDRESSABLES_5
                     if (adds.Count != 0 && FindEquivalentLabels(labels) is { } conflict)
                     {
-                        errors.Add($"“{current.DisplayPath}”上的标签“{conflict.First}”和“{conflict.Second}”" +
+                        AddRowError(current.Guid, $"“{current.DisplayPath}”上的标签“{conflict.First}”和“{conflict.Second}”" +
                             "在当前 Addressables 版本中不能同时分配给同一个条目。");
                     }
 #endif
@@ -324,10 +371,12 @@ namespace YLFramework.Editor.Resource
                     if (row.Before.HomeFolderGuid != null || linkedFolders.Contains(row.Guid))
                     {
                         // SDK 的移动、移除、改地址及改标签可能隐式重写其他组中的文件夹成员。
-                        errors.Add($"“{row.Path}”涉及跨分组文件夹成员，请在官方 Groups 中管理该关系。");
+                        AddRowError(row.Guid, $"“{row.Path}”涉及跨分组文件夹成员，请在官方 Groups 中管理该关系。");
                     }
                 }
 #endif
+                PackingPreview packing = null;
+                ConflictIndex conflicts = null;
                 if (errors.Count == 0 && (newLabel != null || rows.Any(row => row.Changed)))
                 {
                     // 先在副本中应用整批变动再检查发布键，允许两个条目交换地址而不被中间状态误判。
@@ -343,9 +392,26 @@ namespace YLFramework.Editor.Resource
                             future[row.Guid] = row.After;
                         }
                     }
-                    CheckNewConflicts(_settings, catalog.Entries, future, registeredLabels, finalLabels, errors);
+                    if (edit.PreviewPacking && edit.TargetGroup)
+                    {
+                        packing = new PackingPreview(edit.TargetGroup, rows);
+                    }
+                    conflicts = CheckNewConflicts(_settings, catalog.Entries, future, registeredLabels, finalLabels, errors,
+                        packing: packing);
+                    if (errors.Count == 0)
+                    {
+                        packing?.Describe(catalog.Entries, future, rows, _selection.Length - rows.Count);
+                    }
                 }
-                return new Preview(rows, errors, newLabel, isStale);
+                return new Preview(rows, errors, newLabel, isStale, errors.Count == 0 ? packing : null, conflicts, rowErrors);
+
+                void AddRowError(string guid, string error, bool invalidAddress = false)
+                {
+                    // 不合格的来源可能没有预览行。保留第一条原因供定位，全部问题仍按原顺序阻断提交。
+                    errors.Add(error);
+                    rowErrors ??= new Dictionary<string, (string, bool)>(StringComparer.Ordinal);
+                    rowErrors.TryAdd(guid, (error, invalidAddress));
+                }
 
                 bool CanWrite(AddressableAssetGroup group)
                 {
@@ -378,11 +444,14 @@ namespace YLFramework.Editor.Resource
                 var preview = Preview(edit);
                 if (preview.Errors.Count != 0)
                 {
-                    throw new InvalidOperationException(string.Join("\n", preview.Errors));
+                    // 先前可提交的预览已失效。详情由表单刷新后统一列出，避免在错误横幅重复拼接。
+                    throw new InvalidOperationException(confirmed?.Errors.Count == 0
+                        ? StalePreviewMessage : string.Join("\n", preview.Errors));
                 }
                 if (confirmed != null && !confirmed.Matches(preview))
                 {
-                    throw new InvalidOperationException("预览结果已变化，请核对更新后的预览再确认。");
+                    throw new InvalidOperationException(confirmed.Packing == null ? StalePreviewMessage :
+                        "条目、分组策略、路径或打包成员已变化，请核对更新后的预览再确认。");
                 }
                 var changed = preview.Rows.Where(row => row.Changed).ToArray();
                 if (changed.Length == 0 && preview.NewLabel == null)
@@ -786,17 +855,15 @@ namespace YLFramework.Editor.Resource
         private static bool IsKey(string value) => !string.IsNullOrWhiteSpace(value) &&
             !(value.Contains("[") && value.Contains("]")) && !value.Any(char.IsControl);
 
-        private static bool IsWritableGroup(AddressableAssetSettings settings, AddressableAssetGroup group)
+        internal static bool IsWritableGroup(AddressableAssetSettings settings, AddressableAssetGroup group)
         {
-            if (!group || !settings.groups.Contains(group) || group.ReadOnly ||
+            if (!group || !settings.groups.Contains(group) || group.ReadOnly || (group.hideFlags & HideFlags.NotEditable) != 0 ||
                 (EditorUtility.IsPersistent(group) && !AssetDatabase.IsOpenForEdit(group)))
             {
                 return false;
             }
 
-            // Group.Settings 在缺少引用时会读取官方默认设置并补写内存字段。
-            using var serialized = new SerializedObject(group);
-            return serialized.FindProperty("m_Settings")?.objectReferenceValue == settings;
+            return ResourceGroupPolicyEdits.ReadGroupSettings(group) == settings;
         }
 
         internal static bool TryGetRegistrationSource(Object source, out string guid, out string skipped, out Object mainAsset)
@@ -834,17 +901,20 @@ namespace YLFramework.Editor.Resource
             return true;
         }
 
-        private static string FilenameAddress(string path, bool isFolder, bool keepExtension) =>
+        internal static string FilenameAddress(string path, bool isFolder, bool keepExtension) =>
             isFolder || keepExtension ? Path.GetFileName(path) : Path.GetFileNameWithoutExtension(path);
 
-        private static bool CanRegister(string path, Type assetType = null)
+        private static bool CanRegister(string path, Type assetType = null) =>
+            CanRegister(path, assetType, ReadDefaultSettingsFolder());
+
+        internal static bool CanRegister(string path, Type assetType, string settingsFolder)
         {
             if (!path.StartsWith("Assets/", StringComparison.Ordinal) || IsEditorPath(path) ||
                 HasSegment(path, "Resources") || HasSegment(path, "StreamingAssets"))
             {
                 return false;
             }
-            if (IsInFolder(path, ReadDefaultSettingsFolder()))
+            if (IsInFolder(path, settingsFolder))
             {
                 return false;
             }

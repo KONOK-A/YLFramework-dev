@@ -27,15 +27,44 @@
 | 目标 | 普通交付 | 签名会话 |
 | --- | --- | --- |
 | 查询当前版本下载量 | `resources.GetDownloadSizeAsync(keys)` 按当前 Catalog 估算 | 同一入口按签名依赖与已验证文件估算 |
-| 准备当前版本的依赖 | `resources.DownloadDependenciesAsync(keys)` 按官方 Union 下载依赖，不持有业务资产 | `updates.PrepareActiveAsync(routes)` 按制品路由下载并验证当前清单中的制品及依赖 |
+| 按地址或 Label 准备当前依赖 | `resources.PrepareDependenciesAsync(keys)` 检查每个键后下载依赖并集 | 同一入口将业务键映射到当前签名清单，下载、验证并登记对应制品及依赖 |
+| 显式使用底层入口 | `resources.DownloadDependenciesAsync(keys)` 沿用官方 Union 语义 | `updates.PrepareActiveAsync(routes)` 接受制品路由 |
 | 检查更新 | `resources.CheckForCatalogUpdatesAsync()` 交付只读 Catalog ID 快照，读取远端 hash 失败时报告错误 | `updates.CheckAsync()` 返回版本检查结果。调用普通 Catalog 检查会以 `ResourceError.Unsupported` 失败 |
 | 使用新版本 | 在[启动更新窗口](#启动更新窗口)调用 `resources.ApplyCatalogUpdatesAsync(catalogIds)` | 将 `Available` 的检查结果交给 `updates.PrepareAsync(candidate)`，下次冷启动选版。当前会话继续使用原 Catalog |
 
-签名会话中的 `DownloadDependenciesAsync(keys)` 会先检查对应制品是否已经验证并落盘。缺少已验证文件时会以 `ResourceError.SourceUnavailable` 失败。应先调用 `PrepareActiveAsync(routes)`，不能把业务键或 Label 当作制品路由传入。
+签名会话中的 `DownloadDependenciesAsync(keys)` 会先检查对应制品是否已经验证并落盘。缺少已验证文件时会以 `ResourceError.SourceUnavailable` 失败。可先按业务键调用 `PrepareDependenciesAsync(keys)`，或将清单中的制品路由交给 `PrepareActiveAsync(routes)`。两种输入不能混用。
 
 普通交付中，下载量不代表内存峰值或未来版本的下载量。检查更新不会激活新目录、清缓存或回滚。Apply 在已登记版本变化时返回 `true`，无变化时返回 `false`，对自定义 Locator 只判断是否替换。它不校验内容字节，也不保证应用版本整体切换成功。
 
-`ResourceSystem` 在调用时固定传入的键或 Catalog ID，空输入不能表示“全部”。取消只结束调用者等待，已经开始的官方工作继续排空。Catalog 控制操作串行，待操作完成、独立引用归还及完成回调栈退出后才启动下一轮。
+`ResourceSystem` 在调用时固定传入的键或 Catalog ID，空输入不能表示“全部”。取消时，已经开始的官方工作继续排空。Catalog 控制操作串行，待操作完成、独立引用归还及完成回调栈退出后才启动下一轮。
+
+## 按业务键准备当前内容
+
+给第二章资源发布标签 `Chapter_02`，其中一份 TextAsset 的唯一地址为 `story/02/intro`。在应用已启动的资源服务上，先按标签准备，再按地址加载。传入多个键时每个都要能定位，缺失键报告 `AddressNotFound`，不会把部分命中交付为整批成功。预下载与读取分别取得结果，准备本身不持有业务资产。
+
+**方法片段** 在主线程的 `async` 方法中使用。已导入 `YLFramework.Resource` 和 `UnityEngine`，`resources` 来自启动成功的 `ResourceStartup`，`cancellation` 为调用方持有的 `CancellationToken`。
+
+```csharp
+var keys = new[] { "Chapter_02" };
+long estimate = await resources.GetDownloadSizeAsync(keys, cancellation);
+Debug.Log($"预计下载 {estimate} B");
+await resources.PrepareDependenciesAsync(keys, cancellation);
+using var intro = await resources.AcquireAssetAsync<TextAsset>("story/02/intro", cancellation);
+Debug.Log(intro.Asset.text);
+```
+
+估算以调用时的目录和已验证内容为准，签名估算不扣已有断点。即使估算为零也要执行准备，同一物理文件可能由多个逻辑路由共享。准备成功不会关闭普通交付的启动更新窗口。应用应先选定 Catalog，再准备并使用相同版本。
+
+### 观察进度与取消
+
+保留 [ResourcePreparationRequest](../../../Runtime/Systems/Resource/Updates/ResourcePreparationRequest.cs)，从主线程读取 `DownloadProgress`。这是服务最近采集的[只读快照](../../../Runtime/Systems/Resource/Updates/ResourceDownloadProgress.cs)。读取快照不会再次查询 Provider。原有 `Progress` 表示操作进度，显示网络传输比例时使用 `DownloadProgress.Percent`。
+
+- `TotalBytes` 和 `DownloadedBytes` 用字节表示，未知为 `null`。普通交付取自官方 Provider。官方统计是各个 Provider 报告的合计，零总量可能表示命中缓存或尚未提供统计。总量不足以覆盖已收量时仅显示已收量，负数视为未知。缺报数据的子项如果未造成可识别的矛盾，合计也可能低估。并发请求可能观察同一传输，不能相加当成总流量。
+- 普通交付在官方操作开始时采样，自动快照在途约每 0.1 秒更新一次，操作成功后在归还句柄前再采样。直接读取操作进度 `Progress` 可能额外查询 Provider。自动采样发生异常时仅记录一次警告，该请求停止采样，字节数和比例恢复为未知，`Progress` 保留最后读数，成功时仍为 1。下载继续，真实的下载或归还错误仍会报告。
+- 签名准备按缺失文件去重，计入本次接收的正文，排除已有断点和磁盘预留。服务端要求重新完整下载时会修正总量。全部命中且验证成功时，两项字节数均为零。
+- `Percent` 为 0～1 或 `null`。阶段依次可能出现 `Preparing`、`Downloading` 和 `Verifying`。短操作可以跳过中间显示。字节达到 100% 仍可能校验失败，只有准备成功才是 `Completed`。依赖就绪后仍需处理解密、类型和业务加载错误。
+- `Cancel()`、等待期间 `Dispose()` 或外部取消会结束本请求。官方传输仍可服务其他调用方，签名准备会请求中止本轮工作，已验证文件继续保留。停止时统一等待真实工作收尾。失败、取消或会话失效时进度冻结。签名写入者忙时可能收到 `Busy`，待上次工作收尾后再手动重试。
+- `await` 自动领取并关闭请求，取消时抛出 `OperationCanceledException`。协程用 `using` 持有请求，等待 `IsDone` 后先检查 `Status`。成功时调用一次 `TakeResult()`。取消但尚未释放的请求调用 `TakeResult()` 会抛出 `ResourceException`，其 `Kind` 为 `Canceled`。已释放的请求不能再领取。完整的进度、速度和重试接入见[资源准备样例](Authoring.md#可选的资源准备示例)。
 
 ## 启动更新窗口
 
@@ -105,7 +134,7 @@ var content = updates.ReadState();
 | 检查并准备 | `CheckAsync()` 返回 `Available`、`NoUpdate` 或 `Rejected`。将 `Available` 结果交给 `PrepareAsync(candidate)`。准备验证必需制品并排定下次启动，本会话继续使用原资源。 |
 | 冷启动选版 | `StartAsync()` 验证选中版本的本地制品、Catalog 和 Provider，完成原子提交后开放业务。应用用 `LastStartup` 区分激活、回退与正常启动。 |
 | 处理未完成的尝试 | 提交前强退后，下一次启动服务原版。需要再试时调用 `RetryPreparedAsync()`，再重启。缺少或错误的内容钥会保住原版，补对新钥后可在下一次启动重验。 |
-| 补齐可选章节 | 用 `GetDownloadSizeAsync(keys)` 查询指定业务键所需的远端字节。将已选清单中的制品路由交给 `PrepareActiveAsync(routes)` 下载并验证依赖。进程继续使用启动时选定的清单，可选文件缺失时仍可使用已就绪的章节。 |
+| 补齐可选章节 | 用 `GetDownloadSizeAsync(keys)` 查询指定业务键所需的远端字节。用 `resources.PrepareDependenciesAsync(keys)` 准备依赖，已知制品路由时也可用 `updates.PrepareActiveAsync(routes)`。进程继续使用启动时选定的清单，可选文件缺失时仍可使用已就绪的章节。 |
 | 显式回滚 | `RequestRollbackAsync()` 返回是否已排定上一版；在下次冷启动读取 `LastStartup`。成功会消耗上一版指针，最高成功序号和摘要继续保留。回滚被拒绝后需重新显式请求。 |
 | 清理 | `CleanupAsync()` 清理本方可核对的无引用制品，保留当前版、上一版和仍待验证的候选。 |
 

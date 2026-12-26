@@ -35,6 +35,10 @@ namespace YLFramework.Acceptance
         public const string SceneKey = "acceptance/scene";
         public const string BootSceneName = "Player";
         public const string CachedKey = "acceptance/cached";
+        public const string PreparedKey = "acceptance/prepared";
+        public const string LoginKey = "acceptance/union/login";
+        public const string ShopKey = "acceptance/union/shop";
+        public const string ShopLabel = "acceptance-shop-label";
         public const string ParallelKey = "acceptance/parallel";
         public const string BatchLabel = "acceptance-performance-texts";
         public const string SuppressedAddress = "acceptance/published/guid-only";
@@ -74,6 +78,10 @@ namespace YLFramework.Acceptance
             public int pid, round, pointerBits, leaseCount, scopeCount, requestCount, pendingWorkCount, drainingHandleCount;
             public int sceneUnloadEventFrame = -1, sceneCloseFrame = -1;
             public long downloadBytesBefore, downloadBytesAfter;
+            public string[] unionBundles;
+            public long unionBytes;
+            public bool shopRetainedSharedMesh;
+            public bool sharedScopesDrained;
             public bool isEditor, isBatchMode, cacheBefore, cacheAfter;
             public string buildFlavor;
             public string publishedSourceSha256;
@@ -431,23 +439,7 @@ namespace YLFramework.Acceptance
                 try
                 {
                     yield return WaitHandle(locations);
-                    Require(locations.Result.Count == 1, "The cached fixture must resolve one exact official location.");
-                    var pending = new Stack<IResourceLocation>(locations.Result);
-                    var visited = new HashSet<IResourceLocation>();
-                    while (pending.Count != 0)
-                    {
-                        var location = pending.Pop();
-                        if (!visited.Add(location)) continue;
-                        if (location.Data is AssetBundleRequestOptions options && location.InternalId.StartsWith(RemotePrefix, StringComparison.Ordinal))
-                        {
-                            Require(bundle == null, "The cache probe must have exactly one remote bundle.");
-                            bundle = options;
-                        }
-                        if (location.Dependencies != null)
-                            foreach (var dependency in location.Dependencies) pending.Push(dependency);
-                    }
-                    Require(bundle != null && !string.IsNullOrEmpty(bundle.Hash) && !string.IsNullOrEmpty(bundle.BundleName),
-                        "The official remote bundle has no cache version identity.");
+                    bundle = FindRemoteBundles(locations.Result).Values.Single();
                 }
                 finally { Addressables.Release(locations); }
                 var version = new CachedAssetBundle(bundle.BundleName, Hash128.Parse(bundle.Hash));
@@ -470,6 +462,11 @@ namespace YLFramework.Acceptance
                 try { yield return WaitHandle(size); _report.downloadBytesAfter = size.Result; }
                 finally { Addressables.Release(size); }
                 Require(_report.cacheAfter && _report.downloadBytesAfter == 0, "The official version was not cached after loading.");
+                if (!_build.scopeCloseBenchmark)
+                {
+                    yield return VerifyPreparedRemoteAsset(a);
+                    yield return VerifySharedPreparation();
+                }
                 _checks.Add("OfficialCache");
 
                 using var closeScope = a.CloseAsync();
@@ -499,6 +496,202 @@ namespace YLFramework.Acceptance
                 _checks.Add("FinalOwnershipZero");
             }
             finally { Addressables.InternalIdTransformFunc = previousTransform; }
+        }
+
+        private static Dictionary<string, AssetBundleRequestOptions> FindRemoteBundles(
+            IList<IResourceLocation> locations)
+        {
+            Require(locations.Count == 1, "The cached fixture must resolve one exact official location.");
+            var pending = new Stack<IResourceLocation>(locations);
+            var visited = new HashSet<IResourceLocation>();
+            var bundles = new Dictionary<string, AssetBundleRequestOptions>(StringComparer.Ordinal);
+            while (pending.Count != 0)
+            {
+                var location = pending.Pop();
+                if (!visited.Add(location))
+                {
+                    continue;
+                }
+                if (location.Data is AssetBundleRequestOptions options &&
+                    location.InternalId.StartsWith(RemotePrefix, StringComparison.Ordinal))
+                {
+                    Require(!string.IsNullOrEmpty(options.Hash) && !string.IsNullOrEmpty(options.BundleName),
+                        "The official remote bundle has no cache version identity.");
+                    bundles.Add(location.InternalId.Substring(RemotePrefix.Length), options);
+                }
+                if (location.Dependencies != null)
+                {
+                    foreach (var dependency in location.Dependencies)
+                    {
+                        pending.Push(dependency);
+                    }
+                }
+            }
+            return bundles;
+        }
+
+        private IEnumerator VerifyPreparedRemoteAsset(ResourceScope scope)
+        {
+            AssetBundleRequestOptions bundle;
+            var locations = Addressables.LoadResourceLocationsAsync(PreparedKey, typeof(TextAsset));
+            try
+            {
+                yield return WaitHandle(locations);
+                bundle = FindRemoteBundles(locations.Result).Values.Single();
+            }
+            finally
+            {
+                Addressables.Release(locations);
+            }
+            var version = new CachedAssetBundle(bundle.BundleName, Hash128.Parse(bundle.Hash));
+            Require(bundle.BundleName != _report.cachedBundleName && version.hash.ToString() != _report.cachedBundleHash,
+                "Direct and prepared assets must occupy independent remote Bundles.");
+            Require(Caching.IsVersionCached(version) == (_report.round == 2),
+                "Loading the direct asset affected the independent preparation fixture.");
+            long expectedBytes;
+            var before = Addressables.GetDownloadSizeAsync(PreparedKey);
+            try
+            {
+                yield return WaitHandle(before);
+                expectedBytes = before.Result;
+                Require(_report.round == 1 ? expectedBytes > 0 : expectedBytes == 0,
+                    "The preparation fixture did not start cold and restart warm.");
+            }
+            finally
+            {
+                Addressables.Release(before);
+            }
+
+            var leases = _system.GetDiagnostics().LeaseCount;
+            var keys = new[] { PreparedKey, PreparedKey };
+            using (var request = _system.PrepareDependenciesAsync(keys))
+            {
+                yield return Wait(request);
+                Require(request.TakeResult(), "The remote dependencies were not prepared.");
+                var progress = request.DownloadProgress;
+                Debug.Log($"[YLResource.Prepare] round={_report.round}, expected={expectedBytes}, " +
+                    $"received={progress.DownloadedBytes?.ToString() ?? "unknown"}, " +
+                    $"total={progress.TotalBytes?.ToString() ?? "unknown"}");
+                Require(progress.Stage == ResourcePreparationStage.Completed,
+                    "The completed preparation did not publish its final stage.");
+                if (expectedBytes > 0)
+                {
+                    Require(progress.TotalBytes == expectedBytes && progress.DownloadedBytes == expectedBytes &&
+                        progress.Percent == 1f, "Cold preparation did not report the expected unique Bundle bytes.");
+                }
+                else
+                {
+                    // 官方缓存命中时没有传输量，可能无法区分未提供统计和零字节。
+                    Require(progress.TotalBytes.GetValueOrDefault() == 0 &&
+                        progress.DownloadedBytes.GetValueOrDefault() == 0,
+                        "Warm preparation reported a new transfer.");
+                }
+            }
+
+            // 在读取业务资产之前检查缓存，防止后续加载补齐文件而掩盖预下载失败。
+            using var size = _system.GetDownloadSizeAsync(keys);
+            yield return Wait(size);
+            Require(size.TakeResult() == 0 && Caching.IsVersionCached(version) &&
+                _system.GetDiagnostics().LeaseCount == leases,
+                "Preparation must cache the remote Bundle without taking an asset lease.");
+            using var reading = scope.LoadAssetAsync<TextAsset>(PreparedKey);
+            yield return Wait(reading);
+            Require(reading.TakeResult().text == "prepared:" + _build.buildToken,
+                "The prepared remote Bundle did not supply the expected content.");
+        }
+
+        private IEnumerator VerifySharedPreparation()
+        {
+            var keys = new[] { LoginKey, ShopLabel, LoginKey };
+            bool cold = _report.round == 1;
+            var bundles = new Dictionary<string, AssetBundleRequestOptions>(StringComparer.Ordinal);
+            foreach (var key in keys.Distinct(StringComparer.Ordinal))
+            {
+                Dictionary<string, AssetBundleRequestOptions> branch;
+                var locations = Addressables.LoadResourceLocationsAsync(key, typeof(GameObject));
+                try
+                {
+                    yield return WaitHandle(locations);
+                    branch = FindRemoteBundles(locations.Result);
+                }
+                finally
+                {
+                    Addressables.Release(locations);
+                }
+                Require(branch.Count == 2, "Each prefab must depend on its own Bundle and one shared Bundle.");
+                foreach (var pair in branch)
+                {
+                    bundles[pair.Key] = pair.Value;
+                }
+                using var estimate = _system.GetDownloadSizeAsync(new[] { key });
+                yield return Wait(estimate);
+                Require(estimate.TakeResult() == (cold ? branch.Values.Sum(item => item.BundleSize) : 0),
+                    "The size of one preparation key does not match its remote dependencies: " + key);
+            }
+            Require(bundles.Count == 3 && bundles.Values.All(item => item.BundleSize > 0) &&
+                bundles.Values.Select(item => item.BundleName).Distinct(StringComparer.Ordinal).Count() == 3,
+                "The two cold keys must share exactly one of three distinct remote Bundles.");
+            var versions = bundles.Values.Select(item =>
+                new CachedAssetBundle(item.BundleName, Hash128.Parse(item.Hash))).ToArray();
+            Require(versions.All(version => Caching.IsVersionCached(version) != cold),
+                "The shared dependency fixture did not start cold and restart warm.");
+            long expected = cold ? bundles.Values.Sum(item => item.BundleSize) : 0;
+            using var before = _system.GetDownloadSizeAsync(keys);
+            yield return Wait(before);
+            Require(before.TakeResult() == expected, "The mixed-key estimate must count the shared Bundle once.");
+
+            int leases = _system.GetDiagnostics().LeaseCount;
+            using var preparation = _system.PrepareDependenciesAsync(keys);
+            yield return Wait(preparation);
+            Require(preparation.TakeResult(), "Preparing the mixed address and label failed.");
+            var progress = preparation.DownloadProgress;
+            _report.unionBundles = bundles.Keys.OrderBy(path => path, StringComparer.Ordinal).ToArray();
+            _report.unionBytes = progress.DownloadedBytes.GetValueOrDefault();
+            Require(progress.Stage == ResourcePreparationStage.Completed && _report.unionBytes == expected &&
+                progress.TotalBytes.GetValueOrDefault() == expected && (!cold || progress.Percent == 1f),
+                "Preparation transferred a different number of bytes than the three unique Bundles.");
+
+            // 必须在任何业务加载前检查三个缓存版本，避免漏下某个入口后由加载路径补齐。
+            using var after = _system.GetDownloadSizeAsync(keys);
+            yield return Wait(after);
+            Require(after.TakeResult() == 0 && versions.All(version => Caching.IsVersionCached(version)) &&
+                _system.GetDiagnostics().LeaseCount == leases,
+                "Preparation did not cache the complete dependency union or retained an asset lease.");
+            var initial = _system.GetDiagnostics();
+            using var loginScope = _system.CreateScope("Login");
+            using var shopScope = _system.CreateScope("Shop");
+            using var login = loginScope.LoadAssetAsync<GameObject>(LoginKey);
+            using var shop = shopScope.LoadAssetAsync<GameObject>(ShopKey);
+            yield return Wait(login);
+            yield return Wait(shop);
+            var first = login.TakeResult();
+            var second = shop.TakeResult();
+            var mesh = first.GetComponent<MeshFilter>().sharedMesh;
+            Require(first != second && mesh && mesh.vertexCount == 3 &&
+                mesh == second.GetComponent<MeshFilter>().sharedMesh,
+                "The loaded prefabs must be distinct and reference the same Mesh.");
+
+            var shopLease = _system.GetDiagnostics().Leases.Single(lease => lease.Owner == "Shop" && lease.Key == ShopKey);
+            using var closeLogin = loginScope.CloseAsync();
+            yield return Wait(closeLogin);
+            Require(closeLogin.TakeResult() && !shopScope.IsDisposed, "Login closed the independent Shop scope.");
+            // 只读 Shop 已经持有的 Prefab。若再次申请，新的引用可能掩盖提前释放。
+            var remaining = second.GetComponent<MeshFilter>().sharedMesh;
+            var held = _system.GetDiagnostics();
+            _report.shopRetainedSharedMesh = remaining && remaining == mesh && remaining.vertexCount == 3 &&
+                remaining.vertices[1] == Vector3.right && held.ScopeCount == initial.ScopeCount + 1 &&
+                held.LeaseCount == initial.LeaseCount + 1 &&
+                held.Leases.Any(lease => lease.Id == shopLease.Id && lease.Owner == "Shop" && lease.Key == ShopKey);
+            Require(_report.shopRetainedSharedMesh, "Shop lost its original Mesh or its own lease after Login closed.");
+
+            using var closeShop = shopScope.CloseAsync();
+            yield return Wait(closeShop);
+            Require(closeShop.TakeResult(), "Shop scope did not close.");
+            var drained = _system.GetDiagnostics();
+            _report.sharedScopesDrained = drained.ScopeCount == initial.ScopeCount && drained.LeaseCount == initial.LeaseCount &&
+                drained.RequestCount == initial.RequestCount && drained.PendingWorkCount == initial.PendingWorkCount &&
+                drained.DrainingHandleCount == initial.DrainingHandleCount;
+            Require(_report.sharedScopesDrained, "The two shared-mesh owners did not return to their baseline.");
         }
 
         private sealed class ProgressCancelProvider : ResourceProviderBase

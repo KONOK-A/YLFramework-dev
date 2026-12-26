@@ -10,6 +10,7 @@ using UnityEngine.UIElements;
 using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using YLFramework.Resource;
+using static YLFramework.Tests.Resource.ResourceWorkbenchDeliveryTests;
 
 namespace YLFramework.Tests.Resource
 {
@@ -99,14 +100,7 @@ namespace YLFramework.Tests.Resource
             var window = ScriptableObject.CreateInstance<DiagnosticsWindow>();
             try
             {
-                window.Show();
-                var root = window.rootVisualElement;
-                root.style.width = 960;
-                root.style.height = 500;
-                root.styleSheets.Add(AssetDatabase.LoadAssetAtPath<StyleSheet>(FrameworkPackagePaths.AssetPath(
-                    typeof(ResourceWorkbenchWindow).Assembly, "Editor/Systems/Resource/Workbench/ResourceWorkbench.uss")));
-                root.AddToClassList("yl-shell");
-                root.AddToClassList("yl-dark");
+                var root = ShowEventPanel(window);
                 using var view = new ResourceWorkbenchDiagnosticsView(state, new ResourceWorkbenchSnapshotView.State());
                 root.Add(view.Root);
                 var list = root.Q<ListView>("workbench-event-list");
@@ -123,6 +117,8 @@ namespace YLFramework.Tests.Resource
                         (scroll.verticalScroller.resolvedStyle.display == DisplayStyle.Flex) == !filter);
                     yield return null;
                     var row = list.GetRootElementForIndex(0);
+                    Assert.That(header.worldBound.xMin, Is.EqualTo(list.worldBound.xMin).Within(1));
+                    Assert.That(header.worldBound.xMax, Is.EqualTo(list.worldBound.xMax).Within(1));
                     foreach (string part in new[] { "sequence", "source", "status", "elapsed", "diagnostic", "late" })
                     {
                         string column = "yl-diagnostics-event-" + part;
@@ -133,6 +129,12 @@ namespace YLFramework.Tests.Resource
                             $"表头 {header.worldBound}，行 {row.worldBound}，内容 {row.contentRect}";
                         Assert.That(value.worldBound.xMin, Is.EqualTo(title.worldBound.xMin).Within(1), bounds);
                         Assert.That(value.worldBound.xMax, Is.EqualTo(title.worldBound.xMax).Within(1), bounds);
+                        if (part == "status")
+                        {
+                            var elapsed = row.Q<Label>(className: "yl-diagnostics-event-elapsed");
+                            Assert.That(value.worldBound.center.y, Is.EqualTo(elapsed.worldBound.center.y).Within(1), bounds);
+                            Assert.That(elapsed.worldBound.xMin - value.worldBound.xMax, Is.GreaterThanOrEqualTo(6), bounds);
+                        }
                     }
                     Assert.That(all.worldBound.center.y, Is.EqualTo(search.worldBound.center.y).Within(1));
                     Assert.That(failed.worldBound.xMin, Is.EqualTo(all.worldBound.xMax).Within(1));
@@ -144,6 +146,126 @@ namespace YLFramework.Tests.Resource
             {
                 window.Close();
             }
+        }
+
+        [UnityTest]
+        public IEnumerator CompactEventSelectionKeepsTheMatchingSummaryAndRowInView()
+        {
+            var state = new ResourceWorkbenchDiagnosticsView.State();
+            state.RefreshEvents();
+            state.UpdateEvents(new[]
+            {
+                Row(1, 11, ResourceRequestStatus.Succeeded),
+                Row(2, 12, ResourceRequestStatus.Canceled, isLate: true),
+                Row(3, 13, ResourceRequestStatus.Failed),
+                Row(4, 14, ResourceRequestStatus.Succeeded)
+            }, dropped: 2);
+            var window = ScriptableObject.CreateInstance<DiagnosticsWindow>();
+            try
+            {
+                var root = ShowEventPanel(window);
+                using var view = new ResourceWorkbenchDiagnosticsView(state, new ResourceWorkbenchSnapshotView.State());
+                root.Add(view.Root);
+                var list = root.Q<ListView>("workbench-event-list");
+                var viewport = list.Q<ScrollView>().contentViewport;
+                var detail = root.Q<Label>("workbench-event-detail");
+                var summary = root.Q("workbench-event-summary") as TextElement;
+                var filter = root.Q<ToolbarSearchField>("workbench-event-filter");
+                yield return WaitFor(() => list.GetRootElementForIndex(3)?.layout.width > 0);
+                var success = list.GetRootElementForIndex(0).Q<Label>(className: "yl-diagnostics-event-status");
+                var failure = list.GetRootElementForIndex(1).Q<Label>(className: "yl-diagnostics-event-status");
+                Assert.That(success.resolvedStyle.backgroundColor.a, Is.LessThan(failure.resolvedStyle.backgroundColor.a));
+
+                list.SetSelection(1);
+                // 最小窗口扣除双行顶栏后，诊断页约有 287 点高度。
+                root.style.width = 540;
+                root.style.height = 287;
+                yield return WaitFor(() => view.Root.ClassListContains("yl-diagnostics-compact"));
+                yield return VerifySelection(1, "失败");
+                Assert.That(summary.text, Does.Contain("LoadFailed").And.Contain("ScopeLoad").And.Contain("请求 13"));
+                var raw = root.Q<ScrollView>("workbench-event-raw");
+                var toggle = root.Q<Button>("workbench-event-toggle-raw");
+                Assert.That(raw.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Submit(toggle);
+                yield return WaitFor(() => raw.contentViewport.layout.height > 0 && raw.Contains(detail));
+                yield return VerifySelection(1, "失败");
+                var more = root.Q<Button>("workbench-event-more");
+                Submit(more);
+                var clear = root.Q<Button>("workbench-event-clear");
+                yield return WaitFor(() => clear.layout.width > 0);
+                yield return VerifySelection(1, "失败");
+                Assert.That(clear.worldBound.xMax, Is.LessThanOrEqualTo(root.worldBound.xMax));
+                Assert.That(raw.contentViewport.layout.height, Is.GreaterThanOrEqualTo(44));
+                Assert.That(raw.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax));
+                var help = root.Q<Button>("workbench-help-diagnostics");
+                Submit(help);
+                var note = root.Q<Label>("workbench-help-diagnostics-note");
+                yield return WaitFor(() => note.layout.height > 0);
+                yield return VerifySelection(1, "失败");
+                Assert.That(note.isElided, Is.False);
+                Assert.That(raw.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax));
+                // 分别计算的浮点边界在 175% 缩放下可能有一个尾数位的舍入误差。
+                float scale = EditorGUIUtility.pixelsPerPoint;
+                Assert.That(Mathf.RoundToInt(toggle.worldBound.yMax * scale),
+                    Is.LessThanOrEqualTo(Mathf.RoundToInt(raw.worldBound.yMin * scale)));
+                Submit(help);
+                Submit(more);
+                Submit(toggle);
+                Assert.That(raw.style.display.value, Is.EqualTo(DisplayStyle.None));
+                list.SetSelection(2);
+                yield return VerifySelection(2, "取消");
+                Assert.That(summary.text, Does.Contain("迟到").And.Contain("请求 12").And.Not.Contain("LoadFailed"));
+
+                filter.value = "成功";
+                Assert.That(list.itemsSource.Count, Is.EqualTo(2));
+                Assert.That(list.selectedIndex, Is.EqualTo(-1));
+                Assert.That(detail.text, Is.Empty);
+                Assert.That(summary.text, Is.Empty);
+                filter.value = "";
+                yield return VerifySelection(2, "取消");
+
+                IEnumerator VerifySelection(int index, string status)
+                {
+                    var item = state.Events[index];
+                    Assert.That(list.selectedIndex, Is.EqualTo(index));
+                    Assert.That(state.Selected, Is.SameAs(item));
+                    Assert.That(detail.text, Is.EqualTo(item.Text));
+                    Assert.That(detail.tooltip, Is.Null.Or.Empty);
+                    Assert.That(detail.selection.isSelectable, Is.True);
+                    Assert.That(summary, Is.Not.Null);
+                    yield return null;
+                    yield return WaitFor(() => list.GetRootElementForIndex(index) is { } row &&
+                        row.layout.height > 0 && row.worldBound.yMin >= viewport.worldBound.yMin - 1 &&
+                        row.worldBound.yMax <= viewport.worldBound.yMax + 1 && summary.layout.height > 0,
+                        () => $"选中行 {index} {list.GetRootElementForIndex(index)?.worldBound}，视口 {viewport.worldBound}。");
+                    Assert.That(summary.text, Does.Contain($"#{item.Row.Sequence}").And.Contain(status)
+                        .And.Contain($"{item.Row.ElapsedMilliseconds:F2} ms"));
+                    Assert.That(summary.isElided, Is.False);
+                    Assert.That(summary.worldBound.yMin, Is.GreaterThanOrEqualTo(list.worldBound.yMax - 1));
+                    Assert.That(summary.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax + 1));
+                    var visible = list.GetRootElementForIndex(index).Query<Label>().ToList()
+                        .FindAll(label => label.layout.width > 0 && label.layout.height > 0 && !label.isElided);
+                    Assert.That(visible.Exists(label => label.text.Contains(status)), Is.True);
+                    Assert.That(visible.Exists(label => label.text.Contains("迟到")), Is.EqualTo(item.Row.Late));
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        private static VisualElement ShowEventPanel(DiagnosticsWindow window)
+        {
+            window.Show();
+            var root = window.rootVisualElement;
+            root.style.width = 960;
+            root.style.height = 500;
+            root.styleSheets.Add(AssetDatabase.LoadAssetAtPath<StyleSheet>(FrameworkPackagePaths.AssetPath(
+                typeof(ResourceWorkbenchWindow).Assembly, "Editor/Systems/Resource/Workbench/ResourceWorkbench.uss")));
+            root.AddToClassList("yl-shell");
+            root.AddToClassList("yl-dark");
+            return root;
         }
 
         [Test]
@@ -234,8 +356,8 @@ namespace YLFramework.Tests.Resource
                         yield return WaitFor(() => root.focusController.focusedElement == active);
                         Assert.That(active.ClassListContains("yl-tab-active"), Is.True);
                         Assert.That(root.ClassListContains("yl-focus-keyboard"), Is.True);
-                        Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#8FC9FF" : "#155798", out var ring), Is.True);
-                        Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#2F486A" : "#BBD2EF", out var selected), Is.True);
+                        Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#8FC9FF" : "#0550AE", out var ring), Is.True);
+                        Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#2F486A" : "#DDF4FF", out var selected), Is.True);
                         yield return WaitFor(() => active.resolvedStyle.borderTopColor == ring &&
                             active.resolvedStyle.backgroundColor == selected, () =>
                             $"{activeId} dark={isDark} hover={isHovered}, border=" +
@@ -278,6 +400,9 @@ namespace YLFramework.Tests.Resource
                 Assert.That(record.text, Is.EqualTo("下次运行时录制"));
                 Assert.That(record.tooltip, Does.Contain("下次进入 Play Mode").And.Contain("预约也会失效"));
                 Assert.That(status.text, Is.EqualTo("未预约"));
+                var empty = root.Q<Label>("workbench-event-empty");
+                Assert.That(empty.text, Is.EqualTo("暂无请求事件"));
+                Assert.That(root.Q<Label>("workbench-event-counts").text, Is.Empty);
                 var eventsTab = root.Q<Button>("workbench-diagnostics-events-tab");
                 var snapshotsTab = root.Q<Button>("workbench-diagnostics-snapshots-tab");
                 Assert.That(eventsTab.tooltip, Does.Contain("会话指纹"));
@@ -297,10 +422,12 @@ namespace YLFramework.Tests.Resource
                 Assert.That(record.text, Is.EqualTo("取消下次录制"));
                 Assert.That(record.tooltip, Is.Null.Or.Empty);
                 Assert.That(status.text, Is.EqualTo("已预约录制"));
+                Assert.That(empty.text, Does.Contain("下次运行").And.Contain("自动录制"));
                 Submit(record);
                 Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.False);
                 Assert.That(record.text, Is.EqualTo("下次运行时录制"));
                 Assert.That(status.text, Is.EqualTo("未预约"));
+                Assert.That(empty.text, Is.EqualTo("暂无请求事件"));
 
                 Submit(record);
                 yield return null;
@@ -313,6 +440,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 var emptySnapshot = root.Q<Label>("workbench-snapshot-empty");
                 Assert.That(emptySnapshot.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(emptySnapshot.text, Does.Contain("运行模式").And.Contain("资源服务"));
                 Submit(help);
                 Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(root.Q<Label>(emptySnapshot.name), Is.SameAs(emptySnapshot));
@@ -320,6 +448,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(ResourceEventHistory.IsNextPlayArmed, Is.True);
                 Submit(eventsTab);
                 Assert.That(root.Q<Button>("workbench-event-record").text, Is.EqualTo("取消下次录制"));
+                Assert.That(root.Q<Label>("workbench-event-empty").text, Does.Contain("自动录制"));
                 Assert.That(window.DisplayedEvents, Is.SameAs(cached));
             }
             finally
@@ -333,8 +462,37 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
-        public IEnumerator LocalizedStatusAndLateMarkerFilterWithoutChangingClipboardText()
+        public IEnumerator LocalizedStatusAndLateMarkerFilterWithoutChangingClipboardText() =>
+            VerifyDiagnosticCopy(null);
+
+        [UnityTest]
+        public IEnumerator DiagnosticCopyCleanupPreservesNewClipboardContents()
         {
+            const string Replacement = "YL-Diagnostic-External-Copy";
+            string previous = null;
+            try
+            {
+                // 与内层清理共用实际复制前的快照，窗口布局期间仍可能有人复制新内容。
+                yield return VerifyDiagnosticCopy(original =>
+                {
+                    previous = original;
+                    EditorGUIUtility.systemCopyBuffer = Replacement;
+                });
+                yield return AssertClipboardText(Replacement);
+            }
+            finally
+            {
+                if (previous != null)
+                {
+                    RestoreClipboard(previous, Replacement);
+                }
+            }
+        }
+
+        private static IEnumerator VerifyDiagnosticCopy(Action<string> beforeClose)
+        {
+            string previous = null;
+            string expected = null;
             var state = new ResourceWorkbenchDiagnosticsView.State();
             state.RefreshEvents();
             state.UpdateEvents(new[]
@@ -342,7 +500,6 @@ namespace YLFramework.Tests.Resource
                 Row(sequence: 1, requestId: 11, ResourceRequestStatus.Succeeded),
                 Row(sequence: 2, requestId: 12, ResourceRequestStatus.Failed, isLate: true)
             }, dropped: 7);
-            var clipboard = EditorGUIUtility.systemCopyBuffer;
             var window = ScriptableObject.CreateInstance<DiagnosticsWindow>();
             window.Show();
             try
@@ -362,6 +519,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(failures.ClassListContains("yl-tab-active"), Is.False);
                 Assert.That(view.Root.Q<Button>("workbench-event-clear").ClassListContains("yl-danger"), Is.True);
                 Assert.That(list.ClassListContains("yl-selectable-list"), Is.True);
+                Assert.That(counts.text, Is.EqualTo("保留 2 条 · 淘汰 7 条"));
 
                 query.value = "迟到";
                 Assert.That(counts.text, Is.EqualTo("命中 1 条 · 保留 2 条 · 淘汰 7 条"));
@@ -370,8 +528,10 @@ namespace YLFramework.Tests.Resource
                 var copy = view.Root.Q<Button>("workbench-event-copy");
                 yield return WaitFor(() => copy.layout.width > 0);
                 var copyBounds = copy.worldBound;
+                previous = EditorGUIUtility.systemCopyBuffer;
+                expected = cached[0];
                 Submit(copy);
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(cached[0]));
+                yield return AssertClipboardText(expected);
                 Assert.That(cached[0], Does.EndWith("(late)"));
                 var feedback = view.Root.Q<Label>("workbench-copy-feedback");
                 Assert.That(feedback.text, Is.EqualTo("已复制筛选结果"));
@@ -388,17 +548,23 @@ namespace YLFramework.Tests.Resource
 
                 Submit(failures);
                 Assert.That(list.itemsSource, Is.Empty);
+                Assert.That(view.Root.Q<Label>("workbench-event-empty").text, Does.Contain("没有匹配的事件"));
                 var clearFilters = view.Root.Q<Button>("workbench-event-clear-filters");
                 yield return WaitFor(() => clearFilters.layout.height > 0);
                 Submit(clearFilters);
                 Assert.That(query.value, Is.Empty);
                 Assert.That(all.ClassListContains("yl-tab-active"), Is.True);
                 Assert.That(list.itemsSource, Is.EqualTo(state.Events));
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(cached[0]));
+                Assert.That(counts.text, Is.EqualTo("保留 2 条 · 淘汰 7 条"));
+                yield return AssertClipboardText(expected);
+                beforeClose?.Invoke(previous);
             }
             finally
             {
-                EditorGUIUtility.systemCopyBuffer = clipboard;
+                if (expected != null)
+                {
+                    RestoreClipboard(previous, expected);
+                }
                 window.Close();
             }
         }
