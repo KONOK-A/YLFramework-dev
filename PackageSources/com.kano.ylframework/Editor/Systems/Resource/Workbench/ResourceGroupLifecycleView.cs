@@ -96,22 +96,18 @@ namespace YLFramework.Editor.Resource
                 _packing.RegisterValueChangedCallback(_ => Invalidate());
             }
 
-            body.Add(Styled(Wrapped("确认后立即写入磁盘，可能无法一步撤销。"), "yl-lifecycle-warning"));
-            if (_operation == Operation.Rename)
-            {
-                body.Add(Wrapped("改名可能改变下次构建的资源包文件名。"));
-            }
-            if (_operation == Operation.Delete)
-            {
-                body.Add(Wrapped("组内条目将取消登记，保留原始资源文件。"));
-            }
-            if (_operation == Operation.SetDefault)
-            {
-                body.Add(Wrapped("新条目默认加入此组，已有条目不移动。"));
-            }
-
             _result = new VisualElement { name = "workbench-group-lifecycle-result" };
             body.Add(_result);
+
+            const string WriteWarning = "确认后立即写入磁盘，可能无法一步撤销。";
+            var warning = operation switch
+            {
+                Operation.Rename => "改名可能改变下次构建的资源包文件名。\n" + WriteWarning,
+                Operation.Delete => "组内条目将取消登记，保留原始资源文件。\n" + WriteWarning,
+                Operation.SetDefault => "新条目默认加入此组，已有条目不移动。\n" + WriteWarning,
+                _ => WriteWarning
+            };
+            Root.Add(Styled(Wrapped(warning), "yl-lifecycle-warning"));
             var footer = Styled(Toolbar(), "yl-entry-edit-actions");
             var cancelButton = Button("取消", "yl-secondary", cancel);
             cancelButton.name = "workbench-group-lifecycle-cancel";
@@ -219,14 +215,19 @@ namespace YLFramework.Editor.Resource
 
             if (_operation == Operation.Rename && preview.CanApply)
             {
-                _result.Add(Wrapped($"分组 · {preview.OriginalName} → {preview.Name}"));
+                _result.Add(Styled(Wrapped($"{preview.OriginalName} → {preview.Name}"), "yl-lifecycle-summary"));
+                _result.Add(Wrapped($"保留组内 {preview.EntryCount} 个显式登记条目。"));
             }
             if (_operation == Operation.Delete && preview.Group)
             {
-                _result.Add(Wrapped($"分组「{preview.Name}」 · {preview.EntryCount} 个显式登记条目"));
+                // 预检未取得分组文件时尚未统计条目，不能将默认的 0 当作空组。
+                string summary = preview.Paths.Count >= 2
+                    ? $"分组「{preview.Name}」 · {preview.EntryCount} 个显式登记条目"
+                    : $"分组「{preview.Name}」";
+                _result.Add(Styled(Wrapped(summary), "yl-lifecycle-summary"));
                 if (preview.HasFolderEntries)
                 {
-                    _result.Add(Styled(Wrapped("已登记文件夹下的隐式子项也会受影响。"), "yl-muted"));
+                    _result.Add(Wrapped("已登记文件夹下的隐式子项也会受影响。"));
                 }
             }
             if (_operation == Operation.SetDefault && preview.Group)
@@ -236,7 +237,7 @@ namespace YLFramework.Editor.Resource
                 {
                     original += "（当前后备组）";
                 }
-                _result.Add(Wrapped($"默认分组 · {original} → {preview.Name}"));
+                _result.Add(Styled(Wrapped($"{original} → {preview.Name}"), "yl-lifecycle-summary"));
             }
 
             if (preview.Problems.Count != 0)
@@ -332,7 +333,7 @@ namespace YLFramework.Editor.Resource
             var summary = _operation switch
             {
                 Operation.Create => $"新建 {fileCount} 个文件 · 更新资源设置",
-                Operation.Delete => $"删除 {fileCount} 个文件 · 更新资源设置",
+                Operation.Delete => $"分组配置 · 删除 {fileCount} 个文件 · 更新资源设置",
                 Operation.Rename => $"移动 {preview.RenameMoves.Count} 个文件",
                 _ => "更新资源设置"
             };

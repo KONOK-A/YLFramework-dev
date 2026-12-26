@@ -8,6 +8,7 @@ using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.U2D;
 using UnityEngine;
+using UnityEngine.UIElements;
 using YLFramework.Audio;
 using YLFramework.Editor.Resource;
 using static YLFramework.Editor.Resource.ResourceEntryCollector;
@@ -234,6 +235,11 @@ namespace YLFramework.Tests.Resource
             Assert.That(preview.Errors.Count, Is.EqualTo(1));
             var message = preview.Errors.Single();
             Assert.That(message, Does.Contain("ui/Panel").And.Contain($"{Count} 个发布条目"));
+            var conflict = preview.Conflicts[message];
+            Assert.That(conflict.Key, Is.EqualTo("ui/Panel"));
+            Assert.That(conflict.Count, Is.EqualTo(Count));
+            Assert.That(conflict.Existing, Is.False);
+            Assert.That(result.Items.All(item => preview.IsInConflict(item.Guid)), Is.True);
             var examples = result.Items.Count(item => message.Contains(item.Path));
             Assert.That(examples, Is.EqualTo(2));
             Assert.Throws<InvalidOperationException>(() => draft.Apply(edit, preview));
@@ -289,6 +295,90 @@ namespace YLFramework.Tests.Resource
             Assert.Throws<InvalidOperationException>(() => draft.Apply(edit));
             Assert.That(group.GetAssetEntry(second).address, Is.EqualTo("existing"));
             Assert.That(group.GetAssetEntry(third), Is.Null);
+        }
+
+        [Test]
+        public void LockedGroupDisablesEntryCommandsUntilItIsWritableAgain()
+        {
+            _settings = AddressableAssetSettings.Create(_root + "/Config", "Settings", true, true);
+            var group = _settings.DefaultGroup;
+            string guid = CreateText("Panel");
+            var entry = _settings.CreateOrMoveEntry(guid, group);
+            var flags = group.hideFlags;
+            using var view = new ResourceWorkbenchAuthoringView(_settings, _ => Assert.Fail("选择不应修改登记。"),
+                message => Assert.Fail(message));
+            try
+            {
+                group.hideFlags |= HideFlags.NotEditable;
+                view.FocusEntry(group.Guid, guid);
+                AssertCommands(false);
+            }
+            finally
+            {
+                group.hideFlags = flags;
+            }
+            view.Refresh();
+            AssertCommands(true);
+            Assert.That(group.GetAssetEntry(guid), Is.SameAs(entry));
+
+            void AssertCommands(bool enabled)
+            {
+                foreach (string name in new[] { "edit-addresses", "edit-labels", "move-assets", "detail-move", "detail-remove" })
+                {
+                    Assert.That(view.Root.Q<Button>("workbench-" + name).enabledSelf, Is.EqualTo(enabled), name);
+                }
+            }
+        }
+
+        [Test]
+        public void RecycledAddressesOnlyOfferExpansionForBrowsableContainers()
+        {
+            string folder = AssetDatabase.CreateFolder(_content, "Icons");
+            string child = CreateText("Icons/Potion");
+            string plain = CreateText("Panel");
+            _settings = AddressableAssetSettings.Create(_root + "/Config", "Settings", true, true);
+            var group = _settings.DefaultGroup;
+            _settings.CreateOrMoveEntry(folder, group).SetAddress("UI/Icons");
+            _settings.CreateOrMoveEntry(plain, group).SetAddress("UI/Panel");
+
+            using var view = new ResourceWorkbenchAuthoringView(_settings, _ => Assert.Fail("浏览不应改变登记。"),
+                message => Assert.Fail(message));
+            view.FocusGroup(group);
+            var table = view.Root.Q<MultiColumnListView>("workbench-entries");
+            var column = table.columns["address"];
+            var cell = column.makeCell();
+            column.bindCell(cell, 0);
+            var toggle = cell.Q<Button>("workbench-folder-toggle");
+            Assert.That(toggle, Is.Not.Null);
+            Assert.That(toggle.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(toggle.tooltip, Is.EqualTo("展开继承条目"));
+            column.unbindCell(cell, 0);
+            Assert.That(cell.userData, Is.Null);
+            Assert.That(toggle.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(toggle.text, Is.Empty);
+            Assert.That(toggle.tooltip, Is.Null.Or.Empty);
+
+            view.SetFilter("Potion");
+            Assert.That(table.itemsSource.Cast<ResourceWorkbenchQuery.Row>().Select(row => row.AssetGuid),
+                Is.EqualTo(new[] { folder, child }));
+            Assert.That(view.Root.Q<Label>("workbench-entry-count").text, Is.EqualTo("筛选命中 1 项"));
+            column.bindCell(cell, 0);
+            Assert.That(cell.Q<Label>().text, Is.EqualTo("来源 · UI/Icons"));
+            Assert.That(cell.ClassListContains("yl-entry-cell--source"), Is.True);
+            Assert.That(toggle.style.display.value, Is.EqualTo(DisplayStyle.None));
+            column.unbindCell(cell, 0);
+            column.bindCell(cell, 1);
+            Assert.That(cell.ClassListContains("yl-entry-cell--inherited"), Is.True);
+            Assert.That(cell.ClassListContains("yl-entry-cell--source"), Is.False);
+            Assert.That(toggle.style.display.value, Is.EqualTo(DisplayStyle.None));
+            column.unbindCell(cell, 1);
+
+            view.SetFilter("");
+            column.bindCell(cell, 1);
+            Assert.That(cell.ClassListContains("yl-entry-cell--inherited"), Is.False);
+            Assert.That(cell.Q<Label>().text, Is.EqualTo("UI/Panel"));
+            Assert.That(toggle.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(group.GetAssetEntry(child), Is.Null);
         }
 
         [Test]
@@ -352,6 +442,9 @@ namespace YLFramework.Tests.Resource
             Assert.That(preview.Errors, Is.Empty);
             Assert.That(preview.Packing.Summary, Does.Contain("新增 2 份"));
             Assert.That(preview.Packing.Lines, Has.Some.Contains("空文件夹"));
+            Assert.That(preview.Packing.CreatesBundle(ui), Is.True);
+            Assert.That(preview.Packing.CreatesBundle(bag), Is.True);
+            Assert.That(preview.Packing.CreatesBundle(empty), Is.False);
             var scenePath = _content + "/UI/Intro.unity";
             Assert.That(AssetDatabase.CopyAsset(ResourceAddressablesTestContent.Root + "/OwnedScene.unity", scenePath),
                 Is.True);
@@ -497,6 +590,7 @@ namespace YLFramework.Tests.Resource
             var preview = batch.Preview(edit);
             Assert.That(preview.Packing.Summary, Does.Contain("合入已有包").And.Not.Contain("新增 30 份"));
             Assert.That(preview.Packing.Lines, Has.Count.EqualTo(30));
+            Assert.That(guids.Any(preview.Packing.CreatesBundle), Is.False);
             _settings.CreateOrMoveEntry(guids[0], source);
             var move = ResourceEntryEdits.Capture(_settings, guids);
             var before = move.Preview(edit);

@@ -28,6 +28,11 @@ namespace YLFramework.Editor.Resource
         private PendingDeliveryBuild _pendingDeliveryBuild;
         private int _buildRevision;
 
+        private enum BuildOutcome
+        {
+            Canceled, Succeeded, Failed
+        }
+
         private sealed class DeliverySession
         {
             internal readonly Dictionary<string, ResourceCodeGenerator.ReferencePreview> ReviewedCodeByDirectory =
@@ -36,8 +41,8 @@ namespace YLFramework.Editor.Resource
             internal string LastFullArchivePath;
             internal string UpdateArchivePath = "";
             internal bool IsConstantsSectionOpen;
-            internal (string Text, bool IsError) FullBuildResult;
-            internal (string Text, bool IsError) UpdateBuildResult;
+            internal (string Text, BuildOutcome Outcome) FullBuildResult;
+            internal (string Text, BuildOutcome Outcome) UpdateBuildResult;
             internal (ResourceEditorBuildReport Report, DateTimeOffset CompletedAt) LastReceipt;
             internal ResourceBuildAnalysis Analysis;
             internal string ReportNotice;
@@ -197,12 +202,13 @@ namespace YLFramework.Editor.Resource
             private readonly Button _copyCode;
             private readonly Button _fullBuild;
             private readonly Button _updateBuild;
+            private readonly Button _updateSettings;
             private readonly Button _locateDirectory;
             private readonly TextField _fullPath;
             private readonly TextField _updatePath;
             private readonly IVisualElementScheduledItem _refresh;
             private readonly ResourceWorkbenchExtensionHost _extensions = new();
-            private readonly List<ExtensionNotice> _buildNotices = new();
+            private readonly List<(string Source, ExtensionNotice Notice)> _buildNotices = new();
             private string _previewDirectory;
             private ScrollView _code;
             private Label _codeSource;
@@ -215,6 +221,7 @@ namespace YLFramework.Editor.Resource
             private bool _isRenderedConfigurationStale;
             private VisualElement _confirmation;
             private VisualElement _confirmationNoticeSlot;
+            private VisualElement _pinnedNoticeSlot;
             private Button _confirmationOwner;
 
             internal DeliverySession Session => _session;
@@ -257,12 +264,15 @@ namespace YLFramework.Editor.Resource
                 _fullHeading = BuildHeading(full, "workbench-full-build-heading");
                 AddSectionHelp(full, _fullHeading, "workbench-help-build",
                     "每次使用新的 .bin 路径。覆盖旧归档会丢失为已发 Player 制作更新的基线。");
-                _fullPath = ArchiveField(full, isUpdate: false);
-                _fullBuild = AddAction(ActionRow(full), "workbench-full-build", "构建并归档",
+                var fullRow = Styled(new VisualElement(), "yl-form-row", "yl-archive-row");
+                full.Add(fullRow);
+                _fullPath = ArchiveField(fullRow, isUpdate: false);
+                _fullBuild = AddAction(fullRow, "workbench-full-build", "构建并归档",
                     () => ConfirmBuild(isUpdate: false), "yl-primary",
                     "复核预检并确认构建环境，执行 Addressables 全量构建并写入新的 .bin 状态归档。");
                 _fullAvailability = Message(full, "workbench-full-availability");
                 _fullMessage = Message(full, "workbench-full-message");
+                RevealWhenShown(_fullMessage, () => _fullBuild.focusController?.focusedElement == _fullBuild);
                 _fullNoticeSlot = new VisualElement();
                 full.Add(_fullNoticeSlot);
 
@@ -271,12 +281,26 @@ namespace YLFramework.Editor.Resource
                 AddSectionHelp(update, _updateHeading, "workbench-help-update",
                     "开启并保存远端 Catalog，选择目标 Player 的可信历史归档。" +
                     "请核对 Unity、Addressables、平台、Profile 和 Catalog 地址。");
-                _updatePath = ArchiveField(update, isUpdate: true);
-                _updateBuild = AddAction(ActionRow(update), "workbench-update-build", "构建更新",
+                var updateRow = Styled(new VisualElement(), "yl-form-row", "yl-archive-row");
+                update.Add(updateRow);
+                _updatePath = ArchiveField(updateRow, isUpdate: true);
+                _updateBuild = AddAction(updateRow, "workbench-update-build", "构建更新",
                     () => ConfirmBuild(isUpdate: true), "yl-primary",
                     "复核预检并确认所选归档，使用该归档执行 Addressables 内容更新。");
-                _updateAvailability = Message(update, "workbench-update-availability");
+                var guidance = Styled(new VisualElement(), "yl-form-row", "yl-archive-guidance");
+                update.Add(guidance);
+                _updateAvailability = Message(guidance, "workbench-update-availability");
+                _updateSettings = AddAction(guidance, "workbench-update-settings", "定位设置", () =>
+                {
+                    if (_settings)
+                    {
+                        Selection.activeObject = _settings;
+                        EditorGUIUtility.PingObject(_settings);
+                    }
+                }, tooltip: "在项目中选中当前 Addressables 设置。");
+                _updateSettings.AddToClassList("yl-tool-action");
                 _updateMessage = Message(update, "workbench-update-message");
+                RevealWhenShown(_updateMessage, () => _updateBuild.focusController?.focusedElement == _updateBuild);
                 _updateNoticeSlot = new VisualElement();
                 update.Add(_updateNoticeSlot);
 
@@ -336,9 +360,9 @@ namespace YLFramework.Editor.Resource
                 AddAction(codeActions, "workbench-reference-write", "生成并写入代码", WriteCode, "yl-primary",
                     "在输出目录创建或更新受管常量文件。若审阅过的代码或输出有变化，会先更新预览供确认。")
                     .SetEnabled(_settings);
+                _generationMessage = Message(constants, "workbench-reference-message");
                 _preview = new VisualElement { name = "workbench-reference-result" };
                 constants.Add(_preview);
-                _generationMessage = Message(constants, "workbench-reference-message");
                 var reviewKey = ReviewDirectory(window.referenceDirectory);
                 RenderCode(reviewKey, ReviewedCode(reviewKey));
                 UpdateDirectoryLocation();
@@ -353,6 +377,25 @@ namespace YLFramework.Editor.Resource
                 }
                 RefreshExtensions();
                 _refresh = page.schedule.Execute(() => CheckBuild(validateConfiguration: false)).Every(1000);
+            }
+
+            private void RevealWhenShown(VisualElement target, Func<bool> isCurrent)
+            {
+                // Unity 6 可能在排版前执行下一次调度。等新内容真正占用空间，再按最新的焦点和页面决定是否滚动。
+                target.RegisterCallback<GeometryChangedEvent>(evt =>
+                {
+                    if (evt.oldRect.height > 0 || evt.newRect.height <= 0)
+                    {
+                        return;
+                    }
+                    target.schedule.Execute(() =>
+                    {
+                        if (_window._delivery == this && _page.Contains(target) && isCurrent())
+                        {
+                            _page.ScrollTo(target);
+                        }
+                    });
+                });
             }
 
             internal void MarkChanged()
@@ -584,7 +627,14 @@ namespace YLFramework.Editor.Resource
                 ("输出文件", output),
                 (report.IsContentUpdate ? "使用的输入归档" : "本次新建归档", report.ContentStatePath)
             };
-            AddFacts(card, new[] { (type, time), ("构建环境", $"{target} · {report.ProfileName ?? "未记录 Profile"}") });
+            AddFacts(card, new[]
+            {
+                (type, time),
+                ("构建环境", $"{target} · {report.ProfileName ?? "未记录 Profile"}"),
+                report.IsContentUpdate
+                    ? ("输入归档", "已读取历史归档，请保留原文件。")
+                    : ("新建归档", "请与本次 Player 版本配套保存。")
+            });
             const string Scope = "仅本地构建，未执行上传、部署或 Player 验证。";
             AddCopy(card, Scope);
             var details = new Foldout { name = "workbench-receipt-details", text = "构建详情", value = false };
@@ -618,6 +668,7 @@ namespace YLFramework.Editor.Resource
                 copy();
                 ResourceWorkbenchInteraction.ShowToast(actions, confirmation);
             }, "yl-secondary");
+            button.AddToClassList("yl-tool-action");
             button.name = name;
             return button;
         }

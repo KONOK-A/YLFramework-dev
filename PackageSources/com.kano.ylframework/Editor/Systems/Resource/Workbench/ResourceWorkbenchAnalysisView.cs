@@ -88,9 +88,11 @@ namespace YLFramework.Editor.Resource
             var type = update ? "内容更新（总量非下载量）" :
                 analysis.IsLinked ? "全量构建" : "全量标记待核实";
             var source = analysis.IsLinked ? "" : "只读报告（提取请用回执） · ";
-            var context = Wrapped($"{source}{target} · {type} · {time} · {profile ?? "Profile 未记录"}");
+            var profileName = string.IsNullOrWhiteSpace(profile) ? "Profile 未记录" : profile;
+            var context = LiteralLabel($"{source}{target} · {type} · {time} · {profileName}");
             context.name = "workbench-analysis-context";
-            _body.Add(Styled(context, "yl-muted"));
+            ResourceWorkbenchInteraction.ShowClippedText(context, context);
+            _body.Add(Styled(context, "yl-muted", "yl-analysis-title"));
             if (!analysis.IsLinked)
             {
                 context.tooltip = "手动打开的报告仅供查看，部分更新也会标为全量。如需提取，请从本次构建回执进入。";

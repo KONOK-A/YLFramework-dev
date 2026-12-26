@@ -61,8 +61,15 @@ namespace YLFramework.Tests.Resource
             Assert.That(create.Q("workbench-group-lifecycle-result").childCount, Is.Zero);
             Assert.That(create.Q<Button>("workbench-group-lifecycle-apply").enabledSelf, Is.False);
             Assert.That(create.Q<Label>(className: "yl-lifecycle-warning").text, Does.Contain("磁盘").And.Contain("撤销"));
+            Assert.That(create.Q<Label>(className: "yl-lifecycle-warning").parent, Is.SameAs(create));
 
             var group = ResourceGroupLifecycleEdits.Apply(CreatePreview("TestGroup"));
+            var previous = ResourceGroupLifecycleEdits.GetDefault(_settings).Group;
+            var setDefault = ResourceGroupLifecycleView.Create(_settings, group, Operation.SetDefault, _ => { }, () => { });
+            Assert.That(setDefault.Q<Label>(className: "yl-lifecycle-summary").text,
+                Does.Contain(previous.Name + " → TestGroup"));
+            Assert.That(setDefault.Q<Label>(className: "yl-lifecycle-warning").text, Does.Contain("已有条目不移动"));
+
             var delete = ResourceGroupLifecycleView.Create(_settings, group, Operation.Delete, _ => { }, () => { });
             var details = delete.Q<Foldout>("workbench-group-lifecycle-paths");
             Assert.That(details, Is.Not.Null);
@@ -71,8 +78,45 @@ namespace YLFramework.Tests.Resource
             var visible = delete.Query<Label>().ToList().Where(label => !details.Contains(label)).Select(label => label.text);
             Assert.That(string.Join(" ", visible), Does.Contain("取消登记").And.Contain("保留").And.Contain("TestGroup"));
             details.value = true;
+            var warning = delete.Q<Label>(className: "yl-lifecycle-warning");
+            Assert.That(warning.parent, Is.SameAs(delete), "展开文件路径后，风险提示应留在滚动区外。");
+            Assert.That(warning.text, Does.Contain("取消登记").And.Contain("保留原始资源文件")
+                .And.Contain("立即写入磁盘").And.Contain("无法一步撤销"));
             var files = details.Query<Label>(className: "yl-policy-path-value").ToList().Select(label => label.text);
             Assert.That(files, Is.EquivalentTo(ResourceGroupLifecycleEdits.PreviewDelete(_settings, group).Paths));
+        }
+
+        [Test]
+        public void DeletePreviewDistinguishesFolderEntriesFromAnUncheckedCount()
+        {
+            var group = ResourceGroupLifecycleEdits.Apply(CreatePreview("FolderGroup"));
+            var folderGuid = AssetDatabase.CreateFolder(_root, "Items");
+            _settings.CreateOrMoveEntry(folderGuid, group, postEvent: false);
+            AssetDatabase.SaveAssetIfDirty(group);
+            AssetDatabase.SaveAssetIfDirty(_settings);
+
+            var delete = ResourceGroupLifecycleView.Create(_settings, group, Operation.Delete, _ => { }, () => { });
+            var summary = delete.Q<Label>(className: "yl-lifecycle-summary");
+            Assert.That(summary.text, Does.Contain("FolderGroup").And.Contain("1 个显式登记条目"));
+            Assert.That(summary.enableRichText, Is.False);
+            var paths = delete.Q<Foldout>("workbench-group-lifecycle-paths");
+            Assert.That(paths, Is.Not.Null);
+            Assert.That(delete.Query<Label>().ToList().Where(label => !paths.Contains(label)).Select(label => label.text),
+                Has.Some.Contains("隐式子项"));
+
+            var originalFlags = group.hideFlags;
+            try
+            {
+                group.hideFlags |= HideFlags.NotEditable;
+                var blocked = ResourceGroupLifecycleView.Create(_settings, group, Operation.Delete, _ => { }, () => { });
+                Assert.That(blocked.Q<Button>("workbench-group-lifecycle-apply").enabledSelf, Is.False);
+                Assert.That(blocked.Q<Label>(className: "yl-lifecycle-summary").text,
+                    Does.Contain("FolderGroup").And.Not.Contain("0 个显式登记条目"));
+            }
+            finally
+            {
+                group.hideFlags = originalFlags;
+            }
         }
 
         [Test]

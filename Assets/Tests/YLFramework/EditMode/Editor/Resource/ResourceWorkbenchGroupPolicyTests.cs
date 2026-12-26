@@ -13,6 +13,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using CompressionMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundleCompressionMode;
 using PackingMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundlePackingMode;
@@ -752,6 +753,15 @@ namespace YLFramework.Tests.Resource
             var bytes = File.ReadAllBytes(schemaPath);
             try
             {
+                // 使用真实分栏和滚动约束，避免保存后在无样式窗口中反复重算布局。
+                var root = window.rootVisualElement;
+                var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(FrameworkPackagePaths.AssetPath(
+                    typeof(ResourceWorkbenchWindow).Assembly, "Editor/Systems/Resource/Workbench/ResourceWorkbench.uss"));
+                Assert.That(sheet, Is.Not.Null);
+                root.styleSheets.Add(sheet);
+                root.AddToClassList("yl-shell");
+                root.AddToClassList(EditorGUIUtility.isProSkin ? "yl-dark" : "yl-light");
+
                 var view = Mount(_settings, _group);
                 yield return null;
                 var toolbar = view.Q("group-policy-toolbar");
@@ -845,6 +855,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(view.Q<Button>("group-policy-save").enabledSelf, Is.False);
                 Assert.That(files.style.display.value, Is.EqualTo(DisplayStyle.None));
                 yield return null;
+                Assert.That(view.Q<ScrollView>("group-policy-scroll").contentViewport.layout.height, Is.GreaterThan(0));
                 Assert.That(view.focusController.focusedElement, Is.SameAs(view.Q<Label>("group-policy-title")));
                 Assert.That(view.Q<Label>("group-policy-pending").text, Is.EqualTo("有待应用更改"));
                 Assert.That(_schema.IncludeInBuild, Is.EqualTo(!inBuild));

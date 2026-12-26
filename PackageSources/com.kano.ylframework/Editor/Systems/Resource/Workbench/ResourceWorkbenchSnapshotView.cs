@@ -65,7 +65,11 @@ namespace YLFramework.Editor.Resource
                 get; private set;
             } =
                 Array.Empty<ResourceDiagnosticsReport>();
-            internal HashSet<string> ExpandedSections { get; } = new(StringComparer.Ordinal) { "requests" };
+            internal HashSet<string> ExpandedSections { get; } = new(StringComparer.Ordinal);
+            internal bool HasSectionChoice
+            {
+                get; set;
+            }
             internal string Filter { get; set; } = "";
             internal int HistoryPage
             {
@@ -145,7 +149,8 @@ namespace YLFramework.Editor.Resource
             var filter = ResourceWorkbenchDiagnosticsView.AddSearch(search, "workbench-snapshot-filter", "yl-snapshot-search",
                 "搜索持有者、作用域、资源键或错误详情", state.Filter);
             filter.RegisterValueChangedCallback(HandleFilterChange);
-            _locate = AddButton(search, "workbench-snapshot-locate", "定位首个匹配", LocateFirstMatch, "yl-secondary");
+            _locate = AddButton(search, "workbench-snapshot-locate", "定位首个匹配",
+                () => LocateSection(_firstMatch), "yl-secondary");
             _results = MakeLabel("", "yl-snapshot-meta", "workbench-snapshot-results");
             _results.AddToClassList("yl-snapshot-results");
             _details.Add(_results);
@@ -302,19 +307,15 @@ namespace YLFramework.Editor.Resource
             }
 
             string selection = ReferenceEquals(report, _state.Current) ? "最新采集" : "历史快照";
-            _summary.text = $"{selection}  ·  {Stamp(report)}";
-            AddMetric("服务状态", StateName(report.State));
-            AddMetric("请求", report.RequestCount.ToString());
-            AddMetric("作用域", report.ScopeCount.ToString());
-            AddMetric("租约", report.LeaseCount.ToString());
-            AddMetric("待完成工作", report.PendingWorkCount.ToString());
-            AddMetric("待归还句柄", report.DrainingHandleCount.ToString());
+            string errorCount = report.Errors.Count == 0 ? "" : $"  ·  清理错误 {report.Errors.Count}";
+            _summary.text = $"{selection}  ·  {Stamp(report)}{errorCount}";
+            _summary.EnableInClassList("yl-error", report.Errors.Count > 0);
 
-            AddSection("requests", "请求", report.Requests, row =>
+            var requests = AddSection("requests", "请求", report.Requests, row =>
                 ($"#{row.Id} {row.Operation} | {row.Key} | {row.Owner} | {row.Status}", row.Error));
-            AddSection("scopes", "资源作用域", report.Scopes, row =>
+            var scopes = AddSection("scopes", "资源作用域", report.Scopes, row =>
                 ($"{row.Owner} | 租约 {row.LeaseCount} | {(row.IsClosing ? "正在关闭" : "使用中")}", row.Error));
-            AddSection("leases", "资源租约", report.Leases, row =>
+            var leases = AddSection("leases", "资源租约", report.Leases, row =>
                 ($"#{row.Id} {row.Kind} | {row.Key} | {row.Owner} | {(row.IsInternal ? "内部" : "外部")} · " +
                 (row.IsSettled ? "已归还" : row.IsDisposed ? "归还中" : "持有中"), null));
             AddSection("pools", "预制体池", report.Pools, row =>
@@ -322,29 +323,59 @@ namespace YLFramework.Editor.Resource
                  $"空闲 {row.IdleCount} · 活跃 {row.ActiveCount} · 清理 {row.CleanupCount} · 转换 {row.Transitions}", null));
             AddSection("scenes", "场景操作", report.Scenes, row =>
                 ($"#{row.Sequence} {row.Key} | {row.Owner} | {row.Scene} | {row.State}", row.Error));
-            AddSection("draining-handles", "等待归还的句柄", report.DrainingHandles, row =>
+            var handles = AddSection("draining-handles", "等待归还的句柄", report.DrainingHandles, row =>
                 ($"{row.Operation} | {row.Key} | {row.Owner}", null));
-            AddSection("errors", "清理错误", report.Errors, error => (null, error));
+            var errors = AddSection("errors", "清理错误", report.Errors, error => (null, error));
+            ExpandInitialSection(errors, handles);
+
+            AddMetric("采集时状态", StateName(report.State));
+            AddMetric("请求", requests.Count.ToString(), requests);
+            AddMetric("作用域", scopes.Count.ToString(), scopes);
+            AddMetric("租约", leases.Count.ToString(), leases);
+            AddMetric("待完成工作", report.PendingWorkCount.ToString());
+            AddMetric("待归还句柄", handles.Count.ToString(), handles);
             RefreshMatchSummary();
             QueueScan();
         }
 
-        private void AddMetric(string caption, string value)
+        private void ExpandInitialSection(Section errors, Section handles)
         {
-            var metric = Styled(new VisualElement(), "yl-snapshot-metric");
-            metric.Add(MakeLabel(caption, "yl-kpi-caption"));
-            metric.Add(MakeLabel(value, "yl-kpi-value"));
-            _metrics.Add(metric);
+            // 空快照不消耗首次展开机会，用户主动全部收起后也不再自动展开。
+            if (_state.HasSectionChoice)
+            {
+                return;
+            }
+            var first = errors.Count > 0 ? errors : handles.Count > 0 ? handles : _sections.Find(item => item.Count > 0);
+            if (first != null)
+            {
+                _state.HasSectionChoice = true;
+                _state.ExpandedSections.Add(first.Id);
+                first.Foldout.SetValueWithoutNotify(true);
+            }
         }
 
-        private void AddSection<T>(
+        private void AddMetric(string caption, string value, Section section = null)
+        {
+            Action locate = section is { Count: > 0 } ? () => LocateSection(section) : null;
+            var metric = ResourceWorkbenchWindow.AddMetric(_metrics, caption, value, locate, "yl-snapshot-metric");
+            if (locate != null)
+            {
+                section.Metric = metric;
+                var id = section.Id == "draining-handles" ? "handles" : section.Id;
+                metric.name = "workbench-snapshot-metric-" + id;
+                metric.tooltip = $"定位{caption}的首条匹配记录。筛选结束后若无匹配，定位分区标题。";
+            }
+        }
+
+        private Section AddSection<T>(
             string id, string caption, IReadOnlyList<T> rows, Func<T, (string Text, string Error)> format)
         {
             var section = new Section(id, caption, rows.Count, index => format(rows[index]));
-            section.Foldout.SetValueWithoutNotify(_state.ExpandedSections.Contains(id));
+            section.Foldout.SetValueWithoutNotify(section.Count > 0 && _state.ExpandedSections.Contains(id));
             section.Reset(_filter.Length != 0);
             section.Foldout.RegisterValueChangedCallback(evt =>
             {
+                _state.HasSectionChoice = true;
                 if (evt.newValue)
                 {
                     _state.ExpandedSections.Add(id);
@@ -362,6 +393,7 @@ namespace YLFramework.Editor.Resource
             });
             _sections.Add(section);
             _details.Add(section.Foldout);
+            return section;
         }
 
         private void HandleFilterChange(ChangeEvent<string> evt)
@@ -438,6 +470,10 @@ namespace YLFramework.Editor.Resource
             Section firstMatch = null;
             foreach (var section in _sections)
             {
+                if (section.Metric != null && section.Metric.enabledSelf != section.CanLocate)
+                {
+                    section.Metric.SetEnabled(section.CanLocate);
+                }
                 // 扫描按批次轮换。前面的分区若还没扫完，后面先发现的命中项不一定是界面顺序上的第一项。
                 if (!isSearching && firstMatch == null && section.MatchCount > 0)
                 {
@@ -463,21 +499,29 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        private void LocateFirstMatch()
+        private void LocateSection(Section section)
         {
-            if (_firstMatch == null)
+            if (section == null || !section.CanLocate)
             {
                 return;
             }
 
             ClearLocation();
-            _firstMatch.Foldout.value = true;
-            if (_firstMatch.NeedsRows)
+            if (section.MatchCount == 0)
+            {
+                // 指标显示采集总数，筛选后该区可能没有匹配。保留筛选和原折叠状态。
+                var heading = section.Foldout.Q<Toggle>();
+                _scroll.ScrollTo(heading);
+                heading.Focus();
+                return;
+            }
+            section.Foldout.value = true;
+            if (section.NeedsRows)
             {
                 int firstRow = 1;
-                _firstMatch.Render(ref firstRow);
+                section.Render(ref firstRow);
             }
-            _locatedRow = _firstMatch.FirstRow;
+            _locatedRow = section.FirstRow;
             _locatedRow.AddToClassList(LocatedClass);
             _locatedRow.focusable = true;
             _locatedRow.tabIndex = -1;
@@ -606,9 +650,17 @@ namespace YLFramework.Editor.Resource
             private int _cursor;
             private bool _hasFilter;
 
+            internal string Id
+            {
+                get;
+            }
             internal Foldout Foldout
             {
                 get;
+            }
+            internal VisualElement Metric
+            {
+                get; set;
             }
             internal int Count
             {
@@ -619,11 +671,13 @@ namespace YLFramework.Editor.Resource
                 get; private set;
             }
             internal bool NeedsScan => _hasFilter && _cursor < Count;
+            internal bool CanLocate => MatchCount > 0 || !NeedsScan;
             internal bool NeedsRows => Foldout.value && _rows.childCount < Math.Min(MatchCount, Limit);
             internal VisualElement FirstRow => _rows[0];
 
             internal Section(string id, string caption, int count, Func<int, (string Text, string Error)> format)
             {
+                Id = id;
                 Count = count;
                 _caption = caption;
                 _format = format;

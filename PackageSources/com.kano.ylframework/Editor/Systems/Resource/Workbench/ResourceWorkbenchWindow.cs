@@ -65,6 +65,7 @@ namespace YLFramework.Editor.Resource
         private AddressableAssetGroup _pendingGroup;
         private string _pendingGroupGuid;
         private string _pendingAssetGuid;
+        private string _pendingSourceGuid;
         private string _pendingError;
         private readonly List<VisualElement> _tabHeaders = new();
         private ScrollView _tabScroll;
@@ -230,6 +231,7 @@ namespace YLFramework.Editor.Resource
         private void OnDisable()
         {
             ResourceWorkbenchInteraction.DismissToast(_shell);
+            ClearProblemFocus(forgetLocation: true);
             CancelPendingDeliveryBuild();
             AddressableAssetSettings.OnModificationGlobal -= OnModified;
             EditorApplication.projectChanged -= QueueRefresh;
@@ -251,6 +253,7 @@ namespace YLFramework.Editor.Resource
         /// <remarks>从当前安装包加载布局和样式。资源缺失时显示错误提示，不会创建替代资产。</remarks>
         public void CreateGUI()
         {
+            ClearProblemFocus(forgetLocation: true);
             CancelPendingDeliveryBuild();
             _filterUpdate?.Pause();
             _filterUpdate = null;
@@ -295,7 +298,7 @@ namespace YLFramework.Editor.Resource
             _feedback.style.display = DisplayStyle.None;
             _profileButton = _shell.Q<Button>("workbench-active-profile");
             _profileButton.enableRichText = false;
-            ResourceWorkbenchInteraction.ShowClippedText(_profileButton, _profileButton);
+            _profileButton.displayTooltipWhenElided = false;
             ResourceWorkbenchMenu.BindTrigger(_profileButton);
             _profileButton.clicked += OpenProfileMenu;
             _context = _shell.Q<Label>("workbench-context");
@@ -342,12 +345,13 @@ namespace YLFramework.Editor.Resource
                 return;
             }
             CancelPendingDeliveryBuild();
+            ClearProblemFocus(forgetLocation: true);
             settings = selected;
             _configurationCheck = null;
             _isValidationStale = false;
             _isResultOpen = false;
             _pendingGroup = null;
-            _pendingGroupGuid = _pendingAssetGuid = null;
+            _pendingGroupGuid = _pendingAssetGuid = _pendingSourceGuid = null;
             _pendingAddition = null;
             if (_shell == null)
             {
@@ -361,6 +365,11 @@ namespace YLFramework.Editor.Resource
         private void SetModalActive(bool isActive)
         {
             _isModalActive = isActive;
+            // 连续编排时，上一项的完成消息不应占用新弹窗的高度。仍保留警告和错误。
+            if (isActive && _authoring != null && _feedback.messageType == HelpBoxMessageType.Info)
+            {
+                _feedback.style.display = DisplayStyle.None;
+            }
             _topbar?.SetEnabled(!isActive);
             _problems?.SetEnabled(!isActive);
         }
@@ -705,9 +714,9 @@ namespace YLFramework.Editor.Resource
 
         private void Feedback(string text, HelpBoxMessageType type)
         {
-            _feedback.text = text;
+            _feedback.text = text ?? "";
             _feedback.messageType = type;
-            _feedback.style.display = DisplayStyle.Flex;
+            _feedback.style.display = string.IsNullOrEmpty(text) ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
         private void ShowError(string text)

@@ -1932,6 +1932,16 @@ namespace YLFramework.Tests.Resource
                     source = _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(path), group, postEvent: false);
                     source.SetAddress(ContainerAddress, postEvent: false);
                     Assert.That(group.GetAssetEntry(memberGuid), Is.Null, "The member must remain implicit.");
+
+                    // 旧版集合保留了已经丢失的成员时仍可定位集合，移除成员后原检查结果应失效。
+                    var missingGuid = Guid.NewGuid().ToString("N");
+                    var missing = (AddressableAssetEntry)constructor.Invoke(new object[] { missingGuid, candidate.address, null, false });
+                    entries.Add(missing);
+                    var target = ResourceAddressablesAuthoring.Inspect(_settings).Issues.SelectMany(issue => issue.Targets)
+                        .Single(item => item.AssetGuid == missingGuid && item.SourceAssetGuid == source.guid);
+                    Assert.That(ResourceWorkbenchWindow.HasIssueTarget(_settings, target), Is.True);
+                    entries.Remove(missing);
+                    Assert.That(ResourceWorkbenchWindow.HasIssueTarget(_settings, target), Is.False);
                 }
                 else
                 {

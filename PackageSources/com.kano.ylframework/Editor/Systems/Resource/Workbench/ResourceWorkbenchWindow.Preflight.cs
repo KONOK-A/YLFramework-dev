@@ -7,6 +7,7 @@ using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 using BuildCheck = YLFramework.Editor.Resource.ResourceEditorOperations.BuildCheck;
 using BuildCheckKind = YLFramework.Editor.Resource.ResourceEditorOperations.BuildCheckKind;
 using BuildCheckState = YLFramework.Editor.Resource.ResourceEditorOperations.BuildCheckState;
+using ExtensionNotice = YLFramework.Editor.Resource.ResourceWorkbenchExtensionHost.Notice;
 using static YLFramework.Editor.Resource.ResourceDeliveryChecks;
 
 namespace YLFramework.Editor.Resource
@@ -91,17 +92,28 @@ namespace YLFramework.Editor.Resource
                 }
 
                 var isRemoteCatalogDisabled = _settings && !_preflight.IsRemoteCatalogEnabled;
-                var updateBlocker = isRemoteCatalogDisabled ? UpdateRequiresRemoteCatalog : commonBlocker;
+                var updateBlocker = isRemoteCatalogDisabled
+                    ? "内容更新不可用。请开启并保存远端 Catalog。"
+                    : commonBlocker;
                 var isBusy = _window._pendingDeliveryBuild != null;
                 var fullBlocker = commonBlocker;
                 if (!isBusy && fullBlocker == null && IsPreviousArchive(_session.LastFullArchivePath, _fullPath.value))
                 {
                     fullBlocker = "上次全量构建已使用此归档，请选择新路径。";
                 }
-                _fullBuild.SetEnabled(!isBusy && fullBlocker == null && !string.IsNullOrWhiteSpace(_fullPath.value));
-                _updateBuild.SetEnabled(!isBusy && updateBlocker == null && !string.IsNullOrWhiteSpace(_updatePath.value));
+                if (string.IsNullOrWhiteSpace(_fullPath.value))
+                {
+                    fullBlocker ??= "请选择新归档路径。";
+                }
+                if (string.IsNullOrWhiteSpace(_updatePath.value))
+                {
+                    updateBlocker ??= "请选择目标 Player 对应的可信历史归档。";
+                }
+                _fullBuild.SetEnabled(!isBusy && fullBlocker == null);
+                _updateBuild.SetEnabled(!isBusy && updateBlocker == null);
+                _updateSettings.style.display = isRemoteCatalogDisabled ? DisplayStyle.Flex : DisplayStyle.None;
                 ShowMessage(_fullAvailability, fullBlocker, isNeutral: true);
-                ShowMessage(_updateAvailability, updateBlocker, isError: isRemoteCatalogDisabled, isNeutral: true);
+                ShowMessage(_updateAvailability, updateBlocker, isNeutral: true);
             }
 
             private void ShowChecks(IReadOnlyList<BuildCheck> checks)
@@ -124,6 +136,7 @@ namespace YLFramework.Editor.Resource
                         passed++;
                     }
                 }
+                _checks.style.display = _checks.childCount == 0 ? DisplayStyle.None : DisplayStyle.Flex;
                 _passedChecks.text = $"已通过（{passed}）";
                 _passedChecks.style.display = passed == 0 ? DisplayStyle.None : DisplayStyle.Flex;
             }
@@ -260,7 +273,14 @@ namespace YLFramework.Editor.Resource
                             card.Add(list);
                             section.Add(card);
                         }
-                        _buildNotices.AddRange(notices);
+                        foreach (var notice in notices)
+                        {
+                            if (!_buildNotices.Any(item => item.Source == title &&
+                                item.Notice.Text == notice.Text && item.Notice.Severity == notice.Severity))
+                            {
+                                _buildNotices.Add((title, notice));
+                            }
+                        }
                     }, typeName =>
                     {
                         var card = ExtensionCard(section, "扩展报告暂不可用");
@@ -280,7 +300,7 @@ namespace YLFramework.Editor.Resource
                 ShowBuildNotices(_updateNoticeSlot);
                 if (_confirmationNoticeSlot != null)
                 {
-                    ShowBuildNotices(_confirmationNoticeSlot);
+                    ShowBuildNotices(_confirmationNoticeSlot, _pinnedNoticeSlot);
                 }
             }
 
@@ -299,31 +319,66 @@ namespace YLFramework.Editor.Resource
                 _ => "pending"
             };
 
-            private void ShowBuildNotices(VisualElement slot)
+            private (string Source, ExtensionNotice Notice)[] PinnedBuildNotices()
+            {
+                const int MaxPinnedCharacters = 64;
+                // 固定区只容纳两条短警告。框架包的交付提醒优先，同一来源不挤占另一来源的位置。
+                var candidates = _buildNotices.Where(item =>
+                {
+                    if (item.Notice.Severity is not (HelpBoxMessageType.Warning or HelpBoxMessageType.Error))
+                    {
+                        return false;
+                    }
+                    string text = item.Source + " · " + item.Notice.Text;
+                    return text.Length <= MaxPinnedCharacters && !text.Contains('\n') && !text.Contains('\r');
+                }).OrderByDescending(item => item.Notice.FromFrameworkPackage).ToArray();
+                var firstPerSource = candidates.GroupBy(item => item.Source).Select(group => group.First());
+                return firstPerSource.Concat(candidates).Distinct().Take(2).ToArray();
+            }
+
+            private void ShowBuildNotices(VisualElement slot, VisualElement pinned = null)
             {
                 slot.Clear();
+                if (pinned != null)
+                {
+                    pinned.Clear();
+                    pinned.style.display = DisplayStyle.None;
+                }
                 if (_buildNotices.Count == 0)
                 {
                     return;
                 }
 
+                var fixedNotices = pinned == null ? null : PinnedBuildNotices();
                 var list = new VisualElement { name = "workbench-delivery-build-notices" };
-                foreach (var notice in _buildNotices)
+                foreach (var (source, notice) in _buildNotices)
                 {
-                    var (caption, style) = notice.Severity switch
+                    var style = notice.Severity switch
                     {
-                        HelpBoxMessageType.Error => ("注意", "error"),
-                        HelpBoxMessageType.Warning => ("提醒", "warning"),
-                        _ => ("提示", "info")
+                        HelpBoxMessageType.Error => "error",
+                        HelpBoxMessageType.Warning => "warning",
+                        _ => "info"
                     };
                     var row = Styled(new VisualElement { name = "workbench-delivery-build-notice" },
                         "yl-delivery-check", "yl-delivery-build-notice", "yl-delivery-notice-" + style);
                     row.Add(Styled(new VisualElement { pickingMode = PickingMode.Ignore },
                         "yl-delivery-dot", "yl-delivery-dot-" + ExtensionState(notice.Severity)));
-                    row.Add(Styled(LiteralLabel(caption + " · " + notice.Text), "yl-delivery-check-detail"));
-                    list.Add(row);
+                    string text = source + " · " + notice.Text;
+                    row.Add(Styled(LiteralLabel(text), "yl-delivery-check-detail"));
+                    if (fixedNotices != null && fixedNotices.Contains((source, notice)))
+                    {
+                        pinned.Add(row);
+                        pinned.style.display = DisplayStyle.Flex;
+                    }
+                    else
+                    {
+                        list.Add(row);
+                    }
                 }
-                slot.Add(list);
+                if (list.childCount > 0)
+                {
+                    slot.Add(list);
+                }
             }
 
             private static string ExtensionAssetGuid(string path)

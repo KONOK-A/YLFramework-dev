@@ -21,6 +21,7 @@ namespace YLFramework.Editor.Resource
                 _members = new();
             private readonly Dictionary<string, string[]> _labelOrders = new(StringComparer.Ordinal);
             private readonly List<string> _lines = new();
+            private HashSet<string> _newBundleEntries;
             private string _unavailable;
 
             internal string Summary
@@ -29,6 +30,8 @@ namespace YLFramework.Editor.Resource
             }
 
             internal IReadOnlyList<string> Lines => _lines;
+
+            internal bool CreatesBundle(string guid) => _newBundleEntries?.Contains(guid) == true;
 
             internal PackingPreview(AddressableAssetGroup target, IReadOnlyList<Row> rows)
             {
@@ -244,6 +247,11 @@ namespace YLFramework.Editor.Resource
                     var key = (Unit(entry), scene);
                     bool exists = original.Contains(key);
                     (exists ? merged : created).Add(key);
+                    if (!exists)
+                    {
+                        _newBundleEntries ??= new HashSet<string>(StringComparer.Ordinal);
+                        _newBundleEntries.Add(entry.Guid);
+                    }
                     return (scene ? "场景" : "普通资产") + (exists ? "合入已有包" : "进入新包");
                 }
 

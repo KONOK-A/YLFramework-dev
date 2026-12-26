@@ -46,7 +46,7 @@ namespace YLFramework.Editor.Resource
                         _instances.Add(type, extension);
                     }
 
-                    var report = new Report();
+                    var report = new Report(type);
                     extension.InspectDelivery(context, report);
                     if (report.Rows.Count > 0 || report.Notices.Count > 0)
                     {
@@ -102,11 +102,13 @@ namespace YLFramework.Editor.Resource
         {
             internal readonly string Text;
             internal readonly HelpBoxMessageType Severity;
+            internal readonly bool FromFrameworkPackage;
 
-            internal Notice(string text, HelpBoxMessageType severity)
+            internal Notice(string text, HelpBoxMessageType severity, bool fromFrameworkPackage)
             {
                 Text = text;
                 Severity = severity;
+                FromFrameworkPackage = fromFrameworkPackage;
             }
         }
 
@@ -114,6 +116,14 @@ namespace YLFramework.Editor.Resource
         {
             internal readonly List<Row> Rows = new();
             internal readonly List<Notice> Notices = new();
+            private readonly bool _fromFrameworkPackage;
+
+            internal Report(Type extensionType)
+            {
+                // 仅用于确认页的展示顺序，不改变扩展调用顺序或预检结果。
+                var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(extensionType.Assembly);
+                _fromFrameworkPackage = package?.name.StartsWith("com.kano.ylframework.", StringComparison.Ordinal) == true;
+            }
 
             public void AddRow(string label, string value, HelpBoxMessageType severity, string assetPath = null)
             {
@@ -130,7 +140,7 @@ namespace YLFramework.Editor.Resource
                 {
                     throw new ArgumentException("构建提示须提供内容。", nameof(text));
                 }
-                Notices.Add(new Notice(text, severity));
+                Notices.Add(new Notice(text, severity, _fromFrameworkPackage));
             }
         }
     }

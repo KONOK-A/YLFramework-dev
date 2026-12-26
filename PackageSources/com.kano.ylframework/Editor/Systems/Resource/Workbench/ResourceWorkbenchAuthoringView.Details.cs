@@ -66,7 +66,7 @@ namespace YLFramework.Editor.Resource
             }
             else if (!_isNarrow)
             {
-                PingAsset(row.Path);
+                PingAsset(row);
             }
 
             ShowItemDetails(GetTableFocusTarget());
@@ -77,17 +77,17 @@ namespace YLFramework.Editor.Resource
         private void RefreshDetails()
         {
             var selected = SelectedRows();
-            var canEdit = selected.Length > 0 && selected.All(row => row.CanEdit) && CanAuthor;
+            bool canEdit = EntryEditBlocked(selected, requiresAsset: false) == null;
             // 原资产已丢失时仍能移除登记，但不允许对它改地址、改标签或移动分组。
             var canEditAssets = canEdit && selected.All(row => !row.IsMissingAsset);
             var group = _query.Groups.FirstOrDefault(item => item.Asset == _activeGroup);
-            var canAddEntries = _query.Groups.Any(item => item.CanEdit) && CanAuthor;
+            bool canAddEntries = CanAuthor && _query.Groups.Any(IsWritableTarget);
+            bool canMove = canEditAssets && canAddEntries;
             _add.SetEnabled(canAddEntries);
             _createAtlas.SetEnabled(canAddEntries);
-            _move.SetEnabled(canEditAssets && _query.Groups.Any(item => item.CanEdit));
+            _move.SetEnabled(canMove);
             _address.SetEnabled(canEditAssets);
             _labels.SetEnabled(canEditAssets);
-            _remove.SetEnabled(canEdit);
             _viewDetails.SetEnabled(group != null || selected.Length != 0);
             _viewDetails.text = selected.Length != 0 || group == null ? "查看详情" : "分组设置";
             UpdateEntrySummary(selected.Length);
@@ -120,7 +120,7 @@ namespace YLFramework.Editor.Resource
 
             if (selected.Length == 1)
             {
-                RefreshSingleEntryDetail(selected[0], canEdit, canEditAssets);
+                RefreshSingleEntryDetail(selected[0], canEdit, canEditAssets, canMove);
                 return;
             }
 
@@ -135,24 +135,39 @@ namespace YLFramework.Editor.Resource
             }
 
             card.Add(Styled(LiteralLabel($"已选择 {selected.Length} 项"), "yl-card-title"));
-            if (!canEdit)
+            if (!canEditAssets)
             {
-                card.Add(Styled(LiteralLabel("选择范围包含只读条目，编辑前请调整选中范围。"), "yl-empty-copy"));
+                card.Add(Styled(Wrapped(EntryEditBlocked(selected)), "yl-empty-copy"));
             }
-            card.Add(EntryEditActions(canEditAssets));
+            var edit = Styled(Toolbar(), "yl-detail-actions");
+            edit.name = "workbench-detail-edit";
+            edit.Add(Button("编辑地址", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Address)));
+            edit.Add(Button("编辑标签", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Labels)));
+            edit.SetEnabled(canEditAssets);
+            card.Add(edit);
+
+            var actions = CreateDetailActions();
+            AddOwnershipActions(actions, canEdit, canMove);
+            card.Add(actions);
         }
 
-        private VisualElement EntryEditActions(bool canEdit)
+        private static VisualElement CreateDetailActions()
         {
-            var actions = Styled(Toolbar(), "yl-detail-actions");
+            var actions = Styled(Toolbar(), "yl-detail-actions", "yl-detail-ownership");
             actions.name = "workbench-detail-actions";
-            var address = Button("编辑地址", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Address));
-            var labels = Button("编辑标签", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Labels));
-            address.SetEnabled(canEdit);
-            labels.SetEnabled(canEdit);
-            actions.Add(address);
-            actions.Add(labels);
             return actions;
+        }
+
+        private void AddOwnershipActions(VisualElement actions, bool canRemove, bool canMove)
+        {
+            var move = Button("移动到分组", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Move));
+            move.name = "workbench-detail-move";
+            move.SetEnabled(canMove);
+            actions.Add(move);
+            var remove = Button("从分组移除", "yl-danger", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Remove));
+            remove.name = "workbench-detail-remove";
+            remove.SetEnabled(canRemove);
+            actions.Add(remove);
         }
 
         private VisualElement GetTableFocusTarget() => _table.Q<ScrollView>()?.contentContainer ?? _table;
@@ -169,12 +184,27 @@ namespace YLFramework.Editor.Resource
             _summary.tooltip = isShortSummary ? full : null;
         }
 
+        internal void ReturnToProblems()
+        {
+            // 从总览定位后可能尚未完成首次布局。此时重开问题，旧的定位不能再把焦点带回表格或抽屉。
+            _locateAfterLayout = null;
+            CloseDrawer(restoreFocus: false);
+        }
+
         internal void FocusLocatedSelection(string groupControl = null)
         {
             if (!(Root.layout.width > 0))
             {
                 // 跨页定位时，首次布局才决定详情是否需要移入抽屉。
-                _locateAfterLayout = () => FocusLocatedSelection(groupControl);
+                var previous = Root.focusController?.focusedElement;
+                _locateAfterLayout = () =>
+                {
+                    var focused = Root.focusController?.focusedElement;
+                    if (_editor == null && (focused == null || focused == previous))
+                    {
+                        FocusLocatedSelection(groupControl);
+                    }
+                };
                 return;
             }
             if (_table.selectedIndex >= 0)
@@ -239,13 +269,17 @@ namespace YLFramework.Editor.Resource
             metadata.Add(row);
         }
 
-        private static void PingAsset(string path)
+        private void PingAsset(ResourceWorkbenchQuery.Row row)
         {
-            if (!string.IsNullOrEmpty(path) && AssetDatabase.LoadMainAssetAtPath(path) is Object asset && asset)
+            if (string.IsNullOrEmpty(row.Path) || string.IsNullOrEmpty(row.AssetGuid) ||
+                AssetDatabase.AssetPathToGUID(row.Path, AssetPathToGUIDOptions.OnlyExistingAssets) != row.AssetGuid ||
+                AssetDatabase.LoadMainAssetAtPath(row.Path) is not Object asset || !asset)
             {
-                Selection.activeObject = asset;
-                EditorGUIUtility.PingObject(asset);
+                _showError("源资产已移动、被替换或丢失，请重新选择条目。");
+                return;
             }
+            Selection.activeObject = asset;
+            EditorGUIUtility.PingObject(asset);
         }
     }
 }

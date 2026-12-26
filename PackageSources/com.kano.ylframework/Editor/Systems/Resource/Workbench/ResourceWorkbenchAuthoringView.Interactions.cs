@@ -113,6 +113,11 @@ namespace YLFramework.Editor.Resource
                 return;
             }
 
+            if (_editor?.Q("workbench-atlas-create-dialog")?.userData is ResourceAtlasCreateView atlas)
+            {
+                atlas.ScheduleCheck();
+            }
+
             var previous = _addressBeforeWindowSwitch;
             _addressBeforeWindowSwitch = null;
             if (previous?.AddressSelection is { } selection && previous == _singleEntryDetail &&
@@ -193,7 +198,7 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        internal void CloseDrawer(bool animate = false)
+        private void CloseDrawer(bool animate = false, bool restoreFocus = true)
         {
             if (!_isDrawerOpen)
             {
@@ -223,7 +228,7 @@ namespace YLFramework.Editor.Resource
             UpdateDrawer();
             var focus = _focusBeforeDrawer;
             _focusBeforeDrawer = null;
-            if (_isDetailsWindowUnfocused)
+            if (!restoreFocus || _isDetailsWindowUnfocused)
             {
                 return;
             }

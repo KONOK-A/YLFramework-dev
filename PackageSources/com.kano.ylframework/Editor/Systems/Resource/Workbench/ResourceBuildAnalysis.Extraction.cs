@@ -350,14 +350,20 @@ namespace YLFramework.Editor.Resource
                 _context = new BuildContext(_settings);
             }
 
-            private void Verify(Group added = null)
+            internal void VerifyContext() => VerifyContext(null);
+
+            private void VerifyContext(Group added)
             {
                 if (_isClosed || _report._readOnlyReason != null || !_context.Matches(added) ||
                     !ResourceBuildLayoutReader.IsUnchanged(_report.ReportPath, _report.Digest))
                 {
                     Expire();
                 }
+            }
 
+            private void Verify(Group added = null)
+            {
+                VerifyContext(added);
                 var dependencies = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
                 foreach (var item in Items)
                 {

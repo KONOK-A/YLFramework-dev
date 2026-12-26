@@ -1,5 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
+using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -24,7 +26,7 @@ namespace YLFramework.Editor.Resource
             owner.RegisterCallback<TooltipEvent>(evt =>
             {
                 var hint = owner.tooltip;
-                if (!caption.isElided || (tooltipIncludesFullText && !string.IsNullOrEmpty(hint)))
+                if ((tooltipIncludesFullText && !string.IsNullOrEmpty(hint)) || !IsClipped(caption))
                 {
                     return;
                 }
@@ -32,6 +34,25 @@ namespace YLFramework.Editor.Resource
                 evt.rect = owner.worldBound;
                 evt.StopImmediatePropagation();
             }, TrickleDown.TrickleDown);
+        }
+
+        private static bool IsClipped(TextElement caption)
+        {
+            if (caption.isElided)
+            {
+                return true;
+            }
+
+            // Unity 2022 切换选中粗体后，宽度未变的省略文本有时会丢失 isElided。只在请求提示时核对。
+            var style = caption.resolvedStyle;
+            if (style.textOverflow != TextOverflow.Ellipsis || style.whiteSpace != WhiteSpace.NoWrap)
+            {
+                return false;
+            }
+
+            var width = caption.MeasureTextSize(caption.text, float.NaN, VisualElement.MeasureMode.Undefined,
+                float.NaN, VisualElement.MeasureMode.Undefined).x;
+            return width > caption.contentRect.width + 1f;
         }
 
         internal static bool IsKeyboard(VisualElement element) => HasAncestorClass(element, Keyboard);
@@ -238,6 +259,54 @@ namespace YLFramework.Editor.Resource
             viewport.RegisterCallback<GeometryChangedEvent>(_ => update.ExecuteLater(0));
         }
 
+        internal static void BindSearchFocus(ToolbarSearchField search, Label placeholder = null)
+        {
+            // 分组菜单会拦截内部的 FocusOutEvent。捕获搜索框子控件实际取得或失去焦点的事件。
+            search.RegisterCallback<FocusEvent>(_ => SetSearchFocus(search, placeholder, true), TrickleDown.TrickleDown);
+            search.RegisterCallback<BlurEvent>(evt => SetSearchFocus(search, placeholder,
+                ResourceWorkbenchFocus.IsInside(search, evt.relatedTarget as VisualElement)), TrickleDown.TrickleDown);
+            if (placeholder != null)
+            {
+                placeholder.pickingMode = PickingMode.Ignore;
+                search.RegisterValueChangedCallback(_ => RefreshSearch(search, placeholder));
+                RefreshSearch(search, placeholder);
+            }
+        }
+
+        internal static void RefreshSearch(ToolbarSearchField search, Label placeholder) =>
+            SetSearchFocus(search, placeholder,
+                ResourceWorkbenchFocus.IsInside(search, search.focusController?.focusedElement as VisualElement));
+
+        private static void SetSearchFocus(ToolbarSearchField search, Label placeholder, bool isFocused)
+        {
+            search.parent.EnableInClassList("yl-search-wrapper--focused", isFocused);
+            if (placeholder != null)
+            {
+                placeholder.style.display = !isFocused && string.IsNullOrEmpty(search.value)
+                    ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+        }
+
+        internal static void RevealSelectedItem(ListView list)
+        {
+            int index = list.selectedIndex;
+            if (index < 0)
+            {
+                return;
+            }
+
+            // Unity 2022 在不足两行高的视口按索引滚动会切掉行首。已生成的行按实际边界露出。
+            var row = list.GetRootElementForIndex(index);
+            if (row != null)
+            {
+                list.Q<ScrollView>().ScrollTo(row);
+            }
+            else
+            {
+                list.ScrollToItem(index);
+            }
+        }
+
         internal static void BindCollection(VisualElement list)
         {
             const string Selectable = "yl-selectable-list";
@@ -246,6 +315,10 @@ namespace YLFramework.Editor.Resource
                 return;
             }
             list.AddToClassList(Selectable);
+            // 焦点和拖放提示覆盖列表，不挤占表头、滚动条或虚拟行的布局空间。
+            var outline = new VisualElement { pickingMode = PickingMode.Ignore };
+            outline.AddToClassList("yl-list-outline");
+            list.hierarchy.Add(outline);
             list.RegisterCallback<FocusInEvent>(_ => list.AddToClassList(CollectionFocus));
             list.RegisterCallback<FocusOutEvent>(evt =>
             {
@@ -333,6 +406,12 @@ namespace YLFramework.Editor.Resource
                 _element.RemoveFromClassList(initialClass);
                 _initialClass = null;
             }
+        }
+
+        internal static void CopyToClipboard(VisualElement origin, string text, string confirmation)
+        {
+            EditorGUIUtility.systemCopyBuffer = text;
+            ShowToast(origin, confirmation);
         }
 
         internal static void ShowToast(VisualElement origin, string message)

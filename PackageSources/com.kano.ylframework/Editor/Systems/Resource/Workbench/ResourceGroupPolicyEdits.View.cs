@@ -73,6 +73,7 @@ namespace YLFramework.Editor.Resource
             var renameButton = StyledButton("重命名分组…", renameGroup, "yl-secondary");
             renameButton.name = "group-policy-rename";
             renameButton.AddToClassList("yl-policy-rename");
+            renameButton.AddToClassList("yl-tool-action");
             header.Add(renameButton);
 
             var pending = Help("");
@@ -556,6 +557,7 @@ namespace YLFramework.Editor.Resource
                     }
                 }, "yl-secondary");
                 inspector.name = "group-policy-select-group";
+                inspector.AddToClassList("yl-tool-action");
                 card.Add(inspector);
             }
         }

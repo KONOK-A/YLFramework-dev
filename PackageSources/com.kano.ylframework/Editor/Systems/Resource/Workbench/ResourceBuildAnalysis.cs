@@ -108,7 +108,7 @@ namespace YLFramework.Editor.Resource
         internal readonly bool IsContentUpdate;
         internal readonly IReadOnlyList<Bundle> Bundles;
         private readonly Dictionary<BuildLayout.Bundle, Bundle> _byBundle = new();
-        private readonly Dictionary<string, string> _qualifiedNames = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _qualifiedNames;
 
         internal ResourceBuildAnalysis(BuildLayout layout, string reportPath, string digest,
             AddressableAssetSettings settings = null, IReadOnlyDictionary<BuildLayout.Bundle, string> files = null,
@@ -129,6 +129,9 @@ namespace YLFramework.Editor.Resource
                 _byBundle.Add(data, new Bundle(data, file));
             }
             Bundles = _byBundle.Values.ToArray();
+            // 以整份报告为准，筛选和跳转时同一行的简称不变。
+            _qualifiedNames = ResourceWorkbenchQuery.QualifyAssetNames(
+                Bundles.SelectMany(bundle => bundle.Assets).Select(asset => asset.Path));
             QualifyNames();
             foreach (var bundle in Bundles)
             {
@@ -157,26 +160,6 @@ namespace YLFramework.Editor.Resource
 
         private void QualifyNames()
         {
-            // 以整份报告为准，筛选和跳转时同一行的简称不变。只为重名项保留可区分的路径后缀。
-            var paths = Bundles.SelectMany(bundle => bundle.Assets).Select(asset => asset.Path)
-                .Where(path => !string.IsNullOrEmpty(path)).Distinct(StringComparer.Ordinal);
-            var conflicts = paths.GroupBy(Path.GetFileName, StringComparer.Ordinal);
-            while (true)
-            {
-                var matches = conflicts.Where(group => group.Count() > 1).SelectMany(group => group).ToArray();
-                if (matches.Length == 0)
-                {
-                    break;
-                }
-                foreach (var path in matches)
-                {
-                    var end = path.Length - AssetName(path).Length - 1;
-                    int start = end <= 0 ? 0 : path.LastIndexOf('/', end - 1) + 1;
-                    _qualifiedNames[path] = path.Substring(start);
-                }
-                conflicts = matches.GroupBy(AssetName, StringComparer.Ordinal);
-            }
-
             foreach (var bundle in Bundles)
             {
                 if (bundle.SingleAssetPath != null)

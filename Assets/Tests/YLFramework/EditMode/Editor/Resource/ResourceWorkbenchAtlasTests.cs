@@ -205,6 +205,78 @@ namespace YLFramework.Tests.Resource
             }
         }
 
+        [UnityTest]
+        public IEnumerator AtlasWizardRechecksAnExternallyOccupiedPathOnFocusWithoutLosingInput()
+        {
+            yield return WaitForEditor();
+            var selection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                ResourceWorkbenchWindow.OpenForSelection(_group);
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                root.style.width = 1400;
+                root.style.height = 700;
+                yield return WaitFor(() => root.Q<Button>("workbench-create-atlas")?.resolvedStyle.display == DisplayStyle.Flex);
+                var authoring = (ResourceWorkbenchAuthoringView)typeof(ResourceWorkbenchWindow)
+                    .GetField("_authoring", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
+                Selection.objects = new Object[] { _texture };
+                Submit(root.Q<Button>("workbench-create-atlas"));
+                var dialog = root.Q("workbench-atlas-create-dialog");
+                var submit = dialog.Q<Button>("workbench-atlas-submit");
+                var feedback = dialog.Q<Label>("workbench-atlas-feedback");
+                const string AtlasAddress = "atlas/keep-draft";
+                dialog.Q<TextField>("workbench-atlas-path").value = _output;
+                dialog.Q<TextField>("workbench-atlas-address").value = AtlasAddress;
+                yield return WaitFor(() => submit.enabledSelf);
+                Assert.That(dialog.Q("workbench-atlas-requirement").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+
+                authoring.SetDetailsWindowFocus(false);
+                Assert.That(File.Exists(_output) || File.Exists(_output + ".meta"), Is.False);
+                var external = new SpriteAtlasAsset();
+                try
+                {
+                    SpriteAtlasAsset.Save(external, _output);
+                }
+                finally
+                {
+                    Object.DestroyImmediate(external);
+                }
+                AssetDatabase.ImportAsset(_output, ImportAssetOptions.ForceSynchronousImport);
+                var atlasBytes = File.ReadAllBytes(_output);
+                var metadata = File.ReadAllBytes(_output + ".meta");
+                authoring.SetDetailsWindowFocus(true);
+                Assert.That(submit.enabledSelf, Is.False, "回到工作台时必须立即禁用创建按钮。");
+                yield return WaitFor(() => feedback.ClassListContains("yl-error"));
+                Assert.That(feedback.text, Does.Contain(_output));
+                Assert.That(submit.enabledSelf, Is.False);
+                var problem = dialog.Q<Button>("workbench-atlas-problem");
+                Assert.That(problem, Is.Not.Null);
+                Assert.That(dialog.Q<ScrollView>(className: "yl-entry-edit-scroll").Contains(problem), Is.False);
+                Submit(problem);
+                yield return WaitFor(() => feedback.focusController.focusedElement == feedback);
+                Assert.That(root.Q("workbench-atlas-create-dialog"), Is.SameAs(dialog));
+                Assert.That(dialog.Q<TextField>("workbench-atlas-path").value, Is.EqualTo(_output));
+                Assert.That(dialog.Q<TextField>("workbench-atlas-address").value, Is.EqualTo(AtlasAddress));
+                Assert.That(dialog.Q<ObjectField>("workbench-atlas-source-0").value, Is.SameAs(_texture));
+                var group = dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-atlas-group");
+                Assert.That(group.value, Is.EqualTo(_group.Name));
+                Submit(dialog.Q<Button>("workbench-atlas-cancel"));
+                Assert.That(File.ReadAllBytes(_output), Is.EqualTo(atlasBytes));
+                Assert.That(File.ReadAllBytes(_output + ".meta"), Is.EqualTo(metadata));
+                Assert.That(_settings.FindAssetEntry(AssetDatabase.AssetPathToGUID(_output)), Is.Null);
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = selection;
+            }
+        }
+
         [Test]
         public void SuggestedPathSkipsExistingAssetAndOrphanMetaInTheCommonSourceFolder()
         {
@@ -474,8 +546,11 @@ namespace YLFramework.Tests.Resource
             var title = add.parent.Q<Label>(className: "yl-card-title");
             Assert.That(address.tooltip, Does.Contain("文件名").And.Contain("手动"));
             Assert.That(dialog.Q(className: "yl-form-hint"), Is.Null);
-            var feedback = dialog.Q<Label>("workbench-atlas-feedback");
-            Assert.That(feedback.text, Does.Contain("撤销").And.Contain("保留"));
+            var impact = dialog.Q<Label>("workbench-atlas-impact");
+            Assert.That(impact, Is.Not.Null);
+            Assert.That(impact.text, Does.Contain("撤销").And.Contain("保留"));
+            var scroll = dialog.Q<ScrollView>(className: "yl-entry-edit-scroll");
+            Assert.That(scroll.Contains(impact), Is.False);
             var originalWidth = dialog.style.width;
             foreach (int width in new[] { 680, 380 })
             {
@@ -486,7 +561,9 @@ namespace YLFramework.Tests.Resource
                 float right = drop.worldBound.xMax;
                 Assert.That(groupBox.worldBound.xMin, Is.EqualTo(left).Within(1), "目标分组");
                 Assert.That(addressBox.worldBound.xMin, Is.EqualTo(left).Within(1), "登记地址");
-                Assert.That(feedback.worldBound.yMin, Is.GreaterThanOrEqualTo(addressBox.worldBound.yMax - 1), "撤销提示");
+                Assert.That(impact.worldBound.yMin, Is.GreaterThanOrEqualTo(scroll.worldBound.yMax - 1), "撤销提示");
+                Assert.That(impact.worldBound.yMax, Is.LessThanOrEqualTo(dialog.Q("workbench-atlas-submit").worldBound.yMin + 1));
+                Assert.That(impact.isElided, Is.False);
                 Assert.That(title.worldBound.center.y, Is.EqualTo(add.worldBound.center.y).Within(1), "来源标题");
                 Assert.That(browse.worldBound.center.y, Is.EqualTo(pathBox.worldBound.center.y).Within(1), "浏览按钮");
                 foreach (var control in new[] { add, browse, groupBox, addressBox,

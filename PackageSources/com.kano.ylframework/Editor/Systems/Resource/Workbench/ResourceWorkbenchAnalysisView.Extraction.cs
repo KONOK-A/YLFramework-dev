@@ -14,6 +14,7 @@ namespace YLFramework.Editor.Resource
     {
         private VisualElement _modal;
         private ResourceBuildAnalysis.Extraction _extraction;
+        private Action _checkExtraction;
         private Label _notice;
 
         private void BeginExtraction()
@@ -24,6 +25,7 @@ namespace YLFramework.Editor.Resource
             }
             try
             {
+                ApplyPendingFilter();
                 _extraction = _analysis.PrepareExtraction(_settings, _checked);
                 ShowExtraction();
             }
@@ -46,9 +48,11 @@ namespace YLFramework.Editor.Resource
             var addresses = items.ToDictionary(item => item.Guid, item => item.Path, StringComparer.Ordinal);
             var dialog = Styled(new VisualElement { name = "workbench-extraction" }, "yl-card", "yl-entry-edit-dialog");
             var count = items.SelectMany(item => item.Bundles).Distinct().Count();
+            int hidden = HiddenSelectionCount;
             var heading = Styled(new VisualElement(), "yl-entry-edit-title", "yl-form-row", "yl-form-heading");
             heading.Add(Styled(LiteralLabel("提取共享资源"), "yl-card-title"));
-            heading.Add(Styled(LiteralLabel($"{items.Count} 个资源 · 涉及 {count} 个包"), "yl-muted"));
+            var scope = $"可提取 {items.Count} 项 · 涉及 {count} 个包";
+            heading.Add(Styled(LiteralLabel(hidden > 0 ? $"{scope} · 筛选外 {hidden} 项" : scope), "yl-muted"));
             dialog.Add(heading);
             var scroll = Styled(new ScrollView(), "yl-entry-edit-scroll");
             var body = Styled(new VisualElement(), "yl-entry-edit-content");
@@ -80,8 +84,13 @@ namespace YLFramework.Editor.Resource
             var accept = new Toggle { name = "workbench-extraction-risk", text = "已确认可能新增的网络依赖" };
             body.Add(accept);
             int index = 0;
+            var issues = new SortedList<int, (string Badge, string Message)>();
             ListView list = null;
             var address = new TextField("新地址") { name = "workbench-extraction-address", value = items[0].Path };
+            var feedback = Styled(Wrapped(""), "yl-form-next");
+            feedback.name = "workbench-extraction-feedback";
+            feedback.focusable = true;
+            feedback.tabIndex = -1;
             if (items.Count == 1)
             {
                 var source = Styled(new VisualElement(), "yl-form-row", "yl-form-next", "yl-extraction-source");
@@ -91,22 +100,33 @@ namespace YLFramework.Editor.Resource
             }
             else
             {
-                list = BuildExtractionList(items, addresses);
+                list = BuildExtractionList(items, addresses, issues);
+                // 低矮视口至少保留两行，其余空间优先显示正在编辑的地址和错误。
+                scroll.contentViewport.RegisterCallback<GeometryChangedEvent>(evt =>
+                {
+                    if (evt.newRect.height > 0 && evt.newRect.height != evt.oldRect.height)
+                    {
+                        int rows = Mathf.Clamp(Mathf.FloorToInt((evt.newRect.height - 80) / list.fixedItemHeight), 2, 4);
+                        list.style.maxHeight = rows * list.fixedItemHeight + 4;
+                    }
+                });
                 list.selectionChanged += _ =>
                 {
                     if (list.selectedIndex >= 0)
                     {
                         index = list.selectedIndex;
-                        address.SetValueWithoutNotify(addresses[items[index].Guid]);
+                        ShowCurrentItem();
                     }
                 };
                 body.Add(list);
+                ShowCurrentItem();
             }
             body.Add(Styled(address, "yl-form-field", "yl-form-next"));
-            var feedback = Styled(Wrapped(""), "yl-form-next");
-            feedback.name = "workbench-extraction-feedback";
             body.Add(feedback);
             var actions = Styled(Toolbar(), "yl-entry-edit-actions");
+            var problems = Button("", "yl-secondary", LocateProblem);
+            problems.name = "workbench-extraction-problems";
+            actions.Add(Styled(problems, "yl-tool-action"));
             var reviewRisk = Button("查看联网风险", "yl-secondary", () =>
             {
                 accept.Focus();
@@ -132,7 +152,12 @@ namespace YLFramework.Editor.Resource
             address.RegisterValueChangedCallback(change =>
             {
                 addresses[items[index].Guid] = change.newValue;
-                list?.RefreshItem(index);
+                if (issues.Count == 0)
+                {
+                    list?.RefreshItem(index);
+                }
+                ClearProblems();
+                feedback.text = "";
                 pending?.Pause();
                 ready = false;
                 accept.SetValueWithoutNotify(false);
@@ -142,7 +167,77 @@ namespace YLFramework.Editor.Resource
             });
             accept.RegisterValueChangedCallback(_ => EnableApply());
             ShowStep(dialog, EndExtraction);
+            _checkExtraction = CheckContext;
             Review();
+
+            void ShowCurrentItem()
+            {
+                var item = items[index];
+                // 标签的 ChangeEvent<string> 也会到达地址框，切换行时不能把标题写成登记地址。
+                ((INotifyValueChanged<string>)address.labelElement).SetValueWithoutNotify($"新地址 {index + 1}/{items.Count}");
+                address.tooltip = $"{index + 1}/{items.Count} · {item.Path}";
+                address.SetValueWithoutNotify(addresses[item.Guid]);
+                if (issues.Count != 0)
+                {
+                    feedback.text = CurrentIssue();
+                }
+            }
+
+            string CurrentIssue() => issues.TryGetValue(index, out var issue)
+                ? issue.Message : $"第 {issues.Keys[0] + 1} 项 · {issues.Values[0].Message}";
+
+            void LocateProblem()
+            {
+                if (issues.Count == 0)
+                {
+                    scroll.ScrollTo(feedback);
+                    feedback.Focus();
+                    return;
+                }
+
+                int next = issues.Keys[(issues.IndexOfKey(index) + 1) % issues.Count];
+                if (list != null)
+                {
+                    list.SetSelection(next);
+                    ResourceWorkbenchInteraction.RevealSelectedItem(list);
+                }
+                address.Focus();
+                // 先让提示进入视口。长错误允许向下滚动读完，不能把出错行或输入框挤出视口。
+                scroll.ScrollTo(feedback);
+                scroll.ScrollTo(address);
+                if (list != null)
+                {
+                    scroll.ScrollTo(list);
+                }
+            }
+
+            void ClearProblems()
+            {
+                problems.style.display = DisplayStyle.None;
+                problems.text = "";
+                feedback.RemoveFromClassList("yl-error");
+                if (issues.Count != 0)
+                {
+                    issues.Clear();
+                    list?.RefreshItems();
+                }
+            }
+
+            void CheckContext()
+            {
+                if (dialog.panel == null || _extraction != transaction)
+                {
+                    return;
+                }
+                try
+                {
+                    transaction.VerifyContext();
+                }
+                catch (Exception error) when (IsEditError(error))
+                {
+                    Block(error.Message);
+                }
+            }
 
             Group PreferredTarget()
             {
@@ -171,6 +266,7 @@ namespace YLFramework.Editor.Resource
             {
                 pending?.Pause();
                 pending = null;
+                ClearProblems();
                 ready = false;
                 accept.SetValueWithoutNotify(false);
                 accept.style.display = warning.style.display = DisplayStyle.None;
@@ -181,7 +277,7 @@ namespace YLFramework.Editor.Resource
                     var preview = transaction.Review(target, addresses);
                     if (preview.Errors.Count > 0)
                     {
-                        Block(preview.Errors[0]);
+                        Block(preview.Errors[0], preview);
                         return;
                     }
 
@@ -198,7 +294,6 @@ namespace YLFramework.Editor.Resource
                         accept.style.display = warning.style.display = DisplayStyle.Flex;
                     }
                     feedback.text = $"新增 {items.Count} 个条目，保留源文件和已有引用。";
-                    feedback.RemoveFromClassList("yl-error");
                     EnableApply();
                 }
                 catch (Exception error) when (IsEditError(error))
@@ -207,10 +302,26 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-            void Block(string reason)
+            void Block(string reason, ResourceEntryEdits.Preview preview = null)
             {
+                pending?.Pause();
+                pending = null;
+                ClearProblems();
                 accept.SetValueWithoutNotify(false);
                 accept.style.display = warning.style.display = DisplayStyle.None;
+                if (preview != null)
+                {
+                    CollectExtractionIssues(preview, items, addresses, issues);
+                    if (issues.Count > 0)
+                    {
+                        list?.RefreshItems();
+                        reason = CurrentIssue();
+                    }
+                }
+                int total = preview?.Errors.Count ?? 1;
+                var text = preview?.Conflicts.Count == total ? $"{total} 处冲突" : $"{total} 项问题";
+                problems.text = text + (issues.Count > 1 ? " · 下一项" : " · 查看");
+                problems.style.display = DisplayStyle.Flex;
                 feedback.text = reason;
                 feedback.AddToClassList("yl-error");
                 create.SetEnabled(_analysis.ReadOnlyReason == null);
@@ -312,8 +423,31 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        private static ListView BuildExtractionList(IReadOnlyList<ResourceBuildAnalysis.Duplicate> items,
-            IReadOnlyDictionary<string, string> addresses)
+        private static void CollectExtractionIssues(ResourceEntryEdits.Preview preview,
+            IReadOnlyList<ResourceBuildAnalysis.Duplicate> items, IReadOnlyDictionary<string, string> addresses,
+            SortedList<int, (string Badge, string Message)> issues)
+        {
+            // 同键的示例双方不一定包含所有受影响行。只标记校验给出的 GUID，再按原键取对应说明。
+            var conflicts = preview.Conflicts.ToDictionary(pair => pair.Value.Key, pair => pair.Key, StringComparer.Ordinal);
+            for (int i = 0; i < items.Count; i++)
+            {
+                var guid = items[i].Guid;
+                var error = preview.RowError(guid);
+                if (error.Message != null)
+                {
+                    issues.Add(i, (error.InvalidAddress ? "地址无效" : "需核对", error.Message));
+                }
+                else if (preview.IsInConflict(guid))
+                {
+                    string reason = conflicts.TryGetValue(addresses[guid], out var conflict)
+                        ? conflict : "该资源的发布键冲突，请核对资源地址和发布设置。";
+                    issues.Add(i, ("冲突", reason));
+                }
+            }
+        }
+
+        private ListView BuildExtractionList(IReadOnlyList<ResourceBuildAnalysis.Duplicate> items,
+            IReadOnlyDictionary<string, string> addresses, SortedList<int, (string Badge, string Message)> issues)
         {
             var list = Styled(new ListView
             {
@@ -331,10 +465,17 @@ namespace YLFramework.Editor.Resource
                 bindItem = (element, i) =>
                 {
                     var item = items[i];
-                    ((Label)element[0]).text = item.Path;
-                    ((Label)element[1]).text = item.Path == addresses[item.Guid]
-                        ? "使用资产路径" : "→ " + addresses[item.Guid];
-                    element.tooltip = item.Path + "\n→ " + addresses[item.Guid];
+                    ((Label)element[0]).text = $"{i + 1}. {_analysis.AssetName(item.Path)}";
+                    string address = addresses[item.Guid];
+                    var change = item.Path == address ? "使用资产路径" : "→ " + address;
+                    bool hasIssue = issues.TryGetValue(i, out var issue);
+                    if (hasIssue)
+                    {
+                        change = string.IsNullOrWhiteSpace(address) ? issue.Badge : $"{issue.Badge} · {change}";
+                    }
+                    ((Label)element[1]).text = change;
+                    element.EnableInClassList("yl-preview-conflict", hasIssue);
+                    element.tooltip = item.Path + "\n→ " + address;
                 },
                 itemsSource = items.ToArray()
             }, "yl-readonly-preview", "yl-form-next");
@@ -367,6 +508,7 @@ namespace YLFramework.Editor.Resource
             _modal.RemoveFromHierarchy();
             _modal = null;
             _extraction = null;
+            _checkExtraction = null;
             foreach (var child in Root.Children())
             {
                 child.SetEnabled(true);
@@ -389,6 +531,11 @@ namespace YLFramework.Editor.Resource
 
         internal void CheckReport()
         {
+            if (_checkExtraction != null)
+            {
+                _checkExtraction();
+                return;
+            }
             if (_analysis == null || _modal != null || !_analysis.IsLinked)
             {
                 return;

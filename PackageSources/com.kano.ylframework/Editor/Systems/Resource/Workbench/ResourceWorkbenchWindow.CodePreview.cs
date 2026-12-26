@@ -23,8 +23,14 @@ namespace YLFramework.Editor.Resource
 
             private static TextField PathField(VisualElement row, string caption, string name, string value, string tooltip)
             {
-                var field = Styled(new TextField(caption) { name = name, value = value, tooltip = tooltip },
-                    "yl-form-field");
+                var field = Styled(new TextField(caption) { name = name, value = value, tooltip = tooltip }, "yl-form-field");
+                // Unity 6 的内部文本控件会消费提示事件。由整个路径框按需显示当前值和用途。
+                field.RegisterCallback<TooltipEvent>(evt =>
+                {
+                    evt.tooltip = string.IsNullOrWhiteSpace(field.value) ? field.tooltip : field.tooltip + "\n" + field.value;
+                    evt.rect = field.worldBound;
+                    evt.StopImmediatePropagation();
+                }, TrickleDown.TrickleDown);
                 row.Add(field);
                 return field;
             }
@@ -175,7 +181,7 @@ namespace YLFramework.Editor.Resource
                 {
                     _session.ReviewedCodeByDirectory[key] = preview;
                 }
-                RenderCode(key, preview);
+                RenderCode(key, preview, expand: true);
             }
 
             private void ShowChangedCodeReview(string key, ResourceCodeGenerator.ReferencePreview previous,
@@ -191,7 +197,7 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-            private void RenderCode(string key, ResourceCodeGenerator.ReferencePreview preview)
+            private void RenderCode(string key, ResourceCodeGenerator.ReferencePreview preview, bool expand = false)
             {
                 if (!_directoryComparer.Equals(_previewDirectory, key))
                 {
@@ -247,7 +253,7 @@ namespace YLFramework.Editor.Resource
                 {
                     _preview.Add(_code);
                 }
-                SetCodeExpanded(_isCodeExpanded);
+                SetCodeExpanded((expand && !isBlocked) || _isCodeExpanded);
             }
 
             private void SetCodeExpanded(bool isExpanded)
@@ -261,6 +267,7 @@ namespace YLFramework.Editor.Resource
             {
                 _code = new ScrollView { name = "workbench-reference-code" };
                 _code.AddToClassList("yl-delivery-code");
+                RevealWhenShown(_code, () => _isCodeExpanded);
                 var source = Styled(LiteralLabel(""), "yl-delivery-code-text");
                 source.parseEscapeSequences = true;
                 source.selection.isSelectable = true;

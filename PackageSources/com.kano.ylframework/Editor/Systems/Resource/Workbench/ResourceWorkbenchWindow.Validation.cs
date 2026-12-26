@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
@@ -11,6 +12,10 @@ namespace YLFramework.Editor.Resource
 {
     public sealed partial class ResourceWorkbenchWindow
     {
+        private const string ReturnedIssueClass = "yl-issue-returned";
+        private (Foldout Row, Button Action, ResourceAuthoringTarget Target, Vector2 Offset) _issueReturn;
+        private IVisualElementScheduledItem _problemFocus;
+
         private void ShowOverview()
         {
             var panel = NewPage();
@@ -50,14 +55,20 @@ namespace YLFramework.Editor.Resource
 
             var tools = Card(panel, "workbench-official-tools", "官方工具");
             var row = ActionRow(tools);
-            AddButton(row, "打开分组", () => OpenOfficial("Groups"), needsSetup ? "yl-primary" : "yl-secondary");
-            AddButton(row, "打开 Profiles", () => OpenOfficial("Profiles"), "yl-secondary");
-            AddButton(row, "打开分析", () => OpenOfficial("Analyze"), "yl-secondary");
+            AddTool("打开分组", "Groups", needsSetup);
+            AddTool("打开 Profiles", "Profiles");
+            AddTool("打开分析", "Analyze");
 #if YL_ADDRESSABLES_5
-            AddButton(row, "打开构建报告", () => OpenOfficial("Report"), "yl-secondary");
+            AddTool("打开构建报告", "Report");
 #else
-            AddButton(row, "打开构建报告", () => OpenOfficial("Addressables Report"), "yl-secondary");
+            AddTool("打开构建报告", "Addressables Report");
 #endif
+
+            void AddTool(string caption, string tool, bool primary = false)
+            {
+                var button = AddButton(row, caption, () => OpenOfficial(tool), primary ? "yl-primary" : "yl-secondary");
+                button.EnableInClassList("yl-tool-action", !primary);
+            }
         }
 
         private void AddOverviewMetrics(VisualElement panel)
@@ -91,11 +102,12 @@ namespace YLFramework.Editor.Resource
                 ? "yl-kpi-status-success" : "yl-kpi-status-warning");
         }
 
-        private static VisualElement AddMetric(VisualElement parent, string caption, string value, Action activate = null)
+        internal static VisualElement AddMetric(VisualElement parent, string caption, string value, Action activate = null,
+            string style = "yl-kpi-card")
         {
             VisualElement card = activate == null ? new VisualElement() : new Button(activate);
             card.EnableInClassList("yl-kpi-action", activate != null);
-            card.AddToClassList("yl-kpi-card");
+            card.AddToClassList(style);
             var captionLabel = new Label(caption);
             captionLabel.AddToClassList("yl-kpi-caption");
             card.Add(captionLabel);
@@ -133,6 +145,7 @@ namespace YLFramework.Editor.Resource
 
         private void SetConfigurationResult(ResourceEditorOperations.BuildCheck check)
         {
+            ClearProblemFocus(forgetLocation: true);
             _configurationCheck = check;
             _isValidationStale = false;
             _issueList.Clear();
@@ -142,7 +155,11 @@ namespace YLFramework.Editor.Resource
 
         private void OpenProblems()
         {
-            _authoring?.CloseDrawer();
+            _authoring?.ReturnToProblems();
+            if (_issueReturn.Action != null && !HasIssueTarget(settings, _issueReturn.Target))
+            {
+                _isValidationStale = true;
+            }
             _isResultOpen = true;
             ShowProblems();
             FocusProblems();
@@ -160,6 +177,7 @@ namespace YLFramework.Editor.Resource
             {
                 return;
             }
+            ClearProblemFocus(forgetLocation: false);
             _isResultOpen = false;
             ShowProblems();
         }
@@ -168,6 +186,10 @@ namespace YLFramework.Editor.Resource
         {
             var focused = _issueList.focusController?.focusedElement as VisualElement;
             bool wasInspectingIssue = focused != null && _issueList.Contains(focused);
+            if (_isValidationStale && _issueReturn.Action != null)
+            {
+                ClearProblemFocus(forgetLocation: true);
+            }
             UpdateValidationStatus();
             _problems.style.display = _isResultOpen && _configurationCheck != null ? DisplayStyle.Flex : DisplayStyle.None;
             _problems.Q<Button>("workbench-result-recheck").style.display = _isValidationStale ? DisplayStyle.Flex : DisplayStyle.None;
@@ -186,25 +208,56 @@ namespace YLFramework.Editor.Resource
 
         private void FocusProblems(VisualElement target = null)
         {
+            ClearProblemFocus(forgetLocation: false);
             var previous = _problems.focusController?.focusedElement;
-            target ??= _isValidationStale
-                ? _problems.Q<Button>("workbench-result-recheck")
-                : (VisualElement)_issueList.Q<Foldout>()?.Q<Toggle>() ?? _problems.Q<Button>("workbench-result-close");
-            target.schedule.Execute(() =>
+            _problemFocus = _problems.schedule.Execute(() =>
             {
-                var focused = target.focusController?.focusedElement;
-                bool isIssue = _issueList.Contains(target);
-                if (_isResultOpen && target.enabledInHierarchy && target.resolvedStyle.display != DisplayStyle.None &&
-                    (!isIssue || !_isValidationStale) &&
-                    (focused == previous || focused == null))
+                _problemFocus = null;
+                var focused = _problems.focusController?.focusedElement;
+                if (!_isResultOpen || _isModalActive || (focused != previous && focused != null))
                 {
-                    if (isIssue)
-                    {
-                        _issueList.ScrollTo(target);
-                    }
-                    target.Focus();
+                    return;
                 }
+                if (_isValidationStale)
+                {
+                    _problems.Q<Button>("workbench-result-recheck").Focus();
+                    return;
+                }
+
+                // 切页保留列表；新检查会移除旧行。按原按钮恢复，避免相同标题或序号指向别的目标。
+                bool restore = target == null && _issueReturn.Action != null && _issueList.Contains(_issueReturn.Action);
+                if (restore)
+                {
+                    target = _issueReturn.Row.value ? _issueReturn.Action : _issueReturn.Row.Q<Toggle>();
+                }
+                target ??= (VisualElement)_issueList.Q<Foldout>()?.Q<Toggle>() ?? _problems.Q<Button>("workbench-result-close");
+                if (!ResourceWorkbenchFocus.CanReturnFocus(target))
+                {
+                    return;
+                }
+                if (restore)
+                {
+                    _issueList.scrollOffset = _issueReturn.Offset;
+                    _issueReturn.Row.AddToClassList(ReturnedIssueClass);
+                    _problemFocus = _problems.schedule.Execute(() => ClearProblemFocus(forgetLocation: false)).StartingIn(700);
+                }
+                if (_issueList.Contains(target))
+                {
+                    _issueList.ScrollTo(target);
+                }
+                target.Focus();
             });
+        }
+
+        private void ClearProblemFocus(bool forgetLocation)
+        {
+            _problemFocus?.Pause();
+            _problemFocus = null;
+            _issueReturn.Row?.RemoveFromClassList(ReturnedIssueClass);
+            if (forgetLocation)
+            {
+                _issueReturn = default;
+            }
         }
 
         private void AppendIssues(int offset)
@@ -235,7 +288,8 @@ namespace YLFramework.Editor.Resource
                 actions.AddToClassList("yl-issue-actions");
                 foreach (var target in issue.Targets)
                 {
-                    AddButton(actions, target.Label, () => LocateIssue(issue.Code, target), "yl-secondary");
+                    var action = AddButton(actions, target.Label, null, "yl-secondary");
+                    action.clicked += () => LocateIssue(issue.Code, target, row, action);
                 }
                 AddCopyAction(actions, "workbench-issue-copy", "复制详情", "已复制问题详情",
                     () => EditorGUIUtility.systemCopyBuffer = issue.Title + "\n" + issue.DisplayDetail);
@@ -247,6 +301,10 @@ namespace YLFramework.Editor.Resource
                 var more = AddButton(_issueList, $"再显示问题（剩余 {issues.Count - end}）", null, "yl-secondary");
                 more.clicked += () =>
                 {
+                    if (!_isResultOpen || _isValidationStale || !_issueList.Contains(more))
+                    {
+                        return;
+                    }
                     int next = _issueList.childCount - 1;
                     more.RemoveFromHierarchy();
                     AppendIssues(end);
@@ -255,14 +313,67 @@ namespace YLFramework.Editor.Resource
             }
         }
 
-        private void LocateIssue(ResourceAuthoringIssueCode code, ResourceAuthoringTarget target)
+        internal static bool HasIssueTarget(AddressableAssetSettings settings, ResourceAuthoringTarget target)
         {
-            if (!_isResultOpen || _isValidationStale || _isModalActive)
+            if (string.IsNullOrEmpty(target.GroupGuid))
+            {
+                return true;
+            }
+            var group = settings ? settings.groups.FirstOrDefault(item => item &&
+                ResourceAddressablesAuthoring.ReadGroupIdentity(item).Guid == target.GroupGuid) : null;
+            if (!group)
+            {
+                return false;
+            }
+            if (target.IsBuiltIn || string.IsNullOrEmpty(target.AssetGuid))
+            {
+                return true;
+            }
+            if (string.IsNullOrEmpty(target.SourceAssetGuid))
+            {
+                // 即使资产已丢失，仍可定位显式登记。
+                return group.GetAssetEntry(target.AssetGuid) != null;
+            }
+
+            var source = group.GetAssetEntry(target.SourceAssetGuid);
+            if (source == null || source.parentGroup != group ||
+                ResourceGroupPolicyEdits.ReadGroupSettings(group) != settings)
+            {
+                return false;
+            }
+
+            // 无通知的独立登记也会改变继承关系。按原来源复核，避免重用展开缓存或递归枚举目录。
+            var reader = new ResourceAddressablesAuthoring.EntryReader(settings);
+            if (AssetDatabase.IsValidFolder(source.AssetPath))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(target.AssetGuid);
+                return !string.IsNullOrEmpty(path) && reader.FindFolderMember(target.AssetGuid, path, source) != null;
+            }
+
+            // 旧版条目集合可以保留已丢失的成员，定位目标是集合登记。
+            var members = new List<AddressableAssetEntry>();
+            reader.Append(source, members);
+            return members.Any(member => member.guid == target.AssetGuid && member.ParentEntry == source);
+        }
+
+        private void LocateIssue(ResourceAuthoringIssueCode code, ResourceAuthoringTarget target, Foldout row, Button action)
+        {
+            if (!_isResultOpen || _isValidationStale || _isModalActive || !_issueList.Contains(action))
             {
                 return;
             }
+            if (!HasIssueTarget(settings, target))
+            {
+                _isValidationStale = true;
+                ShowProblems();
+                FocusProblems();
+                return;
+            }
 
-            CloseProblems();
+            var offset = _issueList.scrollOffset;
+            // 定位时焦点直接交给目标。只有主动关闭结果才回到状态按钮。
+            HideProblems();
+            _issueReturn = (row, action, target, offset);
             if (target.IsBuiltIn)
             {
                 Locate(target.GroupGuid, null);
@@ -338,7 +449,7 @@ namespace YLFramework.Editor.Resource
                 {
                     state = "yl-status-success";
                     summary = "配置检查通过";
-                    status = "通过";
+                    status = "配置通过";
                     icon = "TestPassed";
                 }
             }

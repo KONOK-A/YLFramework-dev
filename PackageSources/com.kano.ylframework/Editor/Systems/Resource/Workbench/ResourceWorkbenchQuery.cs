@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
@@ -10,6 +11,30 @@ namespace YLFramework.Editor.Resource
     /// <summary>编排视图按需读取官方条目。浏览仅更新官方文件夹枚举缓存。</summary>
     internal sealed class ResourceWorkbenchQuery
     {
+        // 展开到可以区分的最短父路径。同一来源即使出现多次也只计算一次。
+        internal static Dictionary<string, string> QualifyAssetNames(IEnumerable<string> paths)
+        {
+            var qualified = new Dictionary<string, string>(StringComparer.Ordinal);
+            var conflicts = paths.Where(path => !string.IsNullOrEmpty(path)).Distinct(StringComparer.Ordinal)
+                .GroupBy(Path.GetFileName, StringComparer.Ordinal);
+            while (true)
+            {
+                var matches = conflicts.Where(group => group.Count() > 1).SelectMany(group => group).ToArray();
+                if (matches.Length == 0)
+                {
+                    return qualified;
+                }
+                foreach (var path in matches)
+                {
+                    var name = qualified.TryGetValue(path, out var shorter) ? shorter : Path.GetFileName(path);
+                    int end = path.Length - name.Length - 1;
+                    int start = end <= 0 ? 0 : path.LastIndexOf('/', end - 1) + 1;
+                    qualified[path] = path.Substring(start);
+                }
+                conflicts = matches.GroupBy(path => qualified[path], StringComparer.Ordinal);
+            }
+        }
+
         internal readonly struct LabelFilter : IEquatable<LabelFilter>
         {
             internal LabelFilter(string label)

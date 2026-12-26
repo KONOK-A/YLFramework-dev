@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
@@ -91,7 +90,7 @@ namespace YLFramework.Editor.Resource
             AddColumn<Duplicate>(_duplicateTable, "type", "类型", 102, row => row.TypeName);
             AddColumn<Duplicate>(_duplicateTable, "group", "涉及分组", 143, row =>
                 string.Join("、", row.Bundles.Select(GroupCaption).Distinct()));
-            AddColumn<Duplicate>(_duplicateTable, "count", "包数", 70, row => row.Bundles.Count.ToString());
+            AddColumn<Duplicate>(_duplicateTable, "count", "包数", 76, row => row.Bundles.Count.ToString());
             AddColumn<Duplicate>(_duplicateTable, "size", "估算重复量", 116, row => row.ExtraBytes.HasValue
                 ? ResourceBuildAnalysis.SizeText(row.ExtraBytes) : Estimate(new[] { row }));
             var size = _duplicateTable.columns["size"];
@@ -126,7 +125,7 @@ namespace YLFramework.Editor.Resource
             _search.SetValueWithoutNotify(saved.Search ?? "");
             _groups.SetValueWithoutNotify(saved.Group ?? _groups.Choices[0]);
             _placeholder.text = duplicates ? "搜索重复资源…" : "搜索资源包或资产…";
-            _placeholder.style.display = string.IsNullOrEmpty(_search.value) ? DisplayStyle.Flex : DisplayStyle.None;
+            ResourceWorkbenchInteraction.RefreshSearch(_search, _placeholder);
             _bundleTab.EnableInClassList("yl-tab-active", !duplicates);
             _duplicateTab.EnableInClassList("yl-tab-active", duplicates);
             _summary.text = duplicates ? _duplicateSummary : _bundleSummary;
@@ -211,11 +210,7 @@ namespace YLFramework.Editor.Resource
             _selectionBar.style.display = DisplayStyle.None;
             _checkAll = Button("全选当前", "yl-secondary", () =>
             {
-                // 用户可能在搜索延迟到期前立即全选，只处理最新查询的可见结果。
-                if (_query != null)
-                {
-                    Filter();
-                }
+                ApplyPendingFilter();
                 foreach (var item in _duplicates.Where(item => _analysis.ExtractionIssue(item) == null))
                 {
                     _checked.Add(item);
@@ -243,20 +238,32 @@ namespace YLFramework.Editor.Resource
             _results.Add(_selectionBar);
         }
 
+        private int HiddenSelectionCount => _checked.Count - _duplicates.Count(_checked.Contains);
+
         private void RefreshChecked()
         {
-            int hidden = _checked.Count - _duplicates.Count(_checked.Contains);
             var selected = $"已选 {_checked.Count} 项";
-            if (hidden > 0)
+            if (_checked.Count == 0)
             {
-                selected += $"（筛选外 {hidden} 项）";
+                var available = _duplicates.Count(item => _analysis.ExtractionIssue(item) == null);
+                selected += $" · 当前可提取 {available} 项";
+                _checkAll.SetEnabled(available > 0);
             }
-            else if (_checked.Count > 0 && _checked.Count < _duplicates.Count)
+            else
             {
-                selected += $" · 估算 {Estimate(_checked)}";
+                int hidden = HiddenSelectionCount;
+                if (hidden > 0)
+                {
+                    selected += $"（筛选外 {hidden} 项）";
+                }
+                else if (_checked.Count < _duplicates.Count)
+                {
+                    selected += $" · 估算 {Estimate(_checked)}";
+                }
+                _checkAll.SetEnabled(_duplicates.Any(item =>
+                    !_checked.Contains(item) && _analysis.ExtractionIssue(item) == null));
             }
             _checkedSummary.text = selected;
-            _checkAll.SetEnabled(_duplicates.Any(item => !_checked.Contains(item) && _analysis.ExtractionIssue(item) == null));
             _clearChecked.SetEnabled(_checked.Count > 0);
             _extract.SetEnabled(_checked.Count > 0 && _checked.All(item => _analysis.ExtractionIssue(item) == null));
         }
@@ -289,16 +296,12 @@ namespace YLFramework.Editor.Resource
             _detailBody.Add(info);
             if (Exists(item.Guid, item.Path))
             {
-                var ping = Button("在项目中定位", "yl-secondary", () =>
-                {
-                    if (Exists(item.Guid, item.Path))
-                    {
-                        EditorGUIUtility.PingObject(AssetDatabase.LoadMainAssetAtPath(item.Path));
-                    }
-                });
+                var ping = Button("定位", "yl-secondary", () => PingReportedAsset(item.Guid, item.Path));
                 ping.name = "workbench-analysis-locate";
-                info.Add(ping);
+                ping.tooltip = "在项目中定位\n" + item.Path;
+                info.Add(Styled(ping, "yl-tool-action"));
             }
+            AddPathCopy(info, item.Path);
             var hint = Styled(Wrapped(""), "yl-muted", "yl-form-next");
             hint.name = "workbench-analysis-eligibility";
             ShowEligibility(hint, item);
@@ -311,13 +314,13 @@ namespace YLFramework.Editor.Resource
             {
                 var sources = item.Sources(bundle);
                 var title = sameGroup ? bundle.Caption : $"{GroupCaption(bundle)} / {bundle.Caption}";
-                var link = BundleLink(bundle, title + "  ›", "source-bundle");
+                var link = BundleLink(bundle, title, "source-bundle");
                 if (sources.Count == 1 && bundle.SingleAssetPath != null && bundle.SingleAssetPath == sources[0].AssetPath)
                 {
                     AddAsset(_detailBody, sources[0].Guid, sources[0].AssetPath, link);
                     continue;
                 }
-                _detailBody.Add(Styled(link, "yl-analysis-link", "yl-form-next"));
+                _detailBody.Add(Styled(link, "yl-form-next"));
                 if (sources.Count == 0)
                 {
                     _detailBody.Add(Styled(Wrapped("报告未列出引用来源。"), "yl-muted"));

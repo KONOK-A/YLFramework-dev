@@ -13,10 +13,9 @@ namespace YLFramework.Editor.Resource
     {
         private const float NarrowWidth = 960;
         private const float GroupsInitialWidth = 220;
-        private const float GroupsInitialHeight = 218;
         private const float DetailsInitialWidth = 320;
-        private const float CompactTableWidth = 420f;
-        private const float SearchToolbarWidth = 420;
+        // 默认三栏在 960 点时中栏名义宽度为 420，给原生分隔线与像素取整留出余量。
+        private const float CompactEntriesWidth = 416;
         private const float AddressToolbarWidth = 470;
         private const float AtlasToolbarWidth = 550;
         private const float LabelToolbarWidth = 645;
@@ -55,11 +54,10 @@ namespace YLFramework.Editor.Resource
         private readonly Button _move;
         private readonly Button _address;
         private readonly Button _labels;
-        private readonly Button _remove;
         private readonly Button _closeDetails;
         private readonly Button _viewDetails;
         private readonly Button _moreActions;
-        private (bool Type, bool Labels)? _wideSecondaryColumns;
+        private (Length AddressWidth, bool Type, bool Labels)? _wideColumns;
         private readonly Label _summary;
         private readonly HashSet<(AddressableAssetGroup Group, string Guid)> _expanded = new();
         private readonly HashSet<(AddressableAssetGroup Group, string Guid, string Source)> _selection = new();
@@ -138,6 +136,8 @@ namespace YLFramework.Editor.Resource
 
             var sidebar = Styled(new VisualElement { name = "workbench-groups-pane" }, "yl-pane", "yl-authoring-sidebar");
             sidebar.style.minWidth = 180;
+            sidebar.RegisterCallback<GeometryChangedEvent>(evt =>
+                sidebar.EnableInClassList("yl-sidebar-short", evt.newRect.height < 350));
             var views = Styled(new VisualElement { name = "workbench-sidebar-views" }, "yl-sidebar-views");
             _allEntries = CreateQuickView("workbench-group-all", "全部条目", "DefaultAsset Icon",
                 () => SelectGroup(null), out _allCount);
@@ -200,15 +200,13 @@ namespace YLFramework.Editor.Resource
             _createAtlas.tooltip = "从 Sprite、Texture2D 或文件夹创建并登记 SpriteAtlas";
             _move = Button("移动到分组", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Move));
             _move.name = "workbench-move-assets";
-            _address = Button("编辑地址", "yl-secondary", EditSelectedAddresses);
+            _address = Button("编辑地址", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Address));
             _address.name = "workbench-edit-addresses";
             _labels = Button("编辑标签", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Labels));
             _labels.name = "workbench-edit-labels";
-            _remove = Button("从分组移除", "yl-danger", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Remove));
             _moreActions = Button("更多 ▾", "yl-secondary", OpenMoreActions);
             _moreActions.name = "workbench-more-actions";
             ResourceWorkbenchMenu.BindTrigger(_moreActions);
-            _moreActions.AddToClassList("yl-overflow-button");
             commands.Add(_add);
             commands.Add(_viewDetails);
             commands.Add(_createAtlas);
@@ -222,12 +220,12 @@ namespace YLFramework.Editor.Resource
             {
                 float width = evt.newRect.width;
                 UpdateToolbarVisibility(width);
-                bool isCompact = width < SearchToolbarWidth;
+                bool isCompact = width < CompactEntriesWidth;
                 if (_isCompactToolbar != isCompact)
                 {
                     _isCompactToolbar = isCompact;
                     tools.EnableInClassList("yl-entry-tools-compact", isCompact);
-                    UpdateEntrySummary(_selection.Count);
+                    UpdateEntrySummary(_table.selectedIndices.Count());
                 }
             });
             main.Add(tools);
@@ -255,6 +253,9 @@ namespace YLFramework.Editor.Resource
             _detailsPane.style.minWidth = 260;
             _rightSplit = CreateSplit("workbench-right-split", 1, DetailsInitialWidth, main, _detailsPane);
             _rightSplit.style.minWidth = 252;
+#if UNITY_6000_0_OR_NEWER
+            _rightSplit.RegisterCallbackOnce<GeometryChangedEvent>(_ => AlignDetailsDivider());
+#endif
             _leftSplit = CreateSplit("workbench-left-split", 0, GroupsInitialWidth, sidebar, _rightSplit);
             Root.Add(_leftSplit);
 
@@ -275,7 +276,7 @@ namespace YLFramework.Editor.Resource
             _details.style.minHeight = 0;
             var detailBar = Styled(new VisualElement(), "yl-authoring-details-header");
             detailBar.Add(Styled(new Label("详情"), "yl-pane-title"));
-            _closeDetails = Button("✕", "yl-secondary", () => CloseDrawer(animate: true));
+            _closeDetails = Button("×", "yl-secondary", () => CloseDrawer(animate: true));
             _closeDetails.name = "workbench-close-details";
             _closeDetails.tooltip = "收起详情";
             _closeDetails.AddToClassList("yl-detail-close");
@@ -307,6 +308,10 @@ namespace YLFramework.Editor.Resource
             split.style.flexGrow = 1;
             split.style.minHeight = 0;
             BindSplitter(split);
+#if !UNITY_6000_0_OR_NEWER
+            // 2022 的原生分栏会把第二栏右移一个分隔线宽度，布局时却没有扣掉这段空间。
+            right.style.marginRight = 1;
+#endif
             split.Add(left);
             split.Add(right);
             return split;
@@ -328,38 +333,6 @@ namespace YLFramework.Editor.Resource
             _address.style.display = width >= AddressToolbarWidth ? DisplayStyle.Flex : DisplayStyle.None;
             _labels.style.display = width >= LabelToolbarWidth ? DisplayStyle.Flex : DisplayStyle.None;
             _move.style.display = width >= MoveToolbarWidth ? DisplayStyle.Flex : DisplayStyle.None;
-        }
-
-        private void OpenMoreActions()
-        {
-            var selected = SelectedRows();
-            var editBlocked = EntryEditBlocked(selected);
-            const string NoWritableGroup = "没有可写目标分组。";
-            var menu = new ResourceWorkbenchMenu();
-            AddAction(_createAtlas, BeginCreateAtlas,
-                _createAtlas.enabledSelf ? null : CanAuthor ? NoWritableGroup : AuthoringBusy, requiresSelection: false);
-            AddAction(_address, EditSelectedAddresses, editBlocked, "F2");
-            menu.Add("简化地址",
-                () => WithSelectedRows(selected, () => BeginSelectedEdit(ResourceEntryEditView.Operation.SimplifyAddress)),
-                editBlocked);
-            AddAction(_labels, () => BeginSelectedEdit(ResourceEntryEditView.Operation.Labels), editBlocked);
-            AddAction(_move, () => BeginSelectedEdit(ResourceEntryEditView.Operation.Move),
-                editBlocked ?? (_move.enabledSelf ? null : NoWritableGroup));
-            menu.AddSeparator();
-            AddAction(_remove, () => BeginSelectedEdit(ResourceEntryEditView.Operation.Remove),
-                EntryEditBlocked(selected, requiresAsset: false), "Del", isDangerous: true);
-            menu.Open(_moreActions);
-
-            void AddAction(Button button, Action action, string disabledReason, string shortcut = null,
-                bool isDangerous = false, bool requiresSelection = true)
-            {
-                if (!isDangerous && button.style.display != DisplayStyle.None)
-                {
-                    return;
-                }
-                menu.Add(button.text, requiresSelection ? () => WithSelectedRows(selected, action) : action,
-                    disabledReason, shortcut, isDangerous: isDangerous);
-            }
         }
 
         internal void SetSearchField(VisualElement field) => _searchField = field;
@@ -555,6 +528,15 @@ namespace YLFramework.Editor.Resource
             }
         }
 
+#if UNITY_6000_0_OR_NEWER
+        // Unity 6 已把拖杆画在固定右栏内，首次布局和展开时给右栏额外预留的间隙会截断表头。
+        private void AlignDetailsDivider()
+        {
+            _detailsPane.style.left = 0;
+            _rightSplit.contentContainer.style.paddingRight = 0;
+        }
+#endif
+
         private void OnResize(GeometryChangedEvent evt)
         {
             var width = evt.newRect.width;
@@ -573,6 +555,10 @@ namespace YLFramework.Editor.Resource
             bool focusDetailsButton = isNarrow &&
                 IsInside(_details, Root.focusController?.focusedElement as VisualElement);
             _isNarrow = isNarrow;
+            if (!HasActiveFilters)
+            {
+                RefreshFilterChips();
+            }
             if (isNarrow)
             {
                 _rightSplit.CollapseChild(1);
@@ -583,6 +569,9 @@ namespace YLFramework.Editor.Resource
                 CloseDrawer();
                 _detailsPane.Add(_details);
                 _rightSplit.UnCollapse();
+#if UNITY_6000_0_OR_NEWER
+                AlignDetailsDivider();
+#endif
             }
             UpdateDrawer();
             if (focusDetailsButton && _viewDetails.enabledInHierarchy)

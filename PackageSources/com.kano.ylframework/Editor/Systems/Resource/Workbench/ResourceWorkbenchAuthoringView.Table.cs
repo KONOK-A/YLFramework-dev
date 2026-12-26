@@ -11,16 +11,20 @@ namespace YLFramework.Editor.Resource
     {
         private void UpdateTableColumns(float width)
         {
-            bool isCompact = width < CompactTableWidth;
-            if (isCompact == _wideSecondaryColumns.HasValue)
+            bool isCompact = width < CompactEntriesWidth;
+            if (isCompact == _wideColumns.HasValue)
             {
                 return;
             }
+            var address = _table.columns["address"];
             var type = _table.columns["type"];
             var labels = _table.columns["labels"];
             if (isCompact)
             {
-                _wideSecondaryColumns = (type.visible, labels.visible);
+                // 窄窗的地址列临时填满可用空间，恢复时不能把单列宽度沿用到多列布局。
+                _wideColumns = (address.width, type.visible, labels.visible);
+                address.stretchable = true;
+                address.width = Length.Percent(100);
                 type.optional = false;
                 labels.optional = false;
                 type.visible = false;
@@ -28,13 +32,19 @@ namespace YLFramework.Editor.Resource
             }
             else
             {
-                var wide = _wideSecondaryColumns.Value;
-                _wideSecondaryColumns = null;
+                var wide = _wideColumns.Value;
+                _wideColumns = null;
                 type.optional = true;
                 labels.optional = true;
                 type.visible = wide.Type;
                 labels.visible = wide.Labels;
+                address.stretchable = false;
+                address.width = wide.AddressWidth;
             }
+#if !UNITY_6000_0_OR_NEWER
+            // 2022 的虚拟行可能还只有折叠时的单元格，表头按恢复后的列索引分派宽度。
+            _table.Rebuild();
+#endif
         }
 
         private MultiColumnListView CreateTable()
@@ -56,34 +66,10 @@ namespace YLFramework.Editor.Resource
                 title = "资源地址",
                 width = 298,
                 minWidth = 144,
-                stretchable = true,
-                makeCell = () =>
-                {
-                    var cell = Styled(new VisualElement { name = "workbench-cell-address" }, "yl-entry-cell");
-                    cell.Add(Styled(new Image { pickingMode = PickingMode.Ignore }, "yl-entry-icon"));
-                    var caption = Styled(LiteralLabel(""), "yl-entry-cell-text");
-                    cell.Add(caption);
-                    ResourceWorkbenchInteraction.ShowClippedText(cell, caption);
-                    return cell;
-                },
-                bindCell = (cell, index) =>
-                {
-                    var row = _rows[index];
-                    cell.userData = row;
-                    var address = row.Address ?? "未设置";
-                    cell.Q<Image>().image = GetAssetIcon(row);
-                    cell.Q<Label>().text = row.IsInherited ? "↳ " + address :
-                        row.Matches(_filter, _label, _isMissingFilterActive) ? address : "来源 · " + address;
-                    var location = string.IsNullOrEmpty(row.Path) ? row.AssetGuid : row.Path;
-                    cell.tooltip = address == location ? null : location;
-                },
-                unbindCell = (cell, _) =>
-                {
-                    cell.userData = null;
-                    cell.Q<Image>().image = null;
-                    cell.Q<Label>().text = "";
-                    cell.tooltip = null;
-                }
+                stretchable = false,
+                makeCell = CreateAddressCell,
+                bindCell = (cell, index) => BindAddressCell(cell, _rows[index]),
+                unbindCell = (cell, _) => BindAddressCell(cell, null)
             });
             table.columns.Add(new Column
             {
@@ -151,7 +137,10 @@ namespace YLFramework.Editor.Resource
 #if UNITY_6000_0_OR_NEWER
             table.sortingMode = ColumnSortingMode.Custom;
             table.canStartDrag += args =>
-                args.selectedIds.Any() && args.selectedIds.All(id => EntryById(id) is { CanEdit: true, IsMissingAsset: false });
+            {
+                var rows = args.selectedIds.Select(EntryById).ToArray();
+                return rows.All(row => row != null) && EntryEditBlocked(rows) == null;
+            };
             table.setupDragAndDrop += args =>
             {
                 var drag = args.startDragArgs;
@@ -167,6 +156,59 @@ namespace YLFramework.Editor.Resource
             table.columnSortingChanged += RefreshRows;
             table.itemsChosen += OnItemsChosen;
             return table;
+        }
+
+        private VisualElement CreateAddressCell()
+        {
+            var cell = Styled(new VisualElement { name = "workbench-cell-address" }, "yl-entry-cell");
+            var toggle = Button("", "yl-folder-toggle", () =>
+            {
+                // 虚拟行会复用，回调读取当前绑定的来源。
+                if (cell.userData is ResourceWorkbenchQuery.Row row && CanToggleFolder(row))
+                {
+                    ToggleFolder(row);
+                }
+            });
+            toggle.name = "workbench-folder-toggle";
+            toggle.tabIndex = -1;
+            cell.Add(toggle);
+            cell.Add(Styled(new Image { pickingMode = PickingMode.Ignore }, "yl-entry-icon"));
+            var caption = Styled(LiteralLabel(""), "yl-entry-cell-text");
+            cell.Add(caption);
+            ResourceWorkbenchInteraction.ShowClippedText(cell, caption);
+            return cell;
+        }
+
+        // 搜索命中成员时必须展示来源。此时从详情查看全部成员，不提供无效的折叠入口。
+        private bool CanToggleFolder(ResourceWorkbenchQuery.Row row) =>
+            _filter.Length == 0 && row.IsContainer && !row.IsInherited && row.Group.HasOwner;
+
+        private void BindAddressCell(VisualElement cell, ResourceWorkbenchQuery.Row row)
+        {
+            cell.userData = row;
+            bool canToggle = row != null && CanToggleFolder(row);
+            var toggle = cell.Q<Button>();
+            toggle.style.display = canToggle ? DisplayStyle.Flex : DisplayStyle.None;
+            if (canToggle)
+            {
+                bool expanded = _expanded.Contains((row.Group.Asset, row.AssetGuid));
+                toggle.text = expanded ? "▾" : "▸";
+                toggle.tooltip = expanded ? "折叠继承条目" : "展开继承条目";
+            }
+            else
+            {
+                toggle.text = "";
+                toggle.tooltip = null;
+            }
+
+            bool isSource = row is { IsInherited: false } && !row.Matches(_filter, _label, _isMissingFilterActive);
+            cell.EnableInClassList("yl-entry-cell--inherited", row?.IsInherited == true);
+            cell.EnableInClassList("yl-entry-cell--source", isSource);
+            cell.Q<Image>().image = row == null ? null : GetAssetIcon(row);
+            var address = row == null ? "" : row.Address ?? "未设置";
+            cell.Q<Label>().text = isSource ? "来源 · " + address : address;
+            var location = string.IsNullOrEmpty(row?.Path) ? row?.AssetGuid : row.Path;
+            cell.tooltip = address == location ? null : location;
         }
 
         private sealed class TagCell : VisualElement
@@ -222,7 +264,7 @@ namespace YLFramework.Editor.Resource
                 }
                 if (_labels.Length == 0)
                 {
-                    _strip.Add(Styled(LiteralLabel("—"), "yl-muted"));
+                    _strip.Add(Styled(LiteralLabel("—"), "yl-muted", "yl-tag-empty"));
                     return;
                 }
 
@@ -318,7 +360,9 @@ namespace YLFramework.Editor.Resource
             _table.style.display = _rows.Count == 0 ? DisplayStyle.None : DisplayStyle.Flex;
             _allEntries.EnableInClassList("yl-group-button-active", !_activeGroup);
             _missingAssets.EnableInClassList("yl-group-button-active", _isMissingFilterActive);
-            _missingCount.text = _query.CountMissingAssets(_activeGroup).ToString();
+            int missingCount = _query.CountMissingAssets(_activeGroup);
+            _missingAssets.EnableInClassList("yl-has-missing-assets", missingCount > 0);
+            SetSidebarCount(_missingCount, missingCount);
             RefreshEmpty();
             RefreshFilterChips();
             if (_rows.Count == 0 && (hadTableFocus || hadEmptyFocus))
@@ -361,13 +405,17 @@ namespace YLFramework.Editor.Resource
             }
             else if (_activeGroup)
             {
-                bool canEdit = _query.Groups.Any(group => group.Asset == _activeGroup && group.CanEdit);
+                bool canEdit = _query.Groups.Any(group => group.Asset == _activeGroup && IsWritableTarget(group));
                 AddEmptyContent(_empty, "Folder Icon", "分组中还没有资源",
                     canEdit ? "拖入资产或文件夹" : "此分组不可写入。");
                 if (canEdit)
                 {
                     AddEmptyAction();
                 }
+            }
+            else if (!_query.Groups.Any(IsWritableTarget))
+            {
+                AddEmptyContent(_empty, "Folder Icon", "暂无可写分组", "点左侧「+ 新建」创建分组。");
             }
             else
             {
@@ -380,7 +428,7 @@ namespace YLFramework.Editor.Resource
         {
             var add = Button("添加资产", "yl-primary", AddSelectedAssets);
             add.name = "workbench-empty-add-assets";
-            add.SetEnabled(CanAuthor && _query.Groups.Any(group => group.CanEdit));
+            add.SetEnabled(CanAuthor);
             _empty.Add(add);
         }
 

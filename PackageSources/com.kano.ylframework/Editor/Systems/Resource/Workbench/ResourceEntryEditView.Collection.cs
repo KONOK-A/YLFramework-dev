@@ -23,6 +23,10 @@ namespace YLFramework.Editor.Resource
         private VisualElement _collectionRefresh;
         private TextField _addressPrefix;
         private TextField _customAddress;
+        private (UnityEngine.Object Asset, string Guid) _customOwner;
+
+        private bool UsesBatchPrefix => _operation == Operation.Add &&
+            (_sources.Count > 1 || _collectionMode.value != Mode.KeepFolders);
         private Toggle _skipRegistered;
         private readonly List<AddressRule> _addAddressModes = new() { AddressRule.FullPath, AddressRule.Filename };
 
@@ -132,7 +136,23 @@ namespace YLFramework.Editor.Resource
             {
                 _addAddressRule.SetValueWithoutNotify(AddressRule.FullPath);
             }
-            _addressPrefix.style.display = expand || _sources.Count > 1 ? DisplayStyle.Flex : DisplayStyle.None;
+            // 收集方式和来源发生变化时 _draft 会暂时为空，待新草稿确认后才能恢复原来的单项输入。
+            if (_customOwner.Guid != null)
+            {
+                bool valid = _customOwner.Asset && _sources.Contains(_customOwner.Asset) &&
+                    (_draft == null || _draft.Selection.Any(entry => entry.Guid == _customOwner.Guid &&
+                        !entry.Group && entry.ImplicitSource == null));
+                if (!valid)
+                {
+                    _customOwner = default;
+                    _customAddress.SetValueWithoutNotify("");
+                }
+                else if (_addAddressModes.Contains(AddressRule.Custom))
+                {
+                    _addAddressRule.SetValueWithoutNotify(AddressRule.Custom);
+                }
+            }
+            _addressPrefix.style.display = UsesBatchPrefix ? DisplayStyle.Flex : DisplayStyle.None;
             UpdateAddressVisibility();
         }
 
@@ -203,11 +223,19 @@ namespace YLFramework.Editor.Resource
 
         private void CheckCollection()
         {
-            if (_collection == null)
+            if (_operation != Operation.Add)
             {
                 return;
             }
             var sources = RefreshSourceList();
+            if (_collection == null)
+            {
+                if (!sources.SequenceEqual(_draft.Selection.Select(entry => entry.Guid)))
+                {
+                    throw new InvalidOperationException("来源资产已变化，请核对刷新后的条目再应用。");
+                }
+                return;
+            }
             var current = ResourceEntryCollector.Collect(sources, _collectionMode.value, _collectionFilter.value,
                 _folderDepth.value);
             if (current == null || !_collection.Matches(current))

@@ -13,7 +13,7 @@ namespace YLFramework.Editor.Resource
     internal sealed partial class ResourceWorkbenchAuthoringView
     {
         private readonly ToolbarSearchField _groupSearch = new() { name = "workbench-group-search", tooltip = "搜索分组" };
-        private readonly Label _noGroups = new("未找到匹配分组") { name = "workbench-groups-empty" };
+        private readonly Button _noGroups = new() { name = "workbench-groups-empty", text = "无匹配分组 · 清空搜索" };
         private Action _expandGroups;
 
         private sealed class SidebarSection
@@ -79,7 +79,10 @@ namespace YLFramework.Editor.Resource
         {
             const string SplitName = "workbench-sidebar-split";
             var host = Styled(new VisualElement(), "yl-sidebar-sections");
-            var split = Styled(new TwoPaneSplitView(0, GroupsInitialHeight, TwoPaneSplitViewOrientation.Vertical)
+            // 首次按组数给出两到九行空间，用户调整后仍由分栏自身的 viewData 恢复。
+            int visibleGroups = Mathf.Clamp(_settings ? _settings.groups.Count : 0, 2, 9);
+            float initialHeight = 37 + visibleGroups * 31;
+            var split = Styled(new TwoPaneSplitView(0, initialHeight, TwoPaneSplitViewOrientation.Vertical)
             {
                 name = SplitName,
                 viewDataKey = SplitName
@@ -88,6 +91,30 @@ namespace YLFramework.Editor.Resource
             split.Add(groups.Pane);
             split.Add(labels.Pane);
             host.Add(split);
+
+            // 原生分隔器在窗口变矮时会压缩固定区，但放大时沿用压缩后的高度。
+            // 只在当前视图保留压缩前的值，用户重新拖动和切页保存仍交给分隔器。
+            var handle = split.Q(className: "unity-two-pane-split-view__dragline-anchor");
+            float heightBeforeClamp = 0;
+            handle.RegisterCallback<PointerCaptureOutEvent>(_ => heightBeforeClamp = 0);
+            split.RegisterCallback<GeometryChangedEvent>(evt =>
+            {
+                if (!groups.IsExpanded || !labels.IsExpanded || evt.newRect.height <= 0)
+                {
+                    return;
+                }
+                float height = groups.Pane.layout.height;
+                if (heightBeforeClamp == 0 && height + labels.Pane.resolvedStyle.minHeight.value > evt.newRect.height)
+                {
+                    heightBeforeClamp = height;
+                }
+                if (heightBeforeClamp > 0 && evt.newRect.height > evt.oldRect.height)
+                {
+                    // 等本次原生布局结束再对齐拖杆，避免它仍按上一帧的分组高度定位。
+                    split.schedule.Execute(RestoreGroupHeight);
+                }
+            });
+
             groups.Toggle.clicked += () => ToggleSection(groups);
             labels.Toggle.clicked += () => ToggleSection(labels);
             _expandGroups = () =>
@@ -99,6 +126,25 @@ namespace YLFramework.Editor.Resource
             };
             AddGroupSearch(groups);
             return host;
+
+            void RestoreGroupHeight()
+            {
+                if (heightBeforeClamp == 0 || !groups.IsExpanded || !labels.IsExpanded)
+                {
+                    return;
+                }
+                float available = split.layout.height - labels.Pane.resolvedStyle.minHeight.value;
+                float height = Mathf.Min(heightBeforeClamp, available);
+                if (height >= heightBeforeClamp)
+                {
+                    heightBeforeClamp = 0;
+                }
+                if (height > groups.Pane.layout.height)
+                {
+                    groups.Pane.style.height = height;
+                    handle.style.top = height;
+                }
+            }
 
             void ToggleSection(SidebarSection section, bool focusToggle = true)
             {
@@ -116,6 +162,8 @@ namespace YLFramework.Editor.Resource
                 if (focusToggle)
                 {
                     section.Toggle.Focus();
+                    // 标题换父级会中断原生过渡。挂回面板后再让指针操作从上一朝向起步。
+                    ResourceWorkbenchInteraction.Enter(section.Arrow, "yl-arrow-enter");
                 }
 
                 bool hasExpandedSection = groups.IsExpanded || labels.IsExpanded;
@@ -153,7 +201,14 @@ namespace YLFramework.Editor.Resource
             var header = Styled(new VisualElement(), "yl-group-search");
             header.style.display = DisplayStyle.None;
             header.Add(_groupSearch);
+            ResourceWorkbenchInteraction.BindSearchFocus(_groupSearch);
             groups.Header.Insert(1, header);
+            _noGroups.AddToClassList("yl-clear-group-search");
+            _noGroups.clicked += () =>
+            {
+                _groupSearch.value = "";
+                _groupSearch.Q<TextField>().Focus();
+            };
             _groupOptions.parent.Add(_noGroups);
             toggle.clicked += () => ShowSearch(!groups.IsExpanded || header.style.display.value == DisplayStyle.None);
             groups.Toggle.clicked += () =>
@@ -265,7 +320,7 @@ namespace YLFramework.Editor.Resource
             }
             _groupCount.text = _query.Groups.Length.ToString();
             FilterGroups();
-            _allCount.text = _query.Groups.Sum(group => group.Asset.entries.Count).ToString();
+            SetSidebarCount(_allCount, _query.Groups.Sum(group => group.Asset.entries.Count));
 
             _labelOptions.Clear();
             _labelCount.text = _query.Labels.Length.ToString();
@@ -364,7 +419,7 @@ namespace YLFramework.Editor.Resource
             button.userData = asset;
             int count = asset.entries.Count;
             var badges = Styled(new VisualElement { pickingMode = PickingMode.Ignore }, "yl-group-badges");
-            if (group.IsExcludedFromBuild || !group.CanEdit)
+            if (group.IsExcludedFromBuild || !IsWritableTarget(group))
             {
                 var status = group.IsExcludedFromBuild ? "已排除" : "只读";
                 var badge = Styled(LiteralLabel(status), "yl-group-status",
@@ -408,15 +463,24 @@ namespace YLFramework.Editor.Resource
 
         private static Label CreateSidebarCount(int count)
         {
-            var label = Styled(LiteralLabel(count.ToString()), "yl-group-count");
+            var label = Styled(LiteralLabel(""), "yl-group-count");
             label.pickingMode = PickingMode.Ignore;
+            SetSidebarCount(label, count);
             return label;
+        }
+
+        private static void SetSidebarCount(Label label, int count)
+        {
+            label.text = count.ToString();
+            label.EnableInClassList("yl-count-zero", count == 0);
         }
 
         private void RefreshFilterChips()
         {
             _filterChips.Clear();
-            bool showScope = HasActiveFilters || (_activeGroup && ActiveGroupButton?.style.display.value == DisplayStyle.None);
+            // 窄窗的分组可能滚出左栏或被折叠。范围随选择保持稳定，避免滚动时反复挤压表格。
+            bool showScope = HasActiveFilters || (_activeGroup &&
+                (_isNarrow || ActiveGroupButton?.style.display.value == DisplayStyle.None));
             _filterChips.style.display = showScope ? DisplayStyle.Flex : DisplayStyle.None;
             if (!showScope)
             {
@@ -426,9 +490,8 @@ namespace YLFramework.Editor.Resource
             var group = _query.Groups.FirstOrDefault(item => item.Asset == _activeGroup);
             if (group != null)
             {
-                var chip = Button("分组：" + group.Name + " ×", "yl-entry-filter-chip", () => SelectGroup(null));
-                chip.name = "workbench-group-filter-chip";
-                _filterChips.Add(chip);
+                var chip = AddChip("group", "分组：" + group.Name, () => SelectGroup(null));
+                chip.tooltip = group.Name + "\n返回全部条目，保留其他筛选";
             }
             if (!HasActiveFilters)
             {
@@ -436,26 +499,34 @@ namespace YLFramework.Editor.Resource
             }
             if (_filter.Length != 0)
             {
-                var search = Button("搜索：" + _filter + " ×", "yl-entry-filter-chip", ClearSearchText);
-                search.name = "workbench-search-filter-chip";
-                _filterChips.Add(search);
+                AddChip("search", "搜索：" + _filter, ClearSearchText);
             }
             if (_label is ResourceWorkbenchQuery.LabelFilter label)
             {
-                var chip = Button(label.Caption + " ×", "yl-entry-filter-chip", () => SelectLabel(null));
-                chip.name = "workbench-label-filter-chip";
-                _filterChips.Add(chip);
+                var caption = label.IsUnlabeled ? label.Caption : "#" + label.Caption;
+                AddChip("label", caption, () => SelectLabel(null));
             }
             if (_isMissingFilterActive)
             {
-                var chip = Button("丢失资产 ×", "yl-entry-filter-chip", () => SelectMissingAssets(false));
-                chip.name = "workbench-missing-filter-chip";
-                _filterChips.Add(chip);
+                AddChip("missing", "丢失资产", () => SelectMissingAssets(false));
             }
             var reset = Button("清除全部筛选", "yl-secondary", ClearAllFilters);
             reset.name = "workbench-clear-filters";
             var actions = _settings && _rows.Count == 0 ? _empty : _filterChips;
             actions.Add(reset);
+
+            Button AddChip(string id, string caption, Action clear)
+            {
+                var chip = Button("", "yl-entry-filter-chip", clear);
+                chip.name = $"workbench-{id}-filter-chip";
+                var title = Styled(LiteralLabel(caption), "yl-filter-title");
+                title.pickingMode = PickingMode.Ignore;
+                chip.Add(title);
+                chip.Add(Styled(new Label("×") { pickingMode = PickingMode.Ignore }, "yl-filter-remove"));
+                ResourceWorkbenchInteraction.ShowClippedText(chip, title, tooltipIncludesFullText: true);
+                _filterChips.Add(chip);
+                return chip;
+            }
         }
 
         private bool HasActiveFilters => _filter.Length != 0 || _label.HasValue || _isMissingFilterActive;

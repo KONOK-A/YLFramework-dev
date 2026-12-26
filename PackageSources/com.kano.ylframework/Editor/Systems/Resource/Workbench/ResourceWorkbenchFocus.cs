@@ -12,6 +12,10 @@ namespace YLFramework.Editor.Resource
         internal static bool IsTabNavigation(KeyDownEvent evt) =>
             evt.keyCode == KeyCode.Tab && !evt.ctrlKey && !evt.commandKey && !evt.altKey;
 
+        internal static bool IsMenuKey(KeyDownEvent evt) =>
+            !evt.ctrlKey && !evt.commandKey && !evt.altKey &&
+            (evt.keyCode == KeyCode.Menu || (evt.shiftKey && evt.keyCode == KeyCode.F10));
+
         internal static bool IsWithinMenu(VisualElement target)
         {
             for (var element = target; element != null; element = element.hierarchy.parent)

@@ -128,14 +128,16 @@ namespace YLFramework.Editor.Resource
             {
                 throw new ArgumentException("请选择已保存的 Sprite、Texture2D 或 Project 文件夹。", nameof(sources));
             }
-            var mode = EditorSettings.spritePackerMode;
-            if (mode != SpritePackerMode.SpriteAtlasV2 && mode != SpritePackerMode.SpriteAtlasV2Build)
+            if (!IsSpriteAtlasV2Enabled)
             {
                 throw new InvalidOperationException("请在 Project Settings 中显式启用 Sprite Atlas V2。");
             }
             ValidateSpriteNames(packables);
             return packables;
         }
+
+        internal static bool IsSpriteAtlasV2Enabled =>
+            EditorSettings.spritePackerMode is SpritePackerMode.SpriteAtlasV2 or SpritePackerMode.SpriteAtlasV2Build;
 
         internal static bool IsPackable(Object value) =>
             value && EditorUtility.IsPersistent(value) &&

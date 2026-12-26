@@ -56,12 +56,11 @@ namespace YLFramework.Editor.Resource
             _search = new ToolbarSearchField { name = "workbench-analysis-search" };
             wrapper.Add(_search);
             _placeholder = Styled(LiteralLabel("搜索资源包或资产…"), "yl-search-placeholder");
-            _placeholder.pickingMode = PickingMode.Ignore;
             wrapper.Add(_placeholder);
+            ResourceWorkbenchInteraction.BindSearchFocus(_search, _placeholder);
             toolbar.Add(wrapper);
             _search.RegisterValueChangedCallback(_ =>
             {
-                _placeholder.style.display = string.IsNullOrEmpty(_search.value) ? DisplayStyle.Flex : DisplayStyle.None;
                 _query?.Pause();
                 _query = _results.schedule.Execute(Filter).StartingIn(100);
             });
@@ -83,10 +82,10 @@ namespace YLFramework.Editor.Resource
             _table = CreateTable("bundles");
             AddColumn<Bundle>(_table, "name", "资源包", 160, row => row.Caption, stretch: true);
             AddColumn<Bundle>(_table, "group", "所属组", 143, GroupCaption);
-            AddColumn<Bundle>(_table, "location", "位置", 68, row => row.Location);
+            AddColumn<Bundle>(_table, "location", "位置", 76, row => row.Location);
             AddColumn<Bundle>(_table, "size", "大小", 102, row => ResourceBuildAnalysis.SizeText(row.Size));
-            AddColumn<Bundle>(_table, "count", "资产数", 76, row => row.Assets.Length.ToString());
-            AddColumn<Bundle>(_table, "dependencies", "依赖", 66, row => row.Dependencies.Count.ToString());
+            AddColumn<Bundle>(_table, "count", "包内资产", 102, row => row.Assets.Length.ToString());
+            AddColumn<Bundle>(_table, "dependencies", "依赖包", 90, row => row.Dependencies.Count.ToString());
             _table.sortColumnDescriptions.Add(new SortColumnDescription("size", SortDirection.Descending));
             _results.Add(_table);
             BuildDuplicateTable();
@@ -132,32 +131,72 @@ namespace YLFramework.Editor.Resource
             table.itemsChosen += _ => OpenSelection();
             table.RegisterCallback<ClickEvent>(evt =>
             {
-                if (_isNarrow && evt.button == 0 && FindItem(table, evt.target as VisualElement) != null)
+                if (_isNarrow && evt.button == 0 && FindItem(table, evt.target as VisualElement, (Vector2)evt.position) != null)
                 {
                     OpenSelection();
                 }
             });
-            table.RegisterCallback<ContextualMenuPopulateEvent>(evt =>
+            // 两版列表对右键按下的默认选中行为不同。复制只针对右击行，查看详情才切换选中项。
+            table.RegisterCallback<PointerDownEvent>(evt =>
             {
-                var row = FindItem(table, evt.target as VisualElement);
-                if (row != null)
+                if (evt.button == 1 && FindItem(table, evt.target as VisualElement, (Vector2)evt.position) != null)
                 {
-                    evt.menu.AppendAction("查看详情", _ =>
-                    {
-                        table.SetSelection(table.itemsSource.IndexOf(row));
-                        OpenSelection();
-                    });
-                    if (row is Bundle bundle)
-                    {
-                        evt.menu.AppendAction("复制完整包名", _ => EditorGUIUtility.systemCopyBuffer = bundle.Data.Name);
-                    }
-                    else if (row is ResourceBuildAnalysis.Duplicate item && !string.IsNullOrEmpty(item.Path))
-                    {
-                        evt.menu.AppendAction("复制资产路径", _ => EditorGUIUtility.systemCopyBuffer = item.Path);
-                    }
+                    evt.StopImmediatePropagation();
+                }
+            }, TrickleDown.TrickleDown);
+            table.RegisterCallback<PointerUpEvent>(evt =>
+            {
+                if (evt.button == 1 && FindItem(table, evt.target as VisualElement, (Vector2)evt.position) is { } row)
+                {
+                    OpenRowMenu(table, row, (Vector2)evt.position);
+                    evt.StopImmediatePropagation();
+                }
+            }, TrickleDown.TrickleDown);
+            table.Q<ScrollView>().contentContainer.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                if (IsMenuKey(evt) && !IsComposingText() && evt.target is not Toggle && table.selectedItem is { } row)
+                {
+                    var bounds = table.GetRootElementForIndex(table.selectedIndex)?.worldBound ?? table.worldBound;
+                    OpenRowMenu(table, row, new Vector2(bounds.xMin, bounds.yMax));
+                    ConsumeEditorInput(evt);
+                }
+            }, TrickleDown.TrickleDown);
+            return table;
+        }
+
+        private void OpenRowMenu(MultiColumnListView table, object row, Vector2 position)
+        {
+            var menu = new ResourceWorkbenchMenu();
+            menu.Add("查看详情", () =>
+            {
+                int index = CurrentIndex();
+                if (index >= 0)
+                {
+                    table.SetSelection(index);
+                    OpenSelection();
                 }
             });
-            return table;
+            var (caption, value) = row is Bundle bundle
+                ? ("完整包名", bundle.Data.Name)
+                : ("资产路径", ((ResourceBuildAnalysis.Duplicate)row).Path);
+            if (!string.IsNullOrEmpty(value))
+            {
+                menu.Add("复制" + caption, () =>
+                {
+                    if (CurrentIndex() >= 0)
+                    {
+                        ResourceWorkbenchInteraction.CopyToClipboard(Root, value, "已复制" + caption);
+                    }
+                });
+            }
+            menu.Open(table.Q<ScrollView>().contentContainer, position);
+
+            // 菜单回调晚于关闭。在延迟筛选完成后按对象而非旧行号确认命令仍然有效。
+            int CurrentIndex()
+            {
+                ApplyPendingFilter();
+                return table.style.display == DisplayStyle.None ? -1 : table.itemsSource.IndexOf(row);
+            }
         }
 
         private string GroupCaption(Bundle bundle) => _groupChoices[(bundle.Data.Group?.Guid, bundle.GroupName)];
@@ -201,8 +240,17 @@ namespace YLFramework.Editor.Resource
             });
         }
 
-        private static object FindItem(MultiColumnListView table, VisualElement target)
+        private static object FindItem(MultiColumnListView table, VisualElement target, Vector2 position)
         {
+            // Unity 2022 会把单元格事件重定向到整张表。用实际命中点还原目标，保留复选框自身的操作。
+            if (target == table)
+            {
+                target = table.panel?.Pick(position);
+                if (target == null || !table.Contains(target))
+                {
+                    return null;
+                }
+            }
             for (; target != null && target != table; target = target.parent)
             {
                 if (target is Toggle)
@@ -223,9 +271,18 @@ namespace YLFramework.Editor.Resource
             var secondary = _duplicateMode ? _types : _locations;
             secondary.SetValueWithoutNotify(secondary.Choices[0]);
             _search.SetValueWithoutNotify("");
-            _placeholder.style.display = DisplayStyle.Flex;
+            ResourceWorkbenchInteraction.RefreshSearch(_search, _placeholder);
             Filter();
             _search.Focus();
+        }
+
+        // 会立即使用筛选范围的命令，不能读取搜索延迟期间的上一批结果。
+        private void ApplyPendingFilter()
+        {
+            if (_query != null)
+            {
+                Filter();
+            }
         }
 
         private void Filter()
@@ -332,10 +389,7 @@ namespace YLFramework.Editor.Resource
 
         private void OpenSelection()
         {
-            if (_query != null)
-            {
-                Filter();
-            }
+            ApplyPendingFilter();
             if (!_inspect.enabledSelf)
             {
                 return;
@@ -498,24 +552,32 @@ namespace YLFramework.Editor.Resource
                 ? _settings.groups.FirstOrDefault(item => item &&
                     ResourceAddressablesAuthoring.ReadGroupIdentity(item).Guid == row.Data.Group.Guid)
                 : null;
-            var groupButton = Button("定位分组 · " + GroupCaption(row), "yl-secondary", () =>
+            var groupName = GroupCaption(row);
+            if (group)
             {
-                if (group && _settings && _settings.groups.Contains(group) &&
-                    ResourceAddressablesAuthoring.ReadGroupIdentity(group).Guid == row.Data.Group?.Guid)
+                var groupButton = Button("定位分组 · " + groupName, "yl-secondary", () =>
                 {
-                    EditorGUIUtility.PingObject(group);
-                }
-            });
-            groupButton.SetEnabled(group);
-            _detailBody.Add(groupButton);
+                    if (group && _settings && _settings.groups.Contains(group) &&
+                        ResourceAddressablesAuthoring.ReadGroupIdentity(group).Guid == row.Data.Group?.Guid)
+                    {
+                        EditorGUIUtility.PingObject(group);
+                    }
+                });
+                ResourceWorkbenchInteraction.ShowClippedText(groupButton, groupButton);
+                _detailBody.Add(Styled(groupButton, "yl-analysis-link", "yl-tool-action"));
+            }
+            else
+            {
+                Selectable(_detailBody, "所属组 · " + groupName);
+            }
             var metadata = new Foldout { text = "包名与加载路径", value = false };
             _detailBody.Add(metadata);
             Selectable(metadata, row.Data.Name);
             Selectable(metadata, row.LoadPath);
-            Links("依赖的包", row.Dependencies, "dependency");
-            Links("被哪些包依赖", row.Dependents, "dependent");
-            Assets("显式条目", false);
-            Assets("隐式依赖", true);
+            Links("直接依赖包", row.Dependencies, "dependency");
+            Links("引用此包的资源包", row.Dependents, "dependent");
+            Assets("显式登记资产", implicitlyIncluded: false);
+            Assets("隐式打包资产", implicitlyIncluded: true);
 
             void Assets(string title, bool implicitlyIncluded)
             {
@@ -568,15 +630,14 @@ namespace YLFramework.Editor.Resource
             Section(title, bundles.Count);
             foreach (var related in bundles)
             {
-                var button = BundleLink(related, related.Caption + "  ›", key);
-                _detailBody.Add(Styled(button, "yl-analysis-link"));
+                _detailBody.Add(BundleLink(related, related.Caption, key));
             }
         }
 
         private Button BundleLink(Bundle target, string caption, string key)
         {
             string name = "workbench-analysis-" + key;
-            var link = Button(caption, "yl-secondary", () =>
+            var link = Button(caption + "  ›", "yl-secondary", () =>
             {
                 _history.Push((_current, target, name, _detailBody.scrollOffset));
                 Display(target);
@@ -585,33 +646,51 @@ namespace YLFramework.Editor.Resource
             link.name = name;
             link.tooltip = target.Data.Name;
             link.userData = target;
-            return link;
+            return Styled(link, "yl-analysis-link", "yl-tool-action");
         }
 
         private void AddAsset(VisualElement parent, string guid, string path, Button sourceBundle = null)
         {
             var line = Styled(new VisualElement(), "yl-analysis-asset");
-            var caption = string.IsNullOrEmpty(path) ? "无源路径" : _analysis.AssetName(path);
             if (sourceBundle != null)
             {
-                line.Add(Styled(sourceBundle, "yl-analysis-link"));
+                line.Add(sourceBundle);
             }
-            var locate = Button(sourceBundle == null ? caption : "定位", "yl-secondary", () =>
+            var caption = string.IsNullOrEmpty(path) ? "无源路径" : _analysis.AssetName(path);
+            if (Exists(guid, path))
             {
-                if (Exists(guid, path))
-                {
-                    EditorGUIUtility.PingObject(AssetDatabase.LoadMainAssetAtPath(path));
-                }
-            });
-            locate.SetEnabled(Exists(guid, path));
-            locate.tooltip = path;
-            line.Add(sourceBundle == null ? Styled(locate, "yl-analysis-link") : locate);
+                var locate = Button(sourceBundle == null ? caption : "定位", "yl-secondary",
+                    () => PingReportedAsset(guid, path));
+                locate.tooltip = "在项目中定位\n" + path;
+                locate.EnableInClassList("yl-analysis-link", sourceBundle == null);
+                line.Add(Styled(locate, "yl-tool-action"));
+            }
+            else if (sourceBundle == null)
+            {
+                var label = Styled(LiteralLabel(caption), "yl-analysis-asset-name");
+                label.tooltip = path;
+                line.Add(label);
+            }
+            AddPathCopy(line, path);
+            parent.Add(line);
+        }
+
+        private static void AddPathCopy(VisualElement parent, string path)
+        {
             if (!string.IsNullOrEmpty(path))
             {
-                ResourceWorkbenchWindow.AddCopyAction(line, "workbench-copy-path", "复制路径", "已复制资产路径",
-                    () => EditorGUIUtility.systemCopyBuffer = path);
+                ResourceWorkbenchWindow.AddCopyAction(parent, "workbench-copy-path", "复制路径", "已复制资产路径",
+                    () => EditorGUIUtility.systemCopyBuffer = path).tooltip = path;
             }
-            parent.Add(line);
+        }
+
+        private static void PingReportedAsset(string guid, string path)
+        {
+            var asset = Exists(guid, path) ? AssetDatabase.LoadMainAssetAtPath(path) : null;
+            if (asset)
+            {
+                EditorGUIUtility.PingObject(asset);
+            }
         }
 
         private static bool Exists(string guid, string path) =>
