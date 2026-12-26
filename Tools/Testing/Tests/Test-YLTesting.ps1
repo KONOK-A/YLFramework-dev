@@ -1914,7 +1914,9 @@ if ($mode -eq 'failed') { exit 17 }
 
         Test-Case 'a failed Unity startup never retries on the user desktop' {
             $start = New-ProcessFixture
-            $start.FileName = Join-Path $sandbox 'Unity.exe'
+            # The Workspace cases create a fake Unity.exe in the shared sandbox.
+            $emptyEditor = [IO.Directory]::CreateDirectory((Join-Path $sandbox 'empty-editor'))
+            $start.FileName = Join-Path $emptyEditor.FullName 'Unity.exe'
             $log = Join-Path $sandbox 'missing-unity.log'
             $result = Invoke-YLTestProcess -StartInfo $start -Log $log -TimeoutMilliseconds 15000
             Assert-That ($result.isolatedDesktop -and $result.status -ceq 'StartFailed' -and
