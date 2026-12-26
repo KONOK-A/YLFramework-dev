@@ -868,7 +868,7 @@ namespace YLFramework.Tests.Resource
                     var menu = FindWorkbenchMenu(view);
                     Assert.That(menu, Is.Not.Null);
                     Assert.That(menu.ClassListContains(isDark ? "yl-dark" : "yl-light"), Is.True);
-                    ColorUtility.TryParseHtmlString(isDark ? "#2A2E35" : "#FAFBFC", out var raised);
+                    ColorUtility.TryParseHtmlString(isDark ? "#2A313C" : "#FFFFFF", out var raised);
                     yield return WaitFor(() => menu.resolvedStyle.backgroundColor == raised,
                         () => $"菜单底色 {menu.resolvedStyle.backgroundColor}，预期 {raised}");
                     var item = MenuItems(menu).Single(row => MenuCaption(row) == Profile);
@@ -3511,8 +3511,8 @@ namespace YLFramework.Tests.Resource
         {
             root.EnableInClassList("yl-dark", isDark);
             root.EnableInClassList("yl-light", !isDark);
-            ColorUtility.TryParseHtmlString(isDark ? "#22252A" : "#F5F6F7", out var headerColor);
-            ColorUtility.TryParseHtmlString(isDark ? "#1B1D21" : "#FFFFFF", out var searchColor);
+            ColorUtility.TryParseHtmlString(isDark ? "#212830" : "#FFFFFF", out var headerColor);
+            ColorUtility.TryParseHtmlString(isDark ? "#1C222B" : "#FFFFFF", out var searchColor);
             yield return WaitFor(() => header.resolvedStyle.backgroundColor == headerColor &&
                 search.resolvedStyle.backgroundColor == searchColor,
                 () => $"Dark theme {isDark}, header {header.resolvedStyle.backgroundColor}, search {search.resolvedStyle.backgroundColor}.");
@@ -3546,7 +3546,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(hint.pickingMode, Is.EqualTo(PickingMode.Ignore));
             Assert.That(magnifier, Is.Not.Null);
             Assert.That(clear, Is.Not.Null);
-            Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#909AA8" : "#66717D", out var color), Is.True);
+            Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#9198A1" : "#677380", out var color), Is.True);
             string previousQuery = search.value;
             try
             {

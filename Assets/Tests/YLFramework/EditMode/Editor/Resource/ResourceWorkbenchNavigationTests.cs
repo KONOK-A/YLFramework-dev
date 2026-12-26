@@ -719,16 +719,16 @@ namespace YLFramework.Tests.Resource
                         "focus inside selection");
                     var rows = table.Query(className: "unity-collection-view__item--selected").ToList();
                     Assert.That(rows.Count, Is.EqualTo(2));
-                    var accent = ReadColor(isDark ? "#4C9AFF" : "#2569B9");
-                    var active = ReadColor(isDark ? "#2F486A" : "#BBD2EF");
-                    var hover = ReadColor(isDark ? "#39567F" : "#A8C5E9");
+                    var accent = ReadColor(isDark ? "#478BE6" : "#0969DA");
+                    var active = ReadColor(isDark ? "#2F486A" : "#DDF4FF");
+                    var hover = ReadColor(isDark ? "#39567F" : "#C5E6FF");
                     yield return WaitFor(() => rows.All(row => Mathf.Approximately(row.resolvedStyle.borderLeftWidth, markerWidth) &&
                         row.resolvedStyle.borderLeftColor == accent &&
                         (row.resolvedStyle.backgroundColor == active || row.resolvedStyle.backgroundColor == hover)),
                         "focused multi-selection in the active theme", DescribeRows);
 
                     outside.Focus();
-                    var inactive = ReadColor(isDark ? "#2D3B4B" : "#D8E1ED");
+                    var inactive = ReadColor(isDark ? "#2D3B4B" : "#E7EDF5");
                     yield return WaitFor(() => HasFocus(outside) && !table.ClassListContains("yl-collection-focused") &&
                         rows.All(row => Mathf.Approximately(row.resolvedStyle.borderLeftWidth, markerWidth) &&
                             row.resolvedStyle.borderLeftColor == accent &&

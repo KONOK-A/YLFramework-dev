@@ -1,88 +1,92 @@
 /* 窗口底色用于导航和栏间留白，常驻内容用 surface / panel，菜单和弹窗用 raised。 */
 .yl-dark {
-    --yl-window: #1B1D21;
-    --yl-surface: #22252A;
-    --yl-panel: #262A30;
-    --yl-raised: #2A2E35;
-    --yl-input: #1B1D21;
-    --yl-stripe: #26292F;
-    --yl-hover: #343A44;
-    --yl-pressed: #282E38;
+    --yl-window: #262C36;
+    --yl-surface: #212830;
+    --yl-panel: #2A313C;
+    --yl-raised: #2A313C;
+    --yl-input: #1C222B;
+    --yl-stripe: #252D37;
+    --yl-hover: #333D4A;
+    --yl-pressed: #3D4654;
     --yl-selected: #2F486A;
     --yl-selected-hover: #39567F;
     --yl-selected-inactive: #2D3B4B;
-    --yl-selected-text: #A1CFFF;
-    --yl-menu-checked: #2D3E56;
-    --yl-menu-candidate: #3C5578;
-    --yl-text-selection: rgba(76, 154, 255, 0.36);
-    --yl-line: #353A42;
-    --yl-control-line: #49515D;
-    --yl-text: #F0F2F5;
+    --yl-selected-text: #9CC8FF;
+    --yl-menu-checked: #2D405B;
+    --yl-menu-candidate: #344F73;
+    --yl-text-selection: rgba(71, 139, 230, 0.36);
+    --yl-line: #3D444D;
+    --yl-control-line: #525D6C;
+    --yl-text: #D1D7E0;
     --yl-muted: #B2BAC6;
-    --yl-placeholder: #909AA8;
-    --yl-icon: #ADB5C0;
-    --yl-thumb: #535B67;
-    --yl-outline-strong: #778393;
-    --yl-accent: #4C9AFF;
-    --yl-accent-hover: #72B1FF;
-    --yl-accent-pressed: #4289E6;
+    --yl-placeholder: #9198A1;
+    --yl-icon: #ADB6C2;
+    --yl-thumb: #596676;
+    --yl-outline-strong: #7D8999;
+    --yl-accent: #478BE6;
+    --yl-accent-emphasis: #316DCA;
+    --yl-accent-hover: #3573D3;
+    --yl-accent-pressed: #285CAF;
     --yl-on-accent: #111B28;
+    --yl-on-accent-emphasis: #FFFFFF;
     --yl-focus-ring: #8FC9FF;
     --yl-drop-indicator: #7BE4C4;
     --yl-success: #7FD6AD;
-    --yl-success-surface: #253B34;
-    --yl-warning: #F3C579;
-    --yl-warning-surface: #413525;
-    --yl-danger: #FFACAE;
-    --yl-danger-surface: #452D32;
-    --yl-danger-hover: #58333C;
-    --yl-danger-pressed: #6C3946;
-    --yl-danger-border: #AD6774;
-    --yl-drawer-overlay: rgba(10, 12, 15, 0.42);
-    --yl-modal-overlay: rgba(10, 12, 15, 0.56);
+    --yl-success-surface: #233D34;
+    --yl-warning: #F2C46D;
+    --yl-warning-surface: #423724;
+    --yl-danger: #FFAFAD;
+    --yl-danger-surface: #482F36;
+    --yl-danger-hover: #59323A;
+    --yl-danger-pressed: #653542;
+    --yl-danger-border: #B56C72;
+    --yl-drawer-overlay: rgba(13, 17, 23, 0.42);
+    --yl-modal-overlay: rgba(13, 17, 23, 0.56);
 }
 
 .yl-light {
-    --yl-window: #EBEDEF;
-    --yl-surface: #F5F6F7;
+    --yl-window: #F6F8FA;
+    --yl-surface: #FFFFFF;
     --yl-panel: #FFFFFF;
-    --yl-raised: #FAFBFC;
+    --yl-raised: #FFFFFF;
     --yl-input: #FFFFFF;
-    --yl-stripe: #EDF0F4;
-    --yl-hover: #E4E8EE;
-    --yl-pressed: #CBD4DF;
-    --yl-selected: #BBD2EF;
-    --yl-selected-hover: #A8C5E9;
-    --yl-selected-inactive: #D8E1ED;
-    --yl-selected-text: #174B86;
-    --yl-menu-checked: #E6EFFB;
-    --yl-menu-candidate: #CBDFF7;
-    --yl-text-selection: rgba(37, 105, 185, 0.26);
-    --yl-line: #D8DCE1;
-    --yl-control-line: #B5BFCC;
-    --yl-text: #23272D;
-    --yl-muted: #535B66;
-    --yl-placeholder: #66717D;
-    --yl-icon: #59636F;
-    --yl-thumb: #A3ACB7;
-    --yl-outline-strong: #808C9D;
-    --yl-accent: #2569B9;
-    --yl-accent-hover: #175B9F;
-    --yl-accent-pressed: #154980;
+    --yl-stripe: #F6F8FA;
+    --yl-hover: #EAEEF2;
+    --yl-pressed: #DFE5EC;
+    --yl-selected: #DDF4FF;
+    --yl-selected-hover: #C5E6FF;
+    --yl-selected-inactive: #E7EDF5;
+    --yl-selected-text: #0550AE;
+    --yl-menu-checked: #E7F2FF;
+    --yl-menu-candidate: #D8EAFF;
+    --yl-text-selection: rgba(9, 105, 218, 0.26);
+    --yl-line: #D1D9E0;
+    --yl-control-line: #AAB6C3;
+    --yl-text: #1F2328;
+    --yl-muted: #59636E;
+    --yl-placeholder: #677380;
+    --yl-icon: #59636E;
+    --yl-thumb: #98A6B5;
+    --yl-outline-strong: #737F8C;
+    --yl-accent: #0969DA;
+    --yl-accent-emphasis: #0969DA;
+    --yl-accent-hover: #075DBF;
+    --yl-accent-pressed: #0550AE;
     --yl-on-accent: #FFFFFF;
-    --yl-focus-ring: #155798;
-    --yl-drop-indicator: #09745C;
-    --yl-success: #22684E;
-    --yl-success-surface: #E0F0E8;
-    --yl-warning: #7D5112;
-    --yl-warning-surface: #F7EEDB;
-    --yl-danger: #9B3036;
-    --yl-danger-surface: #F9E6E8;
-    --yl-danger-hover: #F4D9DE;
-    --yl-danger-pressed: #EFC7CF;
-    --yl-danger-border: #B55F6B;
-    --yl-drawer-overlay: rgba(40, 57, 80, 0.25);
-    --yl-modal-overlay: rgba(40, 57, 80, 0.40);
+    --yl-on-accent-emphasis: #FFFFFF;
+    --yl-focus-ring: #0550AE;
+    --yl-drop-indicator: #116B50;
+    --yl-success: #166B32;
+    --yl-success-surface: #DAFBE1;
+    --yl-warning: #7D4E00;
+    --yl-warning-surface: #FFF1C2;
+    --yl-danger: #B4232C;
+    --yl-danger-surface: #FFEBE9;
+    --yl-danger-hover: #FFDCD7;
+    --yl-danger-pressed: #FFCECD;
+    --yl-danger-border: #D67578;
+    --yl-drawer-overlay: rgba(31, 35, 40, 0.25);
+    --yl-modal-overlay: rgba(31, 35, 40, 0.40);
 }
 
 .yl-shell {
@@ -1769,9 +1773,9 @@
 .yl-shell .yl-help-button:enabled:hover { color: var(--yl-text); }
 
 .yl-shell .yl-help-button.yl-help-button-open:enabled {
-    color: var(--yl-on-accent);
-    border-color: var(--yl-accent);
-    background-color: var(--yl-accent);
+    color: var(--yl-on-accent-emphasis);
+    border-color: var(--yl-accent-emphasis);
+    background-color: var(--yl-accent-emphasis);
     transition-duration: 0ms;
 }
 
@@ -1932,9 +1936,9 @@
 }
 
 .yl-shell .yl-primary {
-    background-color: var(--yl-accent);
-    border-color: var(--yl-accent);
-    color: var(--yl-on-accent);
+    background-color: var(--yl-accent-emphasis);
+    border-color: var(--yl-accent-emphasis);
+    color: var(--yl-on-accent-emphasis);
     -unity-font-style: bold;
 }
 
@@ -2276,7 +2280,7 @@
     color: var(--yl-selected-text);
     background-color: var(--yl-selected-hover);
 }
-.yl-shell .yl-entry-label-chip--add { color: var(--yl-accent); }
+.yl-shell .yl-entry-label-chip--add { color: var(--yl-selected-text); }
 .yl-shell .yl-entry-label-input { min-width: 90px; flex-basis: 100%; flex-grow: 1; margin: 2px 1px; }
 .yl-shell #workbench-edit-label .unity-toggle__text { flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
 .yl-shell #workbench-edit-label .unity-base-field__input { justify-content: flex-start; }

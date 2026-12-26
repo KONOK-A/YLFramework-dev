@@ -356,8 +356,8 @@ namespace YLFramework.Tests.Resource
                         yield return WaitFor(() => root.focusController.focusedElement == active);
                         Assert.That(active.ClassListContains("yl-tab-active"), Is.True);
                         Assert.That(root.ClassListContains("yl-focus-keyboard"), Is.True);
-                        Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#8FC9FF" : "#155798", out var ring), Is.True);
-                        Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#2F486A" : "#BBD2EF", out var selected), Is.True);
+                        Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#8FC9FF" : "#0550AE", out var ring), Is.True);
+                        Assert.That(ColorUtility.TryParseHtmlString(isDark ? "#2F486A" : "#DDF4FF", out var selected), Is.True);
                         yield return WaitFor(() => active.resolvedStyle.borderTopColor == ring &&
                             active.resolvedStyle.backgroundColor == selected, () =>
                             $"{activeId} dark={isDark} hover={isHovered}, border=" +
