@@ -1879,6 +1879,7 @@ if ($mode -eq 'failed') { exit 17 }
             $result = Invoke-YLTestProcess -StartInfo $start -Log $log -TimeoutMilliseconds 15000
             Assert-YLTestProcessSucceeded -ProcessResult $result
             Assert-That ($result.status -ceq 'Exited' -and $result.observedExit -and $result.exitCode -eq 0 -and -not $result.forcedCleanup) 'A real unforced exit0 was not recorded.'
+            Assert-That (-not $result.isolatedDesktop) 'Ordinary command-line tools must not start a desktop launcher.'
             Assert-That ($result.pid -gt 0 -and $result.activeProcesses -eq 0 -and $result.streamsDrained) 'Process/tree/output observation is incomplete.'
             Assert-That ([IO.File]::ReadAllText($log).Contains('stdout-marker')) 'Standard output was lost.'
             Assert-That ([IO.File]::ReadAllText($log + '.stderr.log').Contains('stderr-marker')) 'Standard error was lost.'
@@ -1888,6 +1889,65 @@ if ($mode -eq 'failed') { exit 17 }
             foreach ($path in @(($log + '.identity.json'), ($log + '.exit.json'))) {
                 Assert-That (-not [IO.File]::ReadAllText($path).Contains('private-marker-not-for-receipts')) 'Arguments leaked into a receipt.'
             }
+        }
+
+        Test-Case 'isolated test desktop keeps the target PID, child settings, arguments and nested windows together' {
+            $start = New-ProcessFixture -Mode Desktop
+            $start.Environment['YL_TEST_DESKTOP_FIXTURE'] = 'fixture-only'
+            $identity = Join-Path $sandbox "desk sample [桌面]'s.json"
+            $marker = '空 格 "含引号" 末尾\'
+            foreach ($part in @('-ChildIdentity', $identity, '-Marker', $marker)) { $start.ArgumentList.Add($part) }
+            $log = Join-Path $sandbox 'desktop.log'
+            $result = Invoke-YLTestProcess -StartInfo $start -Log $log -TimeoutMilliseconds 20000 -IsolateDesktop
+            Assert-YLTestProcessSucceeded -ProcessResult $result
+            $actual = [IO.File]::ReadAllText($identity) | ConvertFrom-Json
+            $nested = [IO.File]::ReadAllText($identity + '.nested') | ConvertFrom-Json
+            Assert-That ($actual.pid -eq $result.pid -and $nested.pid -ne $actual.pid) 'The observer must identify the actual target.'
+            Assert-That ($actual.desktop -ceq ('YLTest-' + $result.invocationId) -and $nested.desktop -ceq $actual.desktop) 'The target or its descendant ran on the wrong desktop.'
+            Assert-That ($actual.inheritedFixture -and $nested.inheritedFixture -and $actual.marker -ceq $marker -and
+                $actual.workingDirectory -eq $sandbox) 'Child settings, quoting or working directory changed.'
+            Assert-That ($result.isolatedDesktop -and (Read-YLTestProcessResult $log).isolatedDesktop) 'Missing desktop evidence.'
+            Assert-That ($result.activeProcesses -eq 0 -and $result.streamsDrained -and
+                [IO.File]::ReadAllText($log).Contains('stdout-marker') -and
+                [IO.File]::ReadAllText($log + '.stderr.log').Contains('stderr-marker')) 'Output or cleanup was lost.'
+        }
+
+        Test-Case 'a failed Unity startup never retries on the user desktop' {
+            $start = New-ProcessFixture
+            $start.FileName = Join-Path $sandbox 'Unity.exe'
+            $log = Join-Path $sandbox 'missing-unity.log'
+            $result = Invoke-YLTestProcess -StartInfo $start -Log $log -TimeoutMilliseconds 15000
+            Assert-That ($result.isolatedDesktop -and $result.status -ceq 'StartFailed' -and
+                $null -eq $result.pid -and -not $result.observedExit) 'Missing Unity should fail before publishing a target.'
+            Assert-That ($result.streamsDrained -and [IO.File]::ReadAllText($log + '.stderr.log').Length -gt 0) 'Desktop startup diagnostics were lost.'
+        }
+
+        Test-Case 'desktop isolation failure never falls back to launching a valid executable' {
+            function Start-YLDesktopProcess { throw 'No desktop in this fixture.' }
+            $start = New-ProcessFixture
+            $log = Join-Path $sandbox 'desktop-denied.log'
+            $result = Invoke-YLTestProcess -StartInfo $start -Log $log -TimeoutMilliseconds 5000 -IsolateDesktop
+            Assert-That ($result.status -ceq 'StartFailed' -and $result.observerError -eq 'No desktop in this fixture.' -and
+                $null -eq $result.pid -and (Get-Item -LiteralPath $log).Length -eq 0) 'Isolation failure must stop before executing the target.'
+        }
+
+        Test-Case 'batch Player exit codes are observed on the private desktop' {
+            $start = New-ProcessFixture -ExitCode 17
+            $start.ArgumentList.Add('-batchmode')
+            $result = Invoke-YLTestProcess -StartInfo $start -Log (Join-Path $sandbox 'batch.log') -TimeoutMilliseconds 15000
+            Assert-That ($result.isolatedDesktop -and $result.observedExit -and $result.status -ceq 'NonZeroExit' -and
+                $result.exitCode -eq 17 -and $result.activeProcesses -eq 0) 'The launcher exit replaced the Player exit.'
+        }
+
+        Test-Case 'isolated timeout terminates the target and its descendants' {
+            $childPath = Join-Path $sandbox 'private-descendant.json'
+            $start = New-ProcessFixture -Mode Tree
+            $start.ArgumentList.Add('-ChildIdentity')
+            $start.ArgumentList.Add($childPath)
+            $result = Invoke-YLTestProcess -StartInfo $start -Log (Join-Path $sandbox 'private-tree.log') -TimeoutMilliseconds 5000 -IsolateDesktop
+            Assert-That ($result.status -ceq 'TimedOut' -and $result.observedExit -and $result.forcedCleanup -and
+                $result.activeProcesses -eq 0 -and $result.streamsDrained) 'Isolated descendants escaped timeout cleanup.'
+            Assert-ChildExited $childPath
         }
 
         Test-Case 'nonzero exits remain failures even when artifacts look successful' {

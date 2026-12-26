@@ -154,7 +154,113 @@ namespace YLTesting
             if (!TerminateJobObject(_handle, 1)) { throw new Win32Exception(Marshal.GetLastWin32Error()); }
         }
 
-        public void Dispose() => _handle.Dispose();
+        private IntPtr _desktop;
+
+        public void CreateDesktop(string name)
+        {
+            const uint DesktopCreateWindow = 0x0002;
+            _desktop = CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, DesktopCreateWindow, IntPtr.Zero);
+            if (_desktop == IntPtr.Zero)
+            {
+                throw new Win32Exception();
+            }
+        }
+
+        // 在已加入 Job 的短命 pwsh 中执行。沿用调用方准备的环境和 .NET 已转义的参数，不复制环境表。
+        public static void LaunchOnDesktop(string desktop, string executable)
+        {
+            if (Console.ReadLine() != "start")
+            {
+                throw new InvalidOperationException("Missing desktop launch request.");
+            }
+
+            string boundary = " " + desktop + " ";
+            string command = Environment.CommandLine;
+            int offset = command.IndexOf(boundary, StringComparison.Ordinal);
+            if (offset < 0)
+            {
+                throw new InvalidOperationException("Missing desktop argument boundary.");
+            }
+
+            const uint UseStdHandles = 0x100;
+            const uint Suspended = 0x4;
+            const uint NoWindow = 0x08000000;
+            var start = new StartupInfo
+            {
+                Size = Marshal.SizeOf<StartupInfo>(),
+                Desktop = desktop,
+                Flags = UseStdHandles,
+                Input = GetStdHandle(-10),
+                Output = GetStdHandle(-11),
+                Error = GetStdHandle(-12)
+            };
+            var arguments = new StringBuilder(command.Substring(offset + boundary.Length));
+            if (!CreateProcessW(executable, arguments, IntPtr.Zero, IntPtr.Zero, true, Suspended | NoWindow,
+                IntPtr.Zero, null, ref start, out var info))
+            {
+                throw new Win32Exception();
+            }
+
+            using var process = new SafeProcessHandle(info.Process, true);
+            using var thread = new SafeWaitHandle(info.Thread, true);
+            // 父进程拿到实际目标的句柄后再运行，避免快速退出丢失 PID 或输出抢在交接前到达。
+            Console.WriteLine(info.ProcessId);
+            if (Console.ReadLine() != "resume")
+            {
+                throw new InvalidOperationException("Missing desktop launch acknowledgement.");
+            }
+            if (ResumeThread(thread) == uint.MaxValue)
+            {
+                throw new Win32Exception();
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct StartupInfo
+        {
+            public int Size;
+            public IntPtr Reserved;
+            public string Desktop;
+            public IntPtr Title;
+            public int X, Y, Width, Height, Columns, Rows, Fill;
+            public uint Flags;
+            public short Show, ReservedLength;
+            public IntPtr ReservedData, Input, Output, Error;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ProcessInfo
+        {
+            public IntPtr Process, Thread;
+            public int ProcessId, ThreadId;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateDesktopW(string name, IntPtr device, IntPtr mode, uint flags, uint access, IntPtr security);
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool CloseDesktop(IntPtr desktop);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CreateProcessW(string executable, StringBuilder command, IntPtr processSecurity,
+            IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string directory,
+            ref StartupInfo startup, out ProcessInfo process);
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetStdHandle(int name);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint ResumeThread(SafeWaitHandle thread);
+
+        public void Dispose()
+        {
+            _handle.Dispose();
+            if (_desktop != IntPtr.Zero)
+            {
+                var desktop = _desktop;
+                _desktop = IntPtr.Zero;
+                if (!CloseDesktop(desktop))
+                {
+                    throw new Win32Exception();
+                }
+            }
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct BasicLimits
@@ -281,12 +387,71 @@ function Stop-YLOwnedUnityHub {
     }
 }
 
+function Start-YLDesktopProcess {
+    param(
+        [YLTesting.ProcessJob] $Job, [Diagnostics.Process] $Launcher, [string] $Desktop,
+        [Threading.CancellationToken] $CancellationToken, [long] $TimeoutMilliseconds,
+        [Diagnostics.Stopwatch] $Clock, [IO.Stream] $ErrorLog, [Collections.Generic.List[Threading.Tasks.Task]] $Copies
+    )
+
+    $Job.CreateDesktop($Desktop)
+    $start = $Launcher.StartInfo
+    $target = $start.FileName
+    $arguments = @($start.ArgumentList)
+    $noWindow = $start.CreateNoWindow
+    $command = '$ErrorActionPreference = "Stop"; . $args[0]; Initialize-YLTestProcessJob; [YLTesting.ProcessJob]::LaunchOnDesktop($args[1], $args[2])'
+    try {
+        $start.FileName = Join-Path $PSHOME 'pwsh.exe'
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardInput = $true
+        $start.ArgumentList.Clear()
+        foreach ($part in @('-NoLogo', '-NoProfile', '-NonInteractive', '-CommandWithArgs', $command,
+                (Join-Path $PSScriptRoot 'Process.ps1'), $Desktop, $target) + $arguments) {
+            $start.ArgumentList.Add($part)
+        }
+        if (-not $Launcher.Start()) { throw 'Could not start the desktop launcher.' }
+    } finally {
+        $start.FileName = $target
+        $start.CreateNoWindow = $noWindow
+        $start.RedirectStandardInput = $false
+        $start.ArgumentList.Clear()
+        foreach ($part in $arguments) { $start.ArgumentList.Add($part) }
+    }
+
+    $child = $null
+    try {
+        $Job.Assign($Launcher)
+        $Copies.Add($Launcher.StandardError.BaseStream.CopyToAsync($ErrorLog))
+        $Launcher.StandardInput.WriteLine('start')
+        $line = $Launcher.StandardOutput.ReadLineAsync()
+        $remaining = [int][Math]::Max(0L, $TimeoutMilliseconds - $Clock.ElapsedMilliseconds)
+        if (-not $line.Wait($remaining, $CancellationToken)) { throw [TimeoutException]::new('Isolated desktop startup timed out.') }
+        if ($line.Result -notmatch '^[1-9][0-9]*$') { throw 'Failed to create the isolated target process. See stderr.' }
+        $child = [Diagnostics.Process]::GetProcessById([int]$line.Result)
+        if (-not $Job.ContainsProcess($child.SafeHandle)) { throw 'The isolated process is not in its job.' }
+        $CancellationToken.ThrowIfCancellationRequested()
+        $Launcher.StandardInput.WriteLine('resume')
+        $Launcher.StandardInput.Close()
+        $remaining = [int][Math]::Max(0L, $TimeoutMilliseconds - $Clock.ElapsedMilliseconds)
+        if (-not $Launcher.WaitForExitAsync($CancellationToken).Wait($remaining, $CancellationToken)) {
+            throw [TimeoutException]::new('Isolated desktop handoff timed out.')
+        }
+        if ($Launcher.ExitCode -ne 0) { throw 'Failed to resume the isolated process. See stderr.' }
+        return $child
+    } catch {
+        if ($null -ne $child) { $child.Dispose() }
+        if (-not $Launcher.HasExited) { $Launcher.Kill() }
+        throw
+    }
+}
+
 function Invoke-YLTestProcess {
     <#
     Returns process facts, never artifact/test acceptance. Only newly started processes are managed.
     ArgumentList is not persisted. Stdout/stderr may contain child diagnostics; callers must not pass secrets.
-    Windows jobs contain ordinary CreateProcess descendants after assignment; WMI/breakaway launchers are unsupported.
-    Start/assignment is not atomic: assignment failure is an observer error, never a successful fallback.
+    Unity and opted-in probes run on a private Windows desktop. A noninteractive launcher enters the job
+    before it starts the actual target. Non-Unity tools retain their normal launch and job assignment.
+    WMI/breakaway launchers are unsupported. No desktop failure falls back to the interactive desktop.
     Process.Start itself is synchronous. Timeout/cancellation bound observation, not a blocked OS start call.
     Missing terminal evidence means ObserverLost, even if an earlier receipt or artifact looks successful.
     #>
@@ -299,7 +464,8 @@ function Invoke-YLTestProcess {
         [Threading.CancellationToken] $CancellationToken = [Threading.CancellationToken]::None,
         [scriptblock] $KillWhen,
         [switch] $CleanupOwnedUnityHub,
-        [scriptblock] $OnPoll
+        [scriptblock] $OnPoll,
+        [switch] $IsolateDesktop
     )
     Set-StrictMode -Version 3.0
     $ErrorActionPreference = 'Stop'
@@ -323,6 +489,10 @@ function Invoke-YLTestProcess {
     $StartInfo.RedirectStandardError = $true
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $StartInfo
+    $streams = $process
+    $isolated = $IsolateDesktop -or [IO.Path]::GetFileName($exe) -ieq 'Unity.exe' -or
+        '-batchmode' -iin $StartInfo.ArgumentList -or
+        [IO.File]::Exists([IO.Path]::Combine([IO.Path]::GetDirectoryName($exe), 'UnityPlayer.dll'))
     $record = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
     $initial = @{
         schemaVersion = 1; purpose = 'YLTesting.Process'; invocationId = [Guid]::NewGuid().ToString('N')
@@ -330,6 +500,7 @@ function Invoke-YLTestProcess {
         requestedUtc = [DateTime]::UtcNow.ToString('o'); startUtc = $null; endUtc = $null
         status = 'NotStarted'; observedExit = $false; exitCode = $null; timedOut = $false; cancelled = $false
         forcedCleanup = $false; observerError = $null; cleanupError = $null
+        isolatedDesktop = [bool]$isolated
         jobAssigned = $false; activeProcesses = $null; streamsDrained = $false
     }
     foreach ($entry in $initial.GetEnumerator()) { $record.Add($entry.Key, $entry.Value) }
@@ -357,17 +528,27 @@ function Invoke-YLTestProcess {
         $stderr = [IO.File]::Open($Log + '.stderr.log', 'CreateNew', 'Write', 'Read')
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $startAttempted = $true
-        $started = $process.Start()
-        if (-not $started) { throw 'Process.Start did not create a child.' }
+        if ($isolated) {
+            $process = Start-YLDesktopProcess -Job $job -Launcher $streams -Desktop ('YLTest-' + $record['invocationId']) `
+                -CancellationToken $CancellationToken -TimeoutMilliseconds $TimeoutMilliseconds `
+                -Clock $clock -ErrorLog $stderr -Copies $tasks
+            $started = $true
+            $record['jobAssigned'] = $true
+        } else {
+            $started = $process.Start()
+            if (-not $started) { throw 'Process.Start did not create a child.' }
+        }
         $handle = $process.SafeHandle
         if ($handle.IsInvalid -or $handle.IsClosed) { throw 'The original child process handle is unavailable.' }
         $record['pid'] = $process.Id
         $record['startUtc'] = $process.StartTime.ToUniversalTime().ToString('o')
         $record['status'] = 'Running'
-        $job.Assign($process)
-        $record['jobAssigned'] = $true
-        $tasks.Add($process.StandardOutput.BaseStream.CopyToAsync($stdout))
-        $tasks.Add($process.StandardError.BaseStream.CopyToAsync($stderr))
+        if (-not $isolated) {
+            $job.Assign($process)
+            $record['jobAssigned'] = $true
+            $tasks.Add($streams.StandardError.BaseStream.CopyToAsync($stderr))
+        }
+        $tasks.Add($streams.StandardOutput.BaseStream.CopyToAsync($stdout))
         Write-YLTestJson -Path ($Log + '.started.json') -Value $record
         # Windows 可能先返回退出码，进程句柄发出退出信号后才能读取可靠的退出时间。
         if ($null -ne $OnPoll) {
@@ -424,6 +605,15 @@ function Invoke-YLTestProcess {
                 $record['status'] = 'TimedOut'
                 $record['timedOut'] = $true
             } else { $record['status'] = if ($process.ExitCode -eq 0) { 'Exited' } else { 'NonZeroExit' } }
+        }
+    } catch [TimeoutException] {
+        if ($started -or -not $isolated) {
+            $record['status'] = 'ObserverError'
+            $record['observerError'] = $_.Exception.Message
+        } else {
+            $record['status'] = 'TimedOut'
+            $record['timedOut'] = $true
+            $record['forcedCleanup'] = $true
         }
     } catch [OperationCanceledException] {
         $record['status'] = 'Cancelled'
@@ -499,6 +689,7 @@ function Invoke-YLTestProcess {
             if ($null -ne $stdout) { $stdout.Dispose() }
             if ($null -ne $stderr) { $stderr.Dispose() }
             $process.Dispose()
+            if ($streams -ne $process) { $streams.Dispose() }
         } catch { $record['cleanupError'] = [string]$record['cleanupError'] + $_.Exception.Message }
         if ($CancellationToken.IsCancellationRequested -or $PSCmdlet.Stopping) {
             $record['status'] = 'Cancelled'
