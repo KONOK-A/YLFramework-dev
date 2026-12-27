@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
+using UnityEngine.UIElements;
 using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Help
@@ -15,12 +17,11 @@ namespace YLFramework.Editor.Help
         private const string WindowTitle = "YL 框架帮助";
         private const string SearchControl = "ProjectHelpSearch";
         private const string MemberSearchControl = "ProjectHelpMemberSearch";
-        private const double CopyFeedbackDurationSeconds = 1.6;
+        private const float CompactWidthPoints = 700f;
         private const float SplitterWidthPoints = 6f;
         private const float MinReaderWidthPoints = 480f;
         private const float MinSidebarWidthPoints = 160f;
         private const float MaxSidebarWidthPoints = 360f;
-        private const float ReaderInsetPoints = 8f;
         // 页签索引随窗口状态序列化，与下方的标题和搜索提示保持同序。
         private const int GuideTab = 0;
         private const int ApiTab = 1;
@@ -35,9 +36,6 @@ namespace YLFramework.Editor.Help
         };
         private static readonly GUIContent _memberSearchHint = new GUIContent("搜索此类型的成员",
             "按名称、签名和说明搜索当前类型的成员。空格分隔的词须同时匹配。");
-        private static readonly GUIContent _showDirectory = new GUIContent("目录", "显示目录和搜索结果");
-        private static readonly GUIContent _showReader = new GUIContent("正文", "阅读当前条目");
-        private static readonly GUIContent _clearSearch = new GUIContent("清空", "清空当前搜索");
 
         [SerializeField] private string moduleId = "";
         [SerializeField] private string search = "";
@@ -53,8 +51,6 @@ namespace YLFramework.Editor.Help
         private Vector2 _navScroll;
         private Vector2 _readerScroll;
         private bool _isDirectoryVisible;
-        private int _splitterHotControl;
-        private float _splitterGrabOffsetPoints;
         private HelpApiType[] _index = Array.Empty<HelpApiType>();
         private HelpApiType[] _visibleTypes = Array.Empty<HelpApiType>();
         private HelpPage[] _visibleTopics = Array.Empty<HelpPage>();
@@ -69,57 +65,22 @@ namespace YLFramework.Editor.Help
         private string[] _shortNamespaces = Array.Empty<string>();
         private string _filterKey;
         private string _revealMemberKey;
-        private string _memberFilterKey;
-        private HelpApiMember[] _memberFiltered = Array.Empty<HelpApiMember>();
-        [NonSerialized] private GUIStyle _title;
-        [NonSerialized] private GUIStyle _heading;
-        [NonSerialized] private GUIStyle _subheading;
-        [NonSerialized] private GUIStyle _body;
-        [NonSerialized] private GUIStyle _small;
-        [NonSerialized] private GUIStyle _nav;
-        [NonSerialized] private GUIStyle _selectedNav;
-        [NonSerialized] private GUIStyle _link;
-        [NonSerialized] private GUIStyle _code;
-        [NonSerialized] private GUIStyle _signature;
-        [NonSerialized] private GUIStyle _popup;
-        [NonSerialized] private GUIStyle _tabButton;
-        [NonSerialized] private GUIStyle _tabCurrent;
-        [NonSerialized] private GUIStyle _searchField;
-        [NonSerialized] private GUIStyle _searchPlaceholder;
-        [NonSerialized] private GUIStyle _button;
-        [NonSerialized] private GUIStyle _navGroup;
-        [NonSerialized] private GUIStyle _apiGroup;
-        [NonSerialized] private GUIStyle _detailFoldout;
-        [NonSerialized] private GUIStyle _notice;
-        [NonSerialized] private GUIStyle _tag;
-        [NonSerialized] private GUIStyle _sectionTitle;
-        [NonSerialized] private GUIStyle _sectionFoldout;
-        [NonSerialized] private GUIStyle _memberName;
-        [NonSerialized] private GUIStyle _memberBrief;
-        [NonSerialized] private GUIStyle _memberSummary;
-        [NonSerialized] private GUIStyle _badge;
-        [NonSerialized] private GUIStyle _chip;
-        [NonSerialized] private GUIStyle _chipSelected;
-        [NonSerialized] private GUIStyle _codeWrap;
-        [NonSerialized] private CSharpCodeRenderer _codeRenderer;
-        [NonSerialized] private CSharpCodeRenderer _wrappedCodeRenderer;
-        [NonSerialized] private GUIStyle _bodyClamp;
-        [NonSerialized] private GUIStyle _smallLink;
-        [NonSerialized] private GUIStyle _memberBox;
-        [NonSerialized] private GUIStyle _memberBoxHover;
-        [NonSerialized] private GUIStyle _memberBoxExpanded;
-        [NonSerialized] private GUIStyle _memberDetailBox;
-        [NonSerialized] private GUIStyle _detailHeading;
-        private HelpPalette _palette;
-        private Font _monoFont;
-        private Texture2D _memberTexture;
-        private Texture2D _memberHoverTexture;
-        private Texture2D _memberExpandedTexture;
-        private Texture2D _detailTexture;
-        private string _hoverBlockKey;
-        private bool _isDarkTheme;
-        private float _readingWidth;
-        private Rect _readerViewport;
+        private VisualElement _view;
+        private TwoPaneSplitView _split;
+        private ScrollView _directory;
+        private ScrollView _reader;
+        private ToolbarSearchField _search;
+        private Label _placeholder;
+        private Button _pane;
+        private Button _back;
+        private readonly VisualElement[] _tabItems = new VisualElement[_tabs.Length];
+        private readonly List<HelpRegistration> _choices = new List<HelpRegistration>();
+        private YLEditorMenu.SelectField<HelpRegistration> _moduleField;
+        private bool _isCompact;
+        private int _collapsedPane = -1;
+        private VisualElement _navTarget;
+        private VisualElement _memberTarget;
+        private IVisualElementScheduledItem _restore;
         private readonly HelpSearchHighlight _highlights = new HelpSearchHighlight();
         private readonly HashSet<string> _searchCollapsed = new HashSet<string>();
         private readonly HashSet<string> _detailExpanded = new HashSet<string>();
@@ -129,10 +90,7 @@ namespace YLFramework.Editor.Help
         private string _overloadKey;
         private readonly Dictionary<string, Vector2> _codeScroll = new Dictionary<string, Vector2>();
         private readonly Stack<Navigation> _history = new Stack<Navigation>();
-        private string _copiedKey;
-        private double _copyFeedbackUntilSeconds;
         private bool _revealInNav;
-        private float _navViewportHeight;
 
         /// <summary>从公共菜单打开窗口，保留当前模块选择。</summary>
         [MenuItem(MenuPath, false, 120)]
@@ -164,19 +122,38 @@ namespace YLFramework.Editor.Help
             _needsReload = true;
         }
 
-        /// <summary>将模块快照标记为过期并请求重绘，不在注册通知栈中建立内容。</summary>
+        /// <summary>将模块快照标记为过期并合并刷新，不在注册通知栈中建立内容。</summary>
         private void RegistryChanged()
         {
+            if (_needsReload)
+            {
+                return;
+            }
             _needsReload = true;
-            Repaint();
+            _view?.schedule.Execute(() =>
+            {
+                if (_needsReload)
+                {
+                    SelectModule(_failedRegistration?.Id ?? moduleId);
+                }
+            });
         }
 
         /// <summary>切换当前模块；与当前模块不同时清空阅读状态与返回历史。</summary>
         /// <remarks>未注册的标识由加载流程回退到第一个已注册模块。</remarks>
         internal void SelectModule(string id)
         {
+            CaptureScroll();
+            var previous = _registration;
             LoadRegistration(id);
-            Repaint();
+            if (_view != null)
+            {
+                RefreshModuleChoices();
+                if (_registration != previous || _registration == null)
+                {
+                    RefreshView();
+                }
+            }
         }
 
         /// <summary>清除模块相关的搜索、选中项、展开状态、滚动缓存和返回历史。</summary>
@@ -184,7 +161,6 @@ namespace YLFramework.Editor.Help
         {
             _visibleTopics = _visibleAbout = Array.Empty<HelpPage>();
             _visibleTypes = Array.Empty<HelpApiType>();
-            _memberFiltered = Array.Empty<HelpApiMember>();
             search = guideId = apiId = aboutId = "";
             tab = GuideTab;
             _isDirectoryVisible = false;
@@ -205,8 +181,6 @@ namespace YLFramework.Editor.Help
             _apiSummaryExpanded.Clear();
             _visibleMembers.Clear();
             _revealMemberKey = null;
-            _memberFilterKey = null;
-            _copiedKey = null;
             _filterKey = null;
             _revealInNav = true;
             _highlights.Clear();
@@ -276,14 +250,11 @@ namespace YLFramework.Editor.Help
             _detailExpanded.Clear();
             _codeScroll.Clear();
             _searchCollapsed.Clear();
-            _copiedKey = null;
-            memberSearch = "";
-            apiCategory = "";
-            _apiStateId = null;
+            // 同一模块冷读时沿用序列化筛选，显式切换已由 ResetReading 清空。
+            _apiStateId = apiId;
             _overloadKey = null;
             _visibleMembers.Clear();
             _revealMemberKey = null;
-            _memberFilterKey = null;
             _apiSections.Clear();
             _apiSummaryExpanded.Clear();
             _highlights.Clear();
@@ -296,142 +267,226 @@ namespace YLFramework.Editor.Help
             }
         }
 
-        /// <summary>退订注册变化，销毁窗口自有字体与纹理，并丢弃依赖它们的样式和高亮缓存。</summary>
         private void OnDisable()
         {
-            ReleaseSplitter();
             HelpRegistry.Changed -= RegistryChanged;
-            // 动态字体与成员块纹理由当前窗口创建和销毁；GUIStyle 是窗口副本，不修改 EditorStyles 的共享样式。
-            if (_monoFont)
-            {
-                DestroyImmediate(_monoFont);
-            }
-
-            _monoFont = null;
-            if (_memberTexture)
-            {
-                DestroyImmediate(_memberTexture);
-            }
-
-            if (_memberHoverTexture)
-            {
-                DestroyImmediate(_memberHoverTexture);
-            }
-
-            if (_memberExpandedTexture)
-            {
-                DestroyImmediate(_memberExpandedTexture);
-            }
-
-            if (_detailTexture)
-            {
-                DestroyImmediate(_detailTexture);
-            }
-
-            _memberTexture = _memberHoverTexture = _memberExpandedTexture = _detailTexture = null;
-            _body = null;
-            _tabCurrent = null;
-            _tag = null;
-            _palette = null;
+            CaptureScroll();
+            _restore?.Pause();
+            _view?.RemoveFromHierarchy();
+            _view = null;
+            _reader = _directory = null;
+            ReleaseCodeStyles();
             _highlights.Clear();
-            _codeRenderer = null;
-            _wrappedCodeRenderer = null;
         }
 
-        private void OnLostFocus() => ReleaseSplitter();
-
-        private bool IsCopyFeedbackVisible(string key) =>
-            _copiedKey == key && EditorApplication.timeSinceStartup < _copyFeedbackUntilSeconds;
-
-        private void CopyToClipboard(string text, string key, string confirmation)
+        private void CreateGUI()
         {
-            EditorGUIUtility.systemCopyBuffer = text;
-            _copiedKey = key;
-            _copyFeedbackUntilSeconds = EditorApplication.timeSinceStartup + CopyFeedbackDurationSeconds;
-            ShowNotification(new GUIContent(confirmation));
-            Repaint();
-        }
-
-        /// <summary>在复制提示有效期间驱动重绘，到期后清除按钮反馈。</summary>
-        private void OnInspectorUpdate()
-        {
-            if (_copiedKey == null)
+            CaptureScroll();
+            _restore?.Pause();
+            var root = rootVisualElement;
+            root.Clear();
+            _view = null;
+            if (!YLEditorTheme.Apply(root))
             {
                 return;
             }
-
-            if (EditorApplication.timeSinceStartup >= _copyFeedbackUntilSeconds)
+            var path = FrameworkPackagePaths.AssetPath(typeof(HelpWindow).Assembly, "Editor/Help/HelpWindow.uss");
+            var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(path);
+            if (!sheet)
             {
-                _copiedKey = null;
+                root.Add(new HelpBox($"未导入帮助样式，请检查 {path}。", HelpBoxMessageType.Error));
+                return;
             }
-
-            Repaint();
-        }
-
-        /// <summary>准备窗口数据并组织标题、目录与阅读区域，按当前 IMGUI 事件处理交互。</summary>
-        private void OnGUI()
-        {
-            EnsureStyles();
+            if (!root.styleSheets.Contains(sheet))
+            {
+                root.styleSheets.Add(sheet);
+            }
+            _isCompact = position.width < CompactWidthPoints;
+            _collapsedPane = -1;
+            _view = new VisualElement();
+            _view.AddToClassList("yl-page");
+            // 切换条目会移除原焦点按钮，下一次 Alt+左箭头可直接发往面板根。
+            _view.RegisterCallback<AttachToPanelEvent>(evt =>
+                evt.destinationPanel.visualTree.RegisterCallback<KeyDownEvent>(HandleKey, TrickleDown.TrickleDown));
+            _view.RegisterCallback<DetachFromPanelEvent>(evt =>
+                evt.originPanel.visualTree.UnregisterCallback<KeyDownEvent>(HandleKey, TrickleDown.TrickleDown));
+            root.Add(_view);
+            // 提供方工厂可能再注册其他模块。先挂载调度宿主，避免首次加载丢失变更通知。
             LoadModule();
-            // 悬停态（页签、目录行、分隔条）需要鼠标移动时重绘。
-            if (Event.current.type == EventType.MouseMove)
-            {
-                Repaint();
-            }
+            BuildHeader();
+            BuildSplit();
+            RefreshModuleChoices();
+            RefreshView();
+        }
 
-            var header = new HelpHeaderLayout(position.width);
-            if (header.IsCompact || position.height < header.BodyY + 36f)
+        private void HandleKey(KeyDownEvent evt)
+        {
+            if (!evt.altKey || evt.keyCode != KeyCode.LeftArrow || _history.Count == 0)
             {
-                ReleaseSplitter();
-            }
-
-            if (position.width < 360 || position.height < header.BodyY + 36)
-            {
-                GUI.Label(new Rect(6, 6, Mathf.Max(0, position.width - 12), Mathf.Max(0, position.height - 12)),
-                    "窗口较小，请放大或调整停靠布局。", _body);
                 return;
             }
-            if (Event.current.type == EventType.KeyDown && Event.current.alt && Event.current.keyCode == KeyCode.LeftArrow && _history.Count != 0)
-            {
-                GoBack();
-            }
+            evt.StopImmediatePropagation();
+            evt.imguiEvent?.Use();
+            GoBack();
+        }
 
-            DrawHeader(header);
-            if (_failedRegistration != null)
+        private void BuildHeader()
+        {
+            var navigation = AddElement(_view, "help-navigation");
+            var header = AddElement(navigation, "help-switcher");
+            _back = AddButton(header, "help-back", "返回", GoBack);
+            _back.tooltip = "返回上一阅读位置（Alt+左箭头）";
+            _moduleField = new YLEditorMenu.SelectField<HelpRegistration>(null, _choices, null,
+                item => item?.DisplayName ?? "暂无模块")
             {
-                float width = position.width - 24f;
-                var message = new Rect(12f, header.BodyY + 8f, width, 52f);
-                EditorGUI.HelpBox(message, _loadError, MessageType.Error);
-                if (GUI.Button(new Rect(message.x, message.yMax + 8f, 80f, 24f), "重试", _button))
+                name = "help-module"
+            };
+            _moduleField.RegisterValueChangedCallback(evt => SelectModule(evt.newValue.Id));
+            header.Add(_moduleField);
+            _pane = AddButton(header, "help-pane", "", () =>
+            {
+                CaptureScroll();
+                _isDirectoryVisible = !_isDirectoryVisible;
+                UpdatePanes();
+                RestoreAfterLayout();
+            });
+
+            var tools = AddElement(navigation, "help-tools");
+            var strip = AddElement(tools, "yl-tab-strip");
+            for (int i = 0; i < _tabs.Length; i++)
+            {
+                int index = i;
+                var item = _tabItems[i] = AddElement(strip, "yl-tab-item");
+                var button = AddButton(item, "help-tab-" + i, _tabs[i], () =>
                 {
-                    SelectModule(_failedRegistration.Id);
-                    GUIUtility.ExitGUI();
+                    if (tab == index)
+                    {
+                        return;
+                    }
+                    string id = index == GuideTab ? guideId : index == ApiTab ? apiId : aboutId;
+                    NavigateTo(index, id, clearSearch: false, isDirectoryVisible: _isDirectoryVisible);
+                });
+                button.AddToClassList("yl-tab-key-target");
+                AddElement(item, "yl-tab-underline").pickingMode = PickingMode.Ignore;
+            }
+            _search = YLEditorSearch.Add(tools, SearchControl, _searchHints[tab].text, search);
+            _placeholder = tools.Q<Label>(SearchControl + "-placeholder");
+            _search.RegisterValueChangedCallback(evt =>
+            {
+                CaptureScroll();
+                search = evt.newValue;
+                _searchCollapsed.Clear();
+                _navScroll = _readerScroll = Vector2.zero;
+                _revealInNav = true;
+                _revealMemberKey = null;
+                if (_isCompact && !string.IsNullOrWhiteSpace(search))
+                {
+                    _isDirectoryVisible = true;
                 }
+                RefreshView();
+            });
+        }
+
+        private void RefreshModuleChoices()
+        {
+            _choices.Clear();
+            _choices.AddRange(_registrations);
+            _moduleField.SetValueWithoutNotify(_failedRegistration ?? _registration);
+            _moduleField.SetEnabled(_choices.Count > 0);
+        }
+
+        private void BuildSplit()
+        {
+            _split = new TwoPaneSplitView(0, ClampSidebar(sidebarWidth, position.width),
+                TwoPaneSplitViewOrientation.Horizontal)
+            {
+                name = "help-split"
+            };
+            _split.AddToClassList("yl-workbench-split");
+            _directory = new ScrollView { name = "help-directory" };
+            _reader = new ScrollView { name = "help-reader" };
+            _directory.contentContainer.AddToClassList("help-directory-content");
+            _reader.contentContainer.AddToClassList("help-reader-content");
+            _split.Add(_directory);
+            _split.Add(_reader);
+            _view.Add(_split);
+            var handle = _split.Q(className: "unity-two-pane-split-view__dragline-anchor");
+            // Unity 会按分栏初始化时的宽度重设拖杆。以目录最终尺寸对齐拖杆，不改用户保存的宽度。
+            _directory.RegisterCallback<GeometryChangedEvent>(evt =>
+            {
+                if (_collapsedPane < 0 && !YLEditorSplit.IsDragging(handle) && evt.newRect.width > 0)
+                {
+                    handle.style.left = evt.newRect.xMax;
+                }
+            });
+            YLEditorSplit.BindDivider(handle, _directory, width =>
+            {
+                if (_collapsedPane < 0)
+                {
+                    sidebarWidth = ClampSidebar(width, _split.layout.width);
+                }
+            });
+
+            _split.RegisterCallback<GeometryChangedEvent>(evt =>
+            {
+                var width = evt.newRect.width;
+                if (width <= 0 || Mathf.Approximately(width, evt.oldRect.width))
+                {
+                    return;
+                }
+                bool compact = width < CompactWidthPoints;
+                if (_isCompact != compact)
+                {
+                    CaptureScroll();
+                    _isCompact = compact;
+                    UpdatePanes();
+                    RestoreAfterLayout();
+                }
+                if (_collapsedPane < 0 && !YLEditorSplit.IsDragging(handle))
+                {
+                    float dimension = ClampSidebar(sidebarWidth, width);
+                    _directory.style.width = dimension;
+                    handle.style.left = dimension;
+                }
+            });
+        }
+
+        private void UpdatePanes()
+        {
+            _view.EnableInClassList("help-compact", _isCompact);
+            _pane.style.display = _isCompact && _module != null ? DisplayStyle.Flex : DisplayStyle.None;
+            _pane.text = _isDirectoryVisible ? "正文" : "目录";
+            _pane.tooltip = _isDirectoryVisible ? "阅读当前条目" : "显示目录和搜索结果";
+            int hidden = _module == null ? 0 : !_isCompact ? -1 : _isDirectoryVisible ? 1 : 0;
+            if (_collapsedPane == hidden)
+            {
                 return;
             }
-            UpdateResults();
-            var body = new Rect(0, header.BodyY, position.width, Mathf.Max(0, position.height - header.BodyY));
-            if (header.IsCompact)
+            if (_collapsedPane >= 0)
             {
-                if (_isDirectoryVisible)
-                {
-                    DrawNavigation(body);
-                }
-                else
-                {
-                    DrawReader(body);
-                }
-
-                return;
+                _split.UnCollapse();
             }
+            _collapsedPane = hidden;
+            _split.EnableInClassList("help-single", hidden >= 0);
+            if (hidden >= 0)
+            {
+                _split.CollapseChild(hidden);
+            }
+        }
 
-            float visibleSidebarWidth = ClampSidebar(sidebarWidth, body.width);
-            var nav = new Rect(body.x, body.y, visibleSidebarWidth, body.height);
-            var splitter = new Rect(nav.xMax, body.y, SplitterWidthPoints, body.height);
-            var reading = new Rect(splitter.xMax, body.y, body.xMax - splitter.xMax, body.height);
-            DrawSplitter(splitter, body.width);
-            DrawNavigation(nav);
-            DrawReader(reading);
+        private static VisualElement AddElement(VisualElement parent, string className)
+        {
+            var element = new VisualElement();
+            element.AddToClassList(className);
+            parent.Add(element);
+            return element;
+        }
+
+        private static Button AddButton(VisualElement parent, string name, string label, Action clicked = null)
+        {
+            var button = new Button(clicked) { name = name, text = label, enableRichText = false };
+            parent.Add(button);
+            return button;
         }
 
         /// <summary>计算宽窗侧栏的显示宽度，为正文区和分隔条留出空间。</summary>

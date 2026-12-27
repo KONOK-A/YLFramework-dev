@@ -9,6 +9,7 @@ using UnityEditor.U2D;
 using UnityEngine;
 using UnityEngine.U2D;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using Object = UnityEngine.Object;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 
@@ -22,7 +23,7 @@ namespace YLFramework.Editor.Resource
         private readonly Action<AddressableAssetGroup, string> _created;
         private readonly VisualElement _requirement;
         private readonly VisualElement _sourceList;
-        private readonly ResourceWorkbenchMenu.SelectField<string> _group;
+        private readonly YLEditorMenu.SelectField<string> _group;
         private readonly Label _sourceNotice;
         private readonly TextField _address;
         private readonly TextField _path;
@@ -122,24 +123,17 @@ namespace YLFramework.Editor.Resource
                 ScheduleCheck();
             });
 
-            var identities = _groups.Select(ResourceAddressablesAuthoring.ReadGroupIdentity).ToArray();
-            var groupLabels = new List<string> { "选择目标分组" };
-            groupLabels.AddRange(identities.Select(item =>
-                identities.Count(other => other.Name == item.Name) == 1 && item.Name != groupLabels[0]
-                    ? item.Name
-                    : $"{item.Name} [{item.Guid}]"));
+            var groupLabels = ResourceWorkbenchMenu.GroupChoices(
+                _groups.Select(ResourceAddressablesAuthoring.ReadGroupIdentity), "选择目标分组");
             int selected = Array.IndexOf(_groups, target);
             if (selected < 0)
             {
                 var (saved, isFallback) = ResourceGroupLifecycleEdits.GetDefault(settings);
                 selected = isFallback ? -1 : Array.IndexOf(_groups, saved);
             }
-            _group = Styled(new ResourceWorkbenchMenu.SelectField<string>("目标分组", groupLabels,
-                groupLabels[selected + 1], name => name)
-            {
-                name = "workbench-atlas-group"
-            }, "yl-form-field", "yl-form-next");
-            body.Add(_group);
+            _group = ResourceWorkbenchMenu.CreateGroupField("目标分组", groupLabels, groupLabels[selected + 1]);
+            _group.name = "workbench-atlas-group";
+            body.Add(Styled(_group, "yl-form-field", "yl-form-next"));
             _publicationWarning = Styled(Wrapped(string.Empty), "yl-warning");
             _publicationWarning.name = "workbench-atlas-publication-warning";
             body.Add(_publicationWarning);

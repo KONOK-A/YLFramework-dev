@@ -108,7 +108,7 @@ namespace YLFramework.Editor.StateMachine
             Context.Instance.FsmControllerInstanceId = 0;
         }
 
-        /// <summary>拦截配置资产双击，刷新已有脚本绑定并显示图窗口。</summary>
+        /// <summary>以本次打开的配置为准，即使 Project 选区未发生变化也切回对应的图。</summary>
         [UnityEditor.Callbacks.OnOpenAsset(0)]
         private static bool OnOpenAsset(int insId, int line)
         {
@@ -117,14 +117,7 @@ namespace YLFramework.Editor.StateMachine
 #else
             RuntimeFsmController obj = EditorUtility.InstanceIDToObject(insId) as RuntimeFsmController;
 #endif
-
-
-            if (obj != null)
-            {
-                obj.RefreshStateScripts();
-                EditorWindow.GetWindow<FsmEditorWindow>().Show();
-            }
-            return obj != null;
+            return FsmEditorWindow.OpenConfiguration(obj);
         }
     }
 }

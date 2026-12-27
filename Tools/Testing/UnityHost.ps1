@@ -823,6 +823,10 @@ function Invoke-YLUnitySuite {
             try {
                 $arguments = @(if ($desktop) { '-ylTestInteractive' } else { '-batchmode' })
                 if (-not $Definition.graphics) { $arguments += '-nographics' }
+                # 状态机在选择变化和退出时写入固定偏好键，必须在首次加载程序集前隔离。
+                if ($Definition.packageInputs -contains 'com.kano.ylframework.state-machine') {
+                    $arguments += '-ylSessionPreferences'
+                }
                 if ($packed) {
                     if ($packed.define) { $null = Initialize-YLPackedBinarySettings -HostRecord $hostRecord }
                     $arguments += @('-buildTarget', 'Win64')

@@ -81,6 +81,14 @@ namespace YLFramework.Editor.Audio
                 }
             }
 
+            // 素材折叠时仍可见，不必展开其它配置才能找到无法播放的原因。
+            var diagnostics = new AudioInspectorUtility.Diagnostics();
+            foreach (var selected in targets)
+            {
+                using var serialized = new SerializedObject(selected);
+                DrawWarnings(serialized, diagnostics);
+            }
+
             if (AudioInspectorUtility.Section("播放", ref _isPlaybackOpen))
             {
                 AudioInspectorUtility.Field(serializedObject, "volume", "音量倍率");
@@ -139,12 +147,6 @@ namespace YLFramework.Editor.Audio
             }
 
             serializedObject.ApplyModifiedProperties();
-            var diagnostics = new AudioInspectorUtility.Diagnostics();
-            foreach (var selected in targets)
-            {
-                using var serialized = new SerializedObject(selected);
-                DrawWarnings(serialized, diagnostics);
-            }
         }
 
         /// <summary>检查音效配置、可选 Clip 和空间目标，不随机选曲、播放或自动修复字段。</summary>

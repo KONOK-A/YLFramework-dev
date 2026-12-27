@@ -1,12 +1,16 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEditorInternal;
 using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Buff;
 using YLFramework.Editor.Buff;
 using YLFramework.Editor.Common;
@@ -304,6 +308,42 @@ namespace YLFramework.Tests.Extensions.Domain
             AssertFiles();
         }
 
+        [UnityTest]
+        public IEnumerator CategoryListAllowsReorderingWithoutRenumberingRegisteredEffects()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var provider = BuffSettingsProvider.Instance;
+            var host = ScriptableObject.CreateInstance<YLFramework.Tests.Extensions.Shared.E0ReorderableTestWindow>();
+            try
+            {
+                host.ShowUtility();
+                host.rootVisualElement.Add(new IMGUIContainer(() => provider.OnGUI("")));
+                var field = ProviderField("_reorderableListType");
+                double deadline = EditorApplication.timeSinceStartup + 5;
+                while (field.GetValue(provider) == null && EditorApplication.timeSinceStartup < deadline)
+                {
+                    host.Repaint();
+                    yield return null;
+                }
+                var list = (ReorderableList)field.GetValue(provider);
+                Assert.That(list, Is.Not.Null);
+                Assert.That(list.draggable, Is.True);
+                Assert.That(list.serializedProperty.MoveArrayElement(1, 0), Is.True);
+                Assert.That(list.serializedProperty.serializedObject.ApplyModifiedProperties(), Is.True);
+                Assert.That(settings.AllEffectType.Select(item => item.type), Is.EqualTo(new[] { 0, 37 }));
+                Assert.That(settings.AllEffectType[1].name, Is.EqualTo(_owner));
+                Assert.That(_effect.type, Is.EqualTo(37));
+            }
+            finally
+            {
+                host.Close();
+                provider.OnDeactivate();
+                Undo.ClearUndo(settings);
+            }
+            AssertProviderCachesCleared(provider);
+        }
+
         [Test]
         public void CategoryAllocatorSkipsGapsAndStopsAtTheIntegerLimit()
         {
@@ -313,6 +353,365 @@ namespace YLFramework.Tests.Extensions.Domain
                 () => BuffSettingsProvider.NextCategoryId(new[] { 1 }, new[] { int.MaxValue }));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void RegistrationChecksTheFileBeforeAnEmptyOrBrokenListCanRescan(bool add)
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var entries = settings.AllEffectDatas;
+            entries.Clear();
+            if (!add)
+            {
+                entries.Add(null);
+            }
+            ObserveWrites(() => BuffSettings.Save());
+            typeof(BuffSettings).GetField("_lastUpdateTime", PrivateInstance).SetValue(settings, -10f);
+            var foreign = ReplaceSettingsFile();
+            Assert.That(AssetDatabase.Contains(_effect), Is.True);
+            ObserveWrites(() => Assert.Throws<IOException>(() =>
+            {
+                if (add)
+                {
+                    settings.AddEffectData(_effect);
+                }
+                else
+                {
+                    settings.RemoveEffectData(_effect);
+                }
+            }));
+            Assert.That(entries.Count, Is.EqualTo(add ? 0 : 1));
+            Assert.That(entries.Any(item => item), Is.False);
+            Assert.That(Matches(CurrentPath, foreign), Is.True);
+        }
+
+        [Test]
+        public void CategoryAssignmentRejectsTheStaleCategoryWithoutChangingTheEffect()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            settings.AllEffectType.Add(new EffectType { type = 91, name = "旧分类" });
+            ObserveWrites(() => BuffSettings.Save());
+            var foreign = ReplaceSettingsFile();
+            var file = _assetFolder + "/Effect.asset";
+            var before = _effectBefore;
+            int calls = 0;
+            try
+            {
+                Assert.Throws<IOException>(() => EffectAuthoring.SetCategory(_effect, 91, () => calls++));
+                Assert.That(_effect.type, Is.EqualTo(37));
+                Assert.That(calls, Is.Zero);
+                Assert.That(Matches(file, before), Is.True);
+                Assert.That(Matches(CurrentPath, foreign), Is.True);
+            }
+            finally
+            {
+                Undo.ClearUndo(_effect);
+                if (_effect && AssetDatabase.GetAssetPath(_effect) == file && AssetDatabase.AssetPathToGUID(file) == _effectGuid)
+                {
+                    _effectBefore = Snapshot(file);
+                }
+            }
+        }
+
+        [Test]
+        public void OpenCategoryMenuRejectsAReusedIdAfterAnotherLocalSave()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            settings.AllEffectType.Add(new EffectType { type = 91, name = "原分类" });
+            ObserveWrites(() => BuffSettings.Save());
+            string caption = EffectGroups.CategoryName(91);
+
+            settings.AllEffectType.RemoveAll(item => item.type == 91);
+            settings.AllEffectType.Add(new EffectType { type = 91, name = "另一分类" });
+            ObserveWrites(() => BuffSettings.Save());
+            var saved = Snapshot(CurrentPath);
+            Assert.Throws<InvalidOperationException>(() =>
+                EffectAuthoring.SetCategory(_effect, 91, () => Assert.Fail("不能使用原菜单提交新分类"), caption));
+            Assert.That(_effect.type, Is.EqualTo(37));
+            Assert.That(Matches(_assetFolder + "/Effect.asset", _effectBefore), Is.True);
+            Assert.That(Matches(CurrentPath, saved), Is.True);
+        }
+
+        [Test]
+        public void ClearingCategoryAllowsZeroAndDoesNotRewriteAnUnchangedValue()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            settings.AllEffectType.RemoveAll(item => item.type == 0);
+            ObserveWrites(() => BuffSettings.Save());
+            var saved = Snapshot(CurrentPath);
+            int calls = 0;
+            string file = _assetFolder + "/Effect.asset";
+            try
+            {
+                EffectAuthoring.SetCategory(_effect, 0, () => calls++);
+                Assert.That(_effect.type, Is.Zero);
+                var first = Snapshot(file);
+                EffectAuthoring.SetCategory(_effect, 0, () => calls++);
+                Assert.That(calls, Is.EqualTo(1));
+                Assert.That(Matches(file, first), Is.True);
+                Assert.That(Matches(CurrentPath, saved), Is.True);
+            }
+            finally
+            {
+                Undo.ClearUndo(_effect);
+                if (_effect && AssetDatabase.GetAssetPath(_effect) == file && AssetDatabase.AssetPathToGUID(file) == _effectGuid)
+                {
+                    _effectBefore = Snapshot(file);
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ExternalConflictWithoutCategoryChangesOffersReloadWithoutInventingADraft() =>
+            ReloadExternalSettings(false);
+
+        [UnityTest]
+        public IEnumerator ReloadingAnEmptyRegistryAndSearchingDoesNotRescanOrSaveExistingAssets() =>
+            ReloadExternalSettings(true);
+
+        private IEnumerator ReloadExternalSettings(bool emptyRegistry)
+        {
+            WriteSettings(CurrentPath, CreatePayload());
+            ObserveWrites(BuffSettings.LoadOrCreate);
+            var settings = BuffSettings.Instance;
+            var foreign = ReplaceSettingsFile(emptyRegistry);
+            Assert.Throws<IOException>(() => settings.VerifyFileVersion());
+            var provider = BuffSettingsProvider.Instance;
+            var host = ScriptableObject.CreateInstance<YLFramework.Tests.Extensions.Shared.E0ReorderableTestWindow>();
+            var effects = ScriptableObject.CreateInstance<EffectConfigsWindow>();
+            try
+            {
+                effects.ShowUtility();
+                var bound = typeof(EffectConfigsWindow).GetField("_settings", PrivateInstance);
+                double drawnBy = EditorApplication.timeSinceStartup + 5;
+                while (bound.GetValue(effects) == null && EditorApplication.timeSinceStartup < drawnBy)
+                {
+                    effects.Repaint();
+                    yield return null;
+                }
+                Assert.That(bound.GetValue(effects), Is.SameAs(settings));
+                var status = effects.rootVisualElement.Q<Label>("gameplay-status");
+                Assert.That(status.text, Does.Contain("分类设置").And.Contain("重新读取"));
+                host.ShowUtility();
+                bool painted = false;
+                host.rootVisualElement.Add(new IMGUIContainer(() =>
+                {
+                    provider.OnGUI("");
+                    painted |= Event.current.type == EventType.Repaint;
+                }));
+                double deadline = EditorApplication.timeSinceStartup + 5;
+                while (!painted && EditorApplication.timeSinceStartup < deadline)
+                {
+                    host.Repaint();
+                    yield return null;
+                }
+                Assert.That(painted, Is.True);
+                Assert.That(ProviderField("_pendingSave").GetValue(provider), Is.Null);
+                Assert.That(ProviderField("_saveError").GetValue(provider), Is.Null);
+                bool prompted = false;
+                Func<string, string, string, string, bool> confirm = (_, _, _, _) => prompted = true;
+                typeof(BuffSettingsProvider).GetMethod("DiscardAndReload", PrivateInstance)
+                    .Invoke(provider, new object[] { confirm });
+                Assert.That(prompted, Is.False);
+                ObserveWrites(() => typeof(BuffSettingsProvider).GetMethod("ReadSettingsFromDisk", PrivateInstance)
+                    .Invoke(provider, null));
+                Assert.That(BuffSettings.Instance.AllEffectType[0].name, Is.EqualTo("外部分类"));
+                deadline = EditorApplication.timeSinceStartup + 5;
+                while (!ReferenceEquals(bound.GetValue(effects), BuffSettings.Instance) && EditorApplication.timeSinceStartup < deadline)
+                {
+                    effects.Repaint();
+                    yield return null;
+                }
+                Assert.That(bound.GetValue(effects), Is.SameAs(BuffSettings.Instance));
+                Assert.That(status.text, Does.Not.Contain("重新读取"));
+                Assert.That(Matches(CurrentPath, foreign), Is.True, "已打开的效果窗口重绑时不能改写磁盘登记。");
+                if (emptyRegistry)
+                {
+                    var search = effects.rootVisualElement.Q<ToolbarSearchField>("gameplay-search");
+                    search.value = _effect.effectName;
+                    search.value = string.Empty;
+                    yield return null;
+                    Assert.That(BuffSettings.Instance.RegisteredEffects, Is.Empty);
+                    Assert.That(Matches(CurrentPath, foreign), Is.True, "筛选不应将已移除的效果重新登记。");
+
+                    // 保留既有同步入口的扫描与保存行为，证明项目中确实有可被重新发现的资产。
+                    ObserveWrites(() => Assert.That(BuffSettings.Instance.AllEffectDatas, Does.Contain(_effect)));
+                    Assert.That(Matches(CurrentPath, foreign), Is.False);
+                }
+            }
+            finally
+            {
+                effects.Close();
+                host.Close();
+                provider.OnDeactivate();
+            }
+        }
+
+        [Test]
+        public void FirstCategoryEditRejectsAReplacementAfterTheSettingsWereLoaded()
+        {
+            WriteSettings(CurrentPath, CreatePayload());
+            ObserveWrites(BuffSettings.LoadOrCreate);
+            var settings = BuffSettings.Instance;
+            var provider = CacheProviderBindings(settings);
+            var foreign = ReplaceSettingsFile();
+            settings.AllEffectType[0].name = "本地分类";
+            SaveCategories(provider, settings);
+            Assert.That(ProviderField("_hasSaveConflict").GetValue(provider), Is.EqualTo(true));
+            Assert.That(ProviderField("_pendingSave").GetValue(provider), Is.SameAs(settings));
+            Assert.That(settings.AllEffectType[0].name, Is.EqualTo("本地分类"));
+            Assert.That(Matches(CurrentPath, foreign), Is.True);
+            Assert.That(BuffSettings.Instance, Is.SameAs(settings));
+        }
+
+        [UnityTest]
+        public IEnumerator ReopeningCategoriesDoesNotAdoptExternalBytesAsTheCachedObjectsBaseline()
+        {
+            WriteSettings(CurrentPath, CreatePayload());
+            ObserveWrites(BuffSettings.LoadOrCreate);
+            var settings = BuffSettings.Instance;
+            var provider = CacheProviderBindings(settings);
+            provider.OnDeactivate();
+            var foreign = ReplaceSettingsFile();
+            var host = ScriptableObject.CreateInstance<YLFramework.Tests.Extensions.Shared.E0ReorderableTestWindow>();
+            try
+            {
+                host.ShowUtility();
+                host.rootVisualElement.Add(new IMGUIContainer(() => provider.OnGUI("")));
+                var listField = ProviderField("_reorderableListType");
+                double deadline = EditorApplication.timeSinceStartup + 5;
+                while (listField.GetValue(provider) == null && EditorApplication.timeSinceStartup < deadline)
+                {
+                    host.Repaint();
+                    yield return null;
+                }
+                var list = (ReorderableList)listField.GetValue(provider);
+                Assert.That(list, Is.Not.Null);
+                Assert.That(list.serializedProperty.serializedObject.targetObject, Is.SameAs(settings));
+                Assert.That(list.serializedProperty.MoveArrayElement(1, 0), Is.True);
+                Assert.That(list.serializedProperty.serializedObject.ApplyModifiedProperties(), Is.True);
+                SaveCategories(provider, settings);
+                Assert.That(ProviderField("_hasSaveConflict").GetValue(provider), Is.EqualTo(true));
+                Assert.That(settings.AllEffectType.Select(item => item.type), Is.EqualTo(new[] { 0, 37 }));
+                Assert.That(Matches(CurrentPath, foreign), Is.True);
+            }
+            finally
+            {
+                host.Close();
+                provider.OnDeactivate();
+                Undo.ClearUndo(settings);
+            }
+        }
+
+        [Test]
+        public void CancelledCategoryDiscardCannotBeBypassedByOrderingEffects()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            AddEffect(settings, 702, 0);
+            var provider = CacheProviderBindings(settings);
+            SaveCategories(provider, settings);
+            var foreign = ReplaceSettingsFile();
+            settings.AllEffectType[0].name = "待保留";
+            SaveCategories(provider, settings);
+            Func<string, string, string, string, bool> cancel = (_, _, _, _) => false;
+            typeof(BuffSettingsProvider).GetMethod("DiscardAndReload", PrivateInstance)
+                .Invoke(provider, new object[] { cancel });
+            var tree = CreateEffectTree();
+            try
+            {
+                tree.Reload();
+                var group = settings.AllEffectDataWithType.Single();
+                ObserveWrites(() => Assert.Throws<IOException>(() => tree.SortEffects(1, false)));
+                AssertEffectOrder(settings, 701, 702);
+                ObserveWrites(() => Assert.Throws<IOException>(() => tree.MoveEffects(group, new[] { 0 }, 2)));
+                AssertEffectOrder(settings, 701, 702);
+                ObserveWrites(() => Assert.Throws<IOException>(() => BuffSettings.Save()));
+                SaveCategories(provider, settings);
+                Assert.That(ProviderField("_pendingSave").GetValue(provider), Is.SameAs(settings));
+                Assert.That(settings.AllEffectType[0].name, Is.EqualTo("待保留"));
+                Assert.That(Matches(CurrentPath, foreign), Is.True);
+            }
+            finally
+            {
+                tree.Dispose();
+                Undo.ClearUndo(settings);
+            }
+        }
+
+        [Test]
+        public void LegitimateEffectRegistrationAdvancesTheSameCategoryEditorsBaseline()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var provider = CacheProviderBindings(settings);
+            SaveCategories(provider, settings);
+            AddEffect(settings, 702, 0);
+            var other = settings.AllEffectDatas.Last();
+            ObserveWrites(() => settings.RemoveEffectData(other));
+            ObserveWrites(() => settings.AddEffectData(other));
+            settings.AllEffectType[0].name = "最新分类";
+            SaveCategories(provider, settings);
+            Assert.That(ProviderField("_saveError").GetValue(provider), Is.Null);
+            ObserveWrites(BuffSettings.LoadOrCreate);
+            Assert.That(BuffSettings.Instance.AllEffectType[0].name, Is.EqualTo("最新分类"));
+            AssertEffectOrder(BuffSettings.Instance, 701, 702);
+        }
+
+        [Test]
+        public void ReplacingSettingsDuringConfirmationKeepsTheAssetAndRejectsNewRegistrations()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            ObserveWrites(() => BuffSettings.Save());
+            Assert.That(EffectAuthoring.CanDeleteFile(_effect), Is.True);
+            bool confirmed = false;
+            (byte[] Bytes, DateTime Written) foreign = default;
+            Assert.Throws<IOException>(() => EffectAuthoring.ConfirmDelete(new[] { _effect }, _ => true, (_, _, _, _) =>
+            {
+                confirmed = true;
+                foreign = ReplaceSettingsFile();
+                return true;
+            }));
+            Assert.That(confirmed, Is.True);
+            Assert.That(Matches(_assetFolder + "/Effect.asset", _effectBefore), Is.True);
+            Assert.That(settings.AllEffectDatas.Single(), Is.SameAs(_effect));
+
+            var fresh = ScriptableObject.CreateInstance<EffectData>();
+            _ownedObjects.Add(fresh);
+            var files = Directory.GetFiles(_assetFolder);
+            Assert.Throws<IOException>(() => EffectsDataController.CreateAsset(fresh, _assetFolder, false, "Copy"));
+            Assert.That(AssetDatabase.Contains(fresh), Is.False);
+            Assert.That(Directory.GetFiles(_assetFolder), Is.EquivalentTo(files));
+            Assert.Throws<IOException>(() => settings.AddEffectData(fresh));
+            Assert.Throws<IOException>(() => settings.RemoveEffectData(_effect));
+            Assert.That(settings.AllEffectDatas.Single(), Is.SameAs(_effect));
+            Assert.That(Matches(CurrentPath, foreign), Is.True);
+        }
+
+        private void SaveCategories(BuffSettingsProvider provider, BuffSettings settings)
+        {
+            var save = typeof(BuffSettingsProvider).GetMethod("Save", PrivateInstance);
+            ObserveWrites(() => save.Invoke(provider, new object[] { settings }));
+        }
+
+        private (byte[] Bytes, DateTime Written) ReplaceSettingsFile(bool emptyRegistry = false)
+        {
+            var replacement = CreatePayload("-replacement");
+            replacement.AllEffectType[0].name = "外部分类";
+            if (emptyRegistry)
+            {
+                replacement.AllEffectDataWithType.Clear();
+                replacement.AllEffectDatas.Clear();
+            }
+            string path = global::YLFramework.Testing.PackageTestPaths.Physical(CurrentPath);
+            ObserveWrites(() => InternalEditorUtility.SaveToSerializedFileAndForget(new Object[] { replacement }, path, true));
+            return Snapshot(CurrentPath);
+        }
+
         [Test]
         public void RetryingCategorySaveProtectsNewerCompatibleSettings()
         {
@@ -320,7 +719,6 @@ namespace YLFramework.Tests.Extensions.Domain
             SettingsInstance.SetValue(null, settings);
             var provider = CacheProviderBindings(settings);
             var save = typeof(BuffSettingsProvider).GetMethod("Save", PrivateInstance);
-            var reload = typeof(BuffSettingsProvider).GetMethod("ReadSettingsFromDisk", PrivateInstance);
             string path = global::YLFramework.Testing.PackageTestPaths.Physical(CurrentPath);
             ObserveWrites(() => save.Invoke(provider, new object[] { settings }));
             Assert.That(ProviderField("_saveError").GetValue(provider), Is.Null);
@@ -330,6 +728,11 @@ namespace YLFramework.Tests.Extensions.Domain
             _ownedObjects.Add(wrongType);
             ObserveWrites(() => InternalEditorUtility.SaveToSerializedFileAndForget(new Object[] { wrongType }, path, true));
             ObserveWrites(() => save.Invoke(provider, new object[] { settings }));
+            Assert.That(ProviderField("_saveError").GetValue(provider), Is.Not.Null);
+
+            provider.OnDeactivate();
+            AssertProviderCachesCleared(provider);
+            Assert.That(ProviderField("_pendingSave").GetValue(provider), Is.SameAs(settings));
             Assert.That(ProviderField("_saveError").GetValue(provider), Is.Not.Null);
 
             var replacement = CreatePayload("-replacement");
@@ -342,7 +745,25 @@ namespace YLFramework.Tests.Extensions.Domain
             Assert.That(settings.AllEffectType[0].name, Is.EqualTo("待保存"));
             Assert.That(Matches(CurrentPath, persisted), Is.True);
 
-            ObserveWrites(() => reload.Invoke(provider, null));
+            var discard = typeof(BuffSettingsProvider).GetMethod("DiscardAndReload", PrivateInstance);
+            Assert.That(discard, Is.Not.Null);
+            int prompts = 0;
+            Func<string, string, string, string, bool> cancel = (title, message, yes, no) =>
+            {
+                prompts++;
+                Assert.That(message, Does.Contain("未保存"));
+                Assert.That(yes, Does.Contain("放弃"));
+                Assert.That(no, Is.EqualTo("取消"));
+                return false;
+            };
+            ObserveWrites(() => discard.Invoke(provider, new object[] { cancel }));
+            Assert.That(prompts, Is.EqualTo(1));
+            Assert.That(ProviderField("_pendingSave").GetValue(provider), Is.SameAs(settings));
+            Assert.That(settings.AllEffectType[0].name, Is.EqualTo("待保存"));
+            Assert.That(Matches(CurrentPath, persisted), Is.True);
+
+            Func<string, string, string, string, bool> approve = (title, message, yes, no) => true;
+            ObserveWrites(() => discard.Invoke(provider, new object[] { approve }));
             Assert.That(BuffSettings.Instance.AllEffectType[0].name, Is.EqualTo("磁盘上的分类"));
             Assert.That(ProviderField("_pendingSave").GetValue(provider), Is.Null);
             Assert.That(ProviderField("_saveError").GetValue(provider), Is.Null);
@@ -523,6 +944,729 @@ namespace YLFramework.Tests.Extensions.Domain
             }
         }
 
+        [UnityTest]
+        public IEnumerator EffectWindowKeepsItsTargetAcrossFilteringAndUsesOnlyExpandedRows()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            const string Description = "恢复宽窗后显示的描述";
+            AddEffect(settings, 702, 0, Description);
+            AddEffect(settings, 703, 37);
+            var describedEffect = settings.AllEffectDatas[1];
+            var window = ScriptableObject.CreateInstance<EffectConfigsWindow>();
+            try
+            {
+                window.ShowUtility();
+                window.position = new Rect(100, 100, 975, 540);
+                window.Focus();
+                window.CurrentEffectData = _effect;
+                window.RefreshList();
+                var root = window.rootVisualElement;
+                for (int i = 0; i < 90 && !(root.Q("effect-item")?.worldBound.height > 0); i++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+
+                var tree = root.Q<MultiColumnTreeView>("effect-tree");
+                var search = root.Q<ToolbarSearchField>("gameplay-search");
+                Assert.That(tree, Is.Not.Null);
+                Assert.That(tree.itemsSource.Count, Is.EqualTo(4));
+                Assert.That(tree.GetRootElementForIndex(1)?.worldBound.height, Is.GreaterThan(0));
+                Assert.That(window.CurrentEffectData, Is.SameAs(_effect));
+                // 2022 在切换分栏时可能暂时保留上一帧的按钮坐标。先等整页就位，再点击真实页签。
+                var details = root.Q<ScrollView>("gameplay-details");
+                var back = root.Q<Button>("gameplay-list-tab");
+                var detailTab = root.Q<Button>("gameplay-detail-tab");
+                yield return WaitFor(() => tree.worldBound.width >= 400 && tree.columns["description"].visible,
+                    "宽窗显示描述");
+                var group = tree.GetRootElementForIndex(0);
+                var groupLabel = group.Q<Label>("effect-item");
+                var idCell = group.Q<Label>("effect-cell-id");
+                Assert.That(groupLabel.ClassListContains("effect-group-title"), Is.True);
+                var firstCategory = tree.GetRootElementForIndex(1).Q<Button>("effect-category");
+                var secondCategory = tree.GetRootElementForIndex(2).Q<Button>("effect-category");
+                Assert.That(firstCategory.worldBound.width, Is.Positive);
+                Assert.That(firstCategory.worldBound.xMin, Is.EqualTo(secondCategory.worldBound.xMin).Within(1f));
+                Assert.That(firstCategory.worldBound.width, Is.EqualTo(secondCategory.worldBound.width).Within(1f));
+                Assert.That(groupLabel.worldBound.xMax, Is.LessThanOrEqualTo(idCell.worldBound.xMin + 1f),
+                    "带数量的组名应受名称列约束，避免在相邻列被裁掉。");
+                var split = root.Q("yl-editor-split");
+                var left = root.Q("yl-split-left");
+                float originalRatio = window.HorizontalSplitPercent;
+                window.HorizontalSplitPercent = 0.34f;
+                yield return WaitFor(() => Mathf.Abs(left.layout.width - split.layout.width * 0.34f) <= 2,
+                    "保持宽窗尺寸，重绘后同步外部设置的分栏比例");
+                window.HorizontalSplitPercent = originalRatio;
+                yield return WaitFor(() => Mathf.Abs(left.layout.width - split.layout.width * originalRatio) <= 2,
+                    "恢复原始分栏比例");
+                window.position = new Rect(window.position.position, window.minSize);
+                yield return WaitFor(() => root.worldBound.width < 400 && details.worldBound.width > 280 &&
+                    tree.worldBound.width == 0 && back.worldBound.width > 10, "窄窗进入详情");
+                ClickTab(back);
+                yield return WaitFor(() => tree.worldBound.width > 280 && tree.worldBound.width < 400 &&
+                    !tree.columns["description"].visible && detailTab.worldBound.width > 10, "窄窗列表折叠描述");
+                Assert.That(tree.columns["description"].visible, Is.False);
+                Assert.That(tree.layout.width, Is.GreaterThan(280));
+                ClickTab(detailTab);
+                yield return WaitFor(() => details.worldBound.width > 280 && tree.worldBound.width == 0 &&
+                    root.Q<IntegerField>("effect-id")?.worldBound.width > 0, "窄窗返回详情");
+                Assert.That(root.Q<IntegerField>("effect-id")?.worldBound.width, Is.GreaterThan(0));
+                window.position = new Rect(100, 100, 975, 540);
+                Label description = null;
+                for (int frame = 0; frame < 60; frame++)
+                {
+                    window.Repaint();
+                    yield return null;
+                    description = tree.Query<Label>("effect-cell-description").ToList()
+                        .FirstOrDefault(cell => ReferenceEquals(cell.userData, describedEffect));
+                    if (description?.worldBound.width > 0 && description.worldBound.Overlaps(tree.worldBound))
+                    {
+                        break;
+                    }
+                }
+                string layout = $"tree={tree.worldBound}, rows={tree.itemsSource.Count}, " +
+                    $"description cells={tree.Query<Label>("effect-cell-description").ToList().Count}, " +
+                    $"row={tree.GetRootElementForIndex(2)?.worldBound}, target={description?.worldBound}";
+                Assert.That(tree.columns["description"].visible, Is.True, layout);
+                Assert.That(description, Is.Not.Null, layout);
+                Assert.That(description.text, Is.EqualTo(Description), layout);
+                Assert.That(description.resolvedStyle.unityTextOverflowPosition, Is.EqualTo(TextOverflowPosition.Middle), layout);
+                Assert.That(description.worldBound.width, Is.GreaterThan(0), layout);
+                Assert.That(description.worldBound.Overlaps(tree.worldBound), Is.True, layout);
+                Assert.That(window.CurrentEffectData, Is.SameAs(_effect));
+
+                IEnumerator WaitFor(Func<bool> ready, string stage)
+                {
+                    for (int frame = 0; frame < 90; frame++)
+                    {
+                        window.Repaint();
+                        yield return null;
+                        if (ready())
+                        {
+                            yield break;
+                        }
+                    }
+                    Assert.Fail($"{stage}，窗口 {window.position}，内容 {root.worldBound}，树 {tree.worldBound}，" +
+                        $"详情 {details.worldBound}，列表页签 {back.worldBound}，详情页签 {detailTab.worldBound}，" +
+                        $"描述列可见 {tree.columns["description"].visible}");
+                }
+
+                void ClickTab(Button button)
+                {
+                    var point = button.worldBound.center;
+                    Assert.That(button.enabledInHierarchy && root.worldBound.Contains(point), Is.True, button.name);
+                    Mouse(EventType.MouseDown, point);
+                    Mouse(EventType.MouseUp, point);
+                }
+
+                var id = root.Q<IntegerField>("effect-id");
+                id.value = 702;
+                Assert.That(_effect.id, Is.EqualTo(701));
+                Assert.That(root.Q<Label>("effect-id-error").text, Does.Contain("702"));
+                tree.CollapseAll();
+                yield return null;
+                Assert.That(tree.itemsSource.Count, Is.EqualTo(1));
+                tree.ExpandAll();
+                yield return null;
+                Assert.That(tree.itemsSource.Count, Is.EqualTo(4));
+                tree.selectedIndex = 1;
+                search.value = "703";
+                Assert.That(tree.itemsSource.Count, Is.EqualTo(2));
+                Assert.That(window.CurrentEffectData, Is.Null);
+                Assert.That(root.Q<IntegerField>("effect-id"), Is.Null);
+                search.value = string.Empty;
+                Assert.That(tree.itemsSource.Count, Is.EqualTo(4));
+                Assert.That(window.CurrentEffectData, Is.SameAs(_effect));
+
+                yield return WaitFor(() => tree.GetRootElementForIndex(3)?.worldBound.height > 0 &&
+                    tree.GetRootElementForIndex(1)?.worldBound.height > 0, "清除筛选后重排");
+                var end = tree.GetRootElementForIndex(3).worldBound;
+                var from = tree.GetRootElementForIndex(1).worldBound.center;
+                var to = new Vector2(end.xMin + 55, end.yMax - 2);
+                from.x = to.x;
+                Mouse(EventType.MouseDown, from);
+                Mouse(EventType.MouseDrag, to);
+                Assert.That(tree.Q(className: "yl-insertion-line").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                settings.AllEffectDatas.Reverse();
+                Mouse(EventType.MouseDrag, to);
+                var staleMarker = tree.Q(className: "yl-insertion-line").style.display.value;
+                Mouse(EventType.MouseUp, to);
+                Assert.That(settings.AllEffectDatas.Select(effect => effect.id), Is.EqualTo(new[] { 703, 702, 701 }));
+                settings.AllEffectDatas.Reverse();
+                AssertEffectOrder(settings, 701, 702, 703);
+                AssertFiles();
+                Assert.That(staleMarker, Is.EqualTo(DisplayStyle.None), "来源顺序改变时，释放前就应撤下插入线。");
+
+                void Mouse(EventType type, Vector2 point) =>
+                    window.SendEvent(new Event { type = type, mousePosition = point, button = 0, clickCount = 1 });
+            }
+            finally
+            {
+                window.Close();
+                Undo.ClearUndo(settings);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EffectWindowClearsTheSortArrowAfterUndoWithoutSortingAgain()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            AddEffect(settings, 702, 0);
+            AddEffect(settings, 703, 37);
+            ObserveWrites(() => BuffSettings.Save());
+            var window = ScriptableObject.CreateInstance<EffectConfigsWindow>();
+            try
+            {
+                window.ShowUtility();
+                window.position = new Rect(100, 100, 975, 540);
+                window.CurrentEffectData = _effect;
+                window.RefreshList();
+                var tree = window.rootVisualElement.Q<MultiColumnTreeView>("effect-tree");
+                yield return WaitFor(() => tree.GetRootElementForIndex(1)?.worldBound.width > 0);
+                ObserveWrites(() => tree.sortColumnDescriptions.Add(new SortColumnDescription("id", SortDirection.Descending)));
+                Assert.That(tree.sortedColumns.Single().direction, Is.EqualTo(SortDirection.Descending));
+                AssertEffectOrder(settings, 703, 702, 701);
+                ObserveWrites(Undo.PerformUndo);
+                yield return WaitFor(() => !tree.sortedColumns.Any());
+                AssertEffectOrder(settings, 701, 702, 703);
+                AssertSavedEffectOrder(701, 702, 703);
+
+                IEnumerator WaitFor(Func<bool> ready)
+                {
+                    double deadline = EditorApplication.timeSinceStartup + 5;
+                    while (!ready() && EditorApplication.timeSinceStartup < deadline)
+                    {
+                        window.Repaint();
+                        yield return null;
+                    }
+                    Assert.That(ready(), Is.True);
+                }
+            }
+            finally
+            {
+                window.Close();
+                Undo.ClearUndo(settings);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EffectWindowRechecksRegistrationAndDelayedValuesBeforeWriting()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            AddEffect(settings, 702, 0, "原说明");
+            var registered = settings.AllEffectDatas;
+            var target = registered[1];
+            Assert.That(settings.GetEffectDataById(702), Is.SameAs(target));
+            var window = ScriptableObject.CreateInstance<EffectConfigsWindow>();
+            try
+            {
+                window.ShowUtility();
+                window.position = new Rect(100, 100, 975, 540);
+                window.Focus();
+                window.CurrentEffectData = target;
+                window.RefreshList();
+                var root = window.rootVisualElement;
+                for (int frame = 0; frame < 90 && root.Q<IntegerField>("effect-id")?.value != 702; frame++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                var name = root.Q<TextField>("effect-name");
+                var id = root.Q<IntegerField>("effect-id");
+                var description = root.Q<TextField>("domain-description");
+                Assert.That(id.value, Is.EqualTo(702));
+                Assert.That(name.enabledInHierarchy && id.enabledInHierarchy && description.enabledInHierarchy, Is.True);
+                string path = _assetFolder + "/Effect.asset";
+                var original = _effectBefore;
+
+                // 只从登记移除。分组、旧 ID 缓存和窗口行仍持有同一份资产。
+                registered.Remove(target);
+                Edit("已移除", 703);
+                AssertUnchanged();
+                registered.Clear();
+                Edit("空登记", 704);
+                Assert.That(registered, Is.Empty, "拒绝旧字段时不能触发空表重扫");
+                AssertUnchanged();
+                registered.AddRange(new[] { _effect, target });
+
+                var replacement = CreatePayload("-replacement");
+                replacement.AllEffectDatas.Add(target);
+                SettingsInstance.SetValue(null, replacement);
+                Edit("设置已替换", 705);
+                AssertUnchanged();
+                SettingsInstance.SetValue(null, settings);
+                settings.hideFlags = HideFlags.NotEditable;
+                Edit("设置只读", 706);
+                AssertUnchanged();
+                settings.hideFlags = HideFlags.None;
+
+                target.effectName = "外部名称";
+                name.value = "旧草稿";
+                Assert.That(target.effectName, Is.EqualTo("外部名称"));
+                Assert.That(name.value, Is.EqualTo("外部名称"));
+                target.id = 707;
+                id.value = 708;
+                Assert.That(target.id, Is.EqualTo(707));
+                Assert.That(id.value, Is.EqualTo(707));
+                Assert.That(Matches(path, original), Is.True);
+
+                for (int frame = 0; frame < 90 && root.Q<IntegerField>("effect-id") == id; frame++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                Assert.That(root.Q<IntegerField>("effect-id"), Is.Not.SameAs(id));
+                id = root.Q<IntegerField>("effect-id");
+                name = root.Q<TextField>("effect-name");
+                description = root.Q<TextField>("domain-description");
+                Assert.That(id.value, Is.EqualTo(707));
+                Assert.That(name.value, Is.EqualTo("外部名称"));
+                Assert.That(window.CurrentEffectData, Is.SameAs(target), "1. 刷新后定位原效果");
+                Assert.That(name.enabledInHierarchy && id.enabledInHierarchy && description.enabledInHierarchy, Is.True,
+                    "1. 刷新后详情仍可编辑");
+                Edit("有效编辑", 709, verifyCommit: true);
+                Assert.That(target.effectName, Is.EqualTo("有效编辑"));
+                Assert.That(target.id, Is.EqualTo(709));
+                Assert.That(target.description, Is.EqualTo("有效编辑"));
+                Assert.That(settings.GetEffectDataById(709), Is.SameAs(target));
+                Assert.That(settings.GetEffectDataById(702), Is.Null);
+                Assert.That(settings.GetEffectDataById(707), Is.Null);
+                AssertFiles();
+
+                void Edit(string value, int newId, bool verifyCommit = false)
+                {
+                    Assert.That(Matches(path, _effectBefore), Is.True);
+                    try
+                    {
+                        description.SetValueWithoutNotify(target.description);
+                        description.value = value;
+                        if (verifyCommit)
+                        {
+                            Assert.That(target.description, Is.EqualTo(value), "2. 说明写入");
+                            Assert.That(target.effectName, Is.EqualTo("外部名称"), "2. 说明保留外部名称");
+                            Assert.That(target.id, Is.EqualTo(707), "2. 说明保留外部 ID");
+                        }
+                        name.value = value;
+                        if (verifyCommit)
+                        {
+                            string error = root.Q<Label>("effect-name-error").text;
+                            Assert.That(target.effectName, Is.EqualTo(value), $"3. 名称写入，输入 {name.value}，提示 {error}");
+                            Assert.That(target.description, Is.EqualTo(value), "3. 名称保留新说明");
+                        }
+                        id.value = newId;
+                        if (verifyCommit)
+                        {
+                            string error = root.Q<Label>("effect-id-error").text;
+                            Assert.That(target.id, Is.EqualTo(newId), $"4. ID 写入，输入 {id.value}，提示 {error}");
+                            Assert.That(target.effectName, Is.EqualTo(value), "4. ID 保留新名称");
+                            Assert.That(target.description, Is.EqualTo(value), "4. ID 保留新说明");
+                        }
+                    }
+                    finally
+                    {
+                        Assert.That(AssetDatabase.AssetPathToGUID(path), Is.EqualTo(_effectGuid));
+                        _effectBefore = Snapshot(path);
+                    }
+                }
+
+                void AssertUnchanged()
+                {
+                    Assert.That(target.description, Is.EqualTo("原说明"));
+                    Assert.That(target.effectName, Is.EqualTo("效果 702"));
+                    Assert.That(target.id, Is.EqualTo(702));
+                    Assert.That(Matches(path, original), Is.True);
+                    AssertFiles();
+                }
+            }
+            finally
+            {
+                window.Close();
+                Undo.ClearUndo(target);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EffectWindowExcludesCollapsedSelectionsFromDeletion()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var first = ScriptableObject.CreateInstance<EffectData>();
+            _ownedObjects.Add(first);
+            first.id = 702;
+            first.effectName = "第一组";
+            settings.AllEffectDatas.Insert(0, first);
+            settings.AllEffectDataWithType.Insert(0, new GroupEffectData { effectDatas = { first } });
+            var window = ScriptableObject.CreateInstance<EffectConfigsWindow>();
+            try
+            {
+                window.ShowUtility();
+                window.position = new Rect(100, 100, 975, 540);
+                window.Focus();
+                var root = window.rootVisualElement;
+                for (int frame = 0; frame < 90 && !(root.Q("effect-item")?.worldBound.height > 0); frame++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+
+                var tree = root.Q<MultiColumnTreeView>("effect-tree");
+                var search = root.Q<ToolbarSearchField>("gameplay-search");
+                var status = root.Q<Label>("gameplay-status");
+                Assert.That(tree.itemsSource.Count, Is.EqualTo(3));
+                Assert.That(window.CurrentEffectData, Is.SameAs(first));
+                search.value = "70";
+                Assert.That(tree.itemsSource.Count, Is.EqualTo(4));
+                tree.SetSelection(new[] { 1, 3 });
+                Assert.That(status.text, Does.Contain("已选择 2 项"));
+                search.value = string.Empty;
+                Assert.That(tree.itemsSource.Count, Is.EqualTo(3));
+                Assert.That(tree.selectedIndices, Is.EqualTo(new[] { 1 }));
+                Assert.That(status.text, Does.Contain("已选择 1 项"));
+                Assert.That(window.CurrentEffectData, Is.SameAs(first));
+
+                var isVisible = (Func<EffectData, bool>)typeof(EffectConfigsWindow).GetMethod("IsVisible", PrivateInstance)
+                    .CreateDelegate(typeof(Func<EffectData, bool>), window);
+                Assert.That(isVisible(first), Is.True);
+                Assert.That(isVisible(_effect), Is.False);
+                Assert.That(EffectAuthoring.CanDeleteFile(_effect), Is.True);
+                var targets = new[] { _effect };
+                Assert.That(EffectAuthoring.ConfirmDelete(targets, isVisible, (_, _, _, _) =>
+                {
+                    Assert.Fail("折叠行不能进入删除确认");
+                    return false;
+                }), Is.False);
+
+                tree.ExpandAll();
+                Assert.That(tree.selectedIndices, Is.EqualTo(new[] { 1 }));
+                tree.SetSelection(new[] { 1, 3 });
+                bool confirmed = false;
+                Assert.That(EffectAuthoring.ConfirmDelete(targets, isVisible, (_, _, _, _) =>
+                {
+                    confirmed = true;
+                    tree.CollapseItem(tree.viewController.GetIdForIndex(2));
+                    return true;
+                }), Is.False);
+                Assert.That(confirmed, Is.True);
+                Assert.That(status.text, Does.Contain("已选择 1 项"));
+                Assert.That(window.CurrentEffectData, Is.SameAs(first));
+                Assert.That(settings.AllEffectDatas, Is.EqualTo(new[] { first, _effect }));
+                Assert.That(Matches(_assetFolder + "/Effect.asset", _effectBefore), Is.True);
+                AssertFiles();
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [Test]
+        public void EffectOrderSaveConflictPreservesBothListsAndTheForeignFile()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            AddEffect(settings, 702, 0);
+            var other = ScriptableObject.CreateInstance<EffectData>();
+            _ownedObjects.Add(other);
+            WriteSettings(CurrentPath, other);
+            var foreign = Snapshot(CurrentPath);
+            try
+            {
+                Assert.Throws<IOException>(() => EffectAuthoring.SortEffects(1, false, _ => true));
+                AssertEffectOrder(settings, 701, 702);
+                Assert.That(Matches(CurrentPath, foreign), Is.True);
+            }
+            finally
+            {
+                Undo.ClearUndo(settings);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EffectWindowRejectsSortingAfterSettingsHaveChangedOnDisk()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            AddEffect(settings, 702, 0);
+            ObserveWrites(() => BuffSettings.Save());
+            var window = ScriptableObject.CreateInstance<EffectConfigsWindow>();
+            try
+            {
+                window.ShowUtility();
+                window.position = new Rect(100, 100, 975, 540);
+                window.CurrentEffectData = _effect;
+                window.RefreshList();
+                var root = window.rootVisualElement;
+                var tree = root.Q<MultiColumnTreeView>("effect-tree");
+                double deadline = EditorApplication.timeSinceStartup + 5;
+                while (!(tree.GetRootElementForIndex(2)?.worldBound.width > 0) && EditorApplication.timeSinceStartup < deadline)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                Assert.That(tree.GetRootElementForIndex(2)?.worldBound.width, Is.Positive);
+                var foreign = ReplaceSettingsFile();
+                ObserveWrites(() => tree.sortColumnDescriptions.Add(new SortColumnDescription("id", SortDirection.Descending)));
+                Assert.That(settings.HasFileConflict, Is.True);
+                Assert.That(root.Q<Label>("gameplay-status").text, Does.Contain("重新读取"));
+                Assert.That(root.Q<Button>("effect-settings").enabledInHierarchy, Is.True);
+                AssertEffectOrder(settings, 701, 702);
+                Assert.That(Matches(CurrentPath, foreign), Is.True);
+                Assert.That(window.CurrentEffectData, Is.SameAs(_effect));
+                Assert.That(tree.sortedColumns, Is.Empty, "排序被拒绝后不能显示与原顺序相反的箭头。");
+            }
+            finally
+            {
+                window.Close();
+                Undo.ClearUndo(settings);
+            }
+        }
+
+        [Test]
+        public void RemovingRegistrationOrChangingFilterDuringConfirmationPreservesTheEffectFile()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var tree = CreateEffectTree();
+            try
+            {
+                tree.Reload();
+                int confirmations = 0;
+                tree.ConfirmDelete(new[] { _effect }, (_, message, _, _) =>
+                {
+                    confirmations++;
+                    Assert.That(message, Does.Contain("无法通过 Undo").And.Contain("Buff"));
+                    tree.SetFilters("no-match", null);
+                    return true;
+                });
+                tree.ClearFilters();
+                var registered = settings.AllEffectDatas;
+                tree.ConfirmDelete(new[] { _effect }, (_, _, _, _) =>
+                {
+                    confirmations++;
+                    registered.Remove(_effect);
+                    return true;
+                });
+                Assert.That(confirmations, Is.EqualTo(2));
+                Assert.That(registered, Is.Empty);
+                Assert.That(AssetDatabase.LoadMainAssetAtPath(_assetFolder + "/Effect.asset"), Is.SameAs(_effect));
+                AssertFiles();
+            }
+            finally
+            {
+                tree.Dispose();
+            }
+        }
+
+        private sealed class EffectPickerHost : EditorWindow
+        {
+        }
+
+        [Test]
+        public void OpeningAnEmptyEffectPickerDoesNotRescanOrSaveTheRegistry()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var registered = settings.AllEffectDatas;
+            registered.Clear();
+            typeof(BuffSettings).GetField("_lastUpdateTime", PrivateInstance).SetValue(settings, -10f);
+            var picker = new SelectEffectPopWindow(_ => Assert.Fail("浏览空登记不应绑定效果。"), null);
+            var host = ScriptableObject.CreateInstance<EffectPickerHost>();
+            try
+            {
+                host.ShowUtility();
+                ObserveWrites(() => picker.BuildContent(host.rootVisualElement));
+                Assert.That(registered, Is.Empty);
+                Assert.That(host.rootVisualElement.Q<MultiColumnListView>("effect-list").itemsSource, Is.Empty);
+                Assert.That(File.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(CurrentPath)), Is.False);
+                AssertFiles();
+            }
+            finally
+            {
+                picker.OnClose();
+                host.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EffectPickerKeepsTheCandidateVisibleAndCannotRestoreRemovedRegistrations()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var registered = settings.AllEffectDatas;
+            for (int id = 702; id <= 732; id++)
+            {
+                var effect = ScriptableObject.CreateInstance<EffectData>();
+                _ownedObjects.Add(effect);
+                effect.id = id;
+                effect.effectName = $"效果 {id}";
+                registered.Add(effect);
+            }
+
+            EffectData received = null;
+            var picker = new SelectEffectPopWindow(value => received = value, _effect);
+            var host = ScriptableObject.CreateInstance<EffectPickerHost>();
+            try
+            {
+                host.ShowUtility();
+                host.position = new Rect(40, 40, 500, 200);
+                host.Focus();
+                picker.BuildContent(host.rootVisualElement);
+                var list = host.rootVisualElement.Q<MultiColumnListView>("effect-list");
+                var search = host.rootVisualElement.Q<ToolbarSearchField>("effect-search");
+                yield return WaitFor(() => ReferenceEquals(list.selectedItem, _effect) &&
+                    list.GetRootElementForIndex(1)?.Q<Label>("effect-picker-name")?.worldBound.width > 0);
+                var first = list.GetRootElementForIndex(0);
+                var second = list.GetRootElementForIndex(1);
+                var title = first.Q<Label>("effect-picker-name");
+                var mark = first.Q<Label>("effect-picker-current");
+                Assert.That(title.text, Is.EqualTo(_effect.effectName));
+                Assert.That(mark.text, Is.EqualTo("✓"));
+                Assert.That(mark.worldBound.xMin, Is.GreaterThanOrEqualTo(title.worldBound.xMax - 1));
+                var nextColumn = first.Q<Label>("effect-picker-category");
+                Assert.That(mark.worldBound.xMax, Is.LessThanOrEqualTo(nextColumn.worldBound.xMin + 1));
+                Assert.That(second.Q<Label>("effect-picker-current").text, Is.Empty);
+                Assert.That(second.Q<Label>("effect-picker-name").worldBound.width, Is.EqualTo(title.worldBound.width).Within(1));
+                list.sortColumnDescriptions.Add(new SortColumnDescription("id", SortDirection.Descending));
+                yield return WaitFor(() => list.selectedIndex == 31 && list.GetRootElementForIndex(31) is { } row &&
+                    list.Q<ScrollView>().contentViewport.worldBound.Contains(row.worldBound.center));
+                Assert.That(list.selectedItem, Is.SameAs(_effect));
+                Assert.That(registered[0], Is.SameAs(_effect));
+                var sorted = list.GetRootElementForIndex(31);
+                Assert.That(sorted.Q<Label>("effect-picker-current").text, Is.EqualTo("✓"));
+
+                search.Focus();
+                yield return null;
+                registered.Remove(_effect);
+                PressEnter();
+                Assert.That(list.selectedItem, Is.SameAs(registered.Last()));
+                Assert.That(list.selectedIndex, Is.Zero);
+                Assert.That(received, Is.Null);
+                PressEnter();
+                Assert.That(received, Is.Null, "按住回车不能写入新候选。");
+                host.SendEvent(new Event { type = EventType.KeyUp, keyCode = KeyCode.Return });
+
+                // 排序之前候选被外部移除，列表高度不变，不能等下一次布局才补首项。
+                registered.RemoveAt(registered.Count - 1);
+                list.sortColumnDescriptions.Clear();
+                yield return WaitFor(() => ReferenceEquals(list.selectedItem, registered[0]));
+                Assert.That(list.selectedIndex, Is.Zero);
+                host.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.DownArrow });
+                Assert.That(list.selectedIndex, Is.Zero);
+                Assert.That(received, Is.Null);
+                registered.Clear();
+                PressEnter();
+                Assert.That(received, Is.Null);
+                Assert.That(list.itemsSource, Is.Empty);
+                Assert.That(registered, Is.Empty);
+                AssertFiles();
+            }
+            finally
+            {
+                picker.OnClose();
+                host.Close();
+            }
+
+            void PressEnter() => host.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.Return });
+
+            IEnumerator WaitFor(Func<bool> ready)
+            {
+                for (int i = 0; i < 60 && !ready(); i++)
+                {
+                    host.Repaint();
+                    yield return null;
+                }
+                Assert.That(ready(), Is.True);
+            }
+        }
+
+        [Test]
+        public void EffectPickerRejectsAClosedOrReorderedSerializedTarget()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            AddEffect(settings, 702, 0);
+            var second = settings.AllEffectDatas[1];
+            var buff = ScriptableObject.CreateInstance<BuffConfigData>();
+            _ownedObjects.Add(buff);
+            buff.effects.AddRange(new[] { _effect, _effect, second });
+            var original = buff.effects.ToArray();
+            using var serialized = new SerializedObject(buff);
+            using var effects = serialized.FindProperty(nameof(BuffConfigData.effects));
+            using var row = effects.GetArrayElementAtIndex(1);
+            var picker = new SelectEffectPopWindow(row);
+            buff.effects.Reverse();
+            serialized.Update();
+            picker.ApplySelection(second);
+            Assert.That(buff.effects, Is.EqualTo(original.Reverse()));
+            var closed = new SelectEffectPopWindow(row);
+            closed.OnClose();
+            closed.ApplySelection(second);
+            Assert.That(buff.effects, Is.EqualTo(original.Reverse()));
+            var active = new SelectEffectPopWindow(row);
+            active.ApplySelection(second);
+            Assert.That(buff.effects, Is.EqualTo(new[] { second, second, _effect }));
+            Undo.ClearUndo(buff);
+            AssertFiles();
+        }
+
+        [Test]
+        public void EffectPickerRequiresEditableRegistrationAtOpenAndCommit()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var table = ScriptableObject.CreateInstance<BuffsConfig>();
+            var buff = ScriptableObject.CreateInstance<BuffConfigData>();
+            _ownedObjects.Add(table);
+            _ownedObjects.Add(buff);
+            buff.parent = table;
+            buff.effects.Add(null);
+            table.buffs.Add(buff);
+            using var serialized = new SerializedObject(buff);
+            using var effects = serialized.FindProperty(nameof(BuffConfigData.effects));
+            using var row = effects.GetArrayElementAtIndex(0);
+            try
+            {
+                var detached = new SelectEffectPopWindow(row);
+                table.buffs.Remove(buff);
+                Reject(detached);
+                var unregistered = new SelectEffectPopWindow(row);
+                table.buffs.Add(buff);
+                Reject(unregistered);
+
+                foreach (var target in new Object[] { table, buff })
+                {
+                    var locked = new SelectEffectPopWindow(row);
+                    target.hideFlags = HideFlags.NotEditable;
+                    Reject(locked);
+                    var readOnly = new SelectEffectPopWindow(row);
+                    target.hideFlags = HideFlags.None;
+                    Reject(readOnly);
+                }
+
+                var active = new SelectEffectPopWindow(row);
+                active.ApplySelection(_effect);
+                Assert.That(buff.effects.Single(), Is.SameAs(_effect));
+                Assert.That(row.objectReferenceValue, Is.SameAs(_effect));
+                AssertFiles();
+            }
+            finally
+            {
+                Undo.ClearUndo(buff);
+            }
+
+            void Reject(SelectEffectPopWindow picker)
+            {
+                picker.ApplySelection(_effect);
+                picker.OnClose();
+                Assert.That(buff.effects.Single(), Is.Null);
+                Assert.That(row.objectReferenceValue, Is.Null);
+                Assert.That(serialized.hasModifiedProperties, Is.False);
+            }
+        }
+
         private static EffectListTree CreateEffectTree()
         {
 #if UNITY_6000_2_OR_NEWER
@@ -533,12 +1677,13 @@ namespace YLFramework.Tests.Extensions.Domain
             return new EffectListTree(state, EffectListTree.CreateDefaultMultiColumnHeaderState());
         }
 
-        private void AddEffect(BuffSettings settings, int id, int category)
+        private void AddEffect(BuffSettings settings, int id, int category, string description = null)
         {
             var effect = ScriptableObject.CreateInstance<EffectData>();
             effect.id = id;
             effect.type = category;
             effect.effectName = $"效果 {id}";
+            effect.description = description;
             effect.name = effect.effectName;
             AssetDatabase.AddObjectToAsset(effect, _effect);
             EditorUtility.SetDirty(_effect);

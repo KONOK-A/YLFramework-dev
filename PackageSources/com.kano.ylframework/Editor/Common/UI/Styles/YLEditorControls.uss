@@ -1,0 +1,1380 @@
+@import url("YLEditorTheme.uss");
+
+.yl-shell {
+    --yl-control-height: 26px;
+    --yl-toolbar-height: 40px;
+    --yl-header-height: 32px;
+    --yl-form-label-width: 96px;
+    --yl-action-gap: 6px;
+    --yl-row-gap: 8px;
+    --yl-section-gap: 16px;
+    flex-grow: 1;
+    min-width: 0;
+    min-height: 0;
+    color: var(--yl-text);
+    background-color: var(--yl-window);
+    font-size: 13px;
+}
+
+.yl-shell .unity-label { color: var(--yl-text); }
+/* 悬停只过渡底色。按下、键盘轮廓、布局和虚拟行的状态始终立即更新。 */
+.yl-shell .unity-button,
+.yl-shell .yl-native-tabs .unity-tab__header,
+.yl-shell .unity-multi-column-header__column--sortable,
+.yl-shell .unity-scroller .unity-base-slider__dragger,
+.yl-shell .unity-foldout__toggle,
+.yl-shell .unity-toggle__checkmark,
+.yl-shell .unity-base-popup-field__input,
+.yl-shell .unity-enum-field__input,
+.yl-shell .unity-object-field__selector,
+.yl-shell .unity-search-field-base__cancel-button {
+    transition: background-color 70ms ease-out-sine;
+}
+
+.yl-shell .unity-button {
+    border-color: var(--yl-control-line);
+    background-color: var(--yl-surface);
+    color: var(--yl-text);
+}
+
+.yl-shell .unity-button:enabled:hover { background-color: var(--yl-hover); }
+
+.yl-shell .unity-button:disabled {
+    opacity: 0.55;
+    transition-duration: 0ms;
+}
+
+.yl-focus-keyboard .yl-shell .unity-button:enabled:focus,
+.yl-shell.yl-focus-keyboard .unity-button:enabled:focus {
+    border-color: var(--yl-focus-ring);
+}
+
+/* 两版页签都把选中底线放到独立节点，外圈保留给键盘焦点。 */
+.yl-shell .yl-topbar {
+    height: var(--yl-toolbar-height);
+    min-height: var(--yl-toolbar-height);
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: center;
+    padding: 0 10px;
+    border-bottom-width: 1px;
+    border-bottom-color: var(--yl-line);
+    background-color: var(--yl-window);
+}
+
+.yl-shell .yl-tabs {
+    flex-grow: 1;
+    min-width: 0;
+    flex-shrink: 1;
+    flex-direction: row;
+    align-items: center;
+}
+
+.yl-shell .yl-tab-scroll {
+    flex: 1;
+    min-width: 0;
+    height: 38px;
+}
+
+.yl-shell .yl-native-tabs,
+.yl-shell .yl-tab-strip {
+    flex-shrink: 0;
+}
+
+.yl-shell .yl-native-tabs,
+.yl-shell .yl-native-tabs .unity-tab-view__header-container,
+.yl-shell .yl-native-tabs .unity-tab-view__content-viewport,
+.yl-shell .yl-native-tabs .unity-tab-view__content-container {
+    background-color: transparent;
+    background-image: none;
+    border-width: 0;
+}
+
+.yl-shell .yl-native-tabs .unity-tab-view__header-container,
+.yl-shell .yl-tab-strip {
+    height: 38px;
+    min-height: 38px;
+    flex-direction: row;
+    align-items: stretch;
+    transition-duration: 0ms;
+}
+
+.yl-shell .yl-tab-strip > .yl-tab-item {
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: stretch;
+}
+
+.yl-shell .yl-native-tabs .unity-tab__header,
+.yl-shell .yl-tab-strip .unity-button {
+    height: 38px;
+    min-height: 38px;
+    flex-shrink: 0;
+    margin: 0;
+    padding: 0 12px;
+    color: var(--yl-muted);
+    background-color: transparent;
+    background-image: none;
+    border-width: 1px;
+    border-color: transparent;
+    border-radius: 5px;
+    white-space: nowrap;
+}
+
+.yl-shell .yl-native-tabs .unity-tab__header,
+.yl-shell .yl-tab-strip > .yl-tab-item { margin-right: 2px; }
+
+/* 两版都由外层 ScrollView 处理溢出。Unity 6 的内层箭头在非整数缩放时会遮住最后一个页签。 */
+.yl-shell .yl-native-tabs .unity-tab-view__next-button,
+.yl-shell .yl-native-tabs .unity-tab-view__previous-button { visibility: hidden; }
+
+.yl-shell .yl-native-tabs .unity-tab__header-label { color: var(--yl-muted); }
+
+.yl-shell .yl-native-tabs .unity-tab__header-underline,
+.yl-shell .yl-tab-strip .yl-tab-underline {
+    position: absolute;
+    display: flex;
+    left: 9px;
+    right: 9px;
+    width: auto;
+    bottom: 1px;
+    height: 2px;
+    min-height: 2px;
+    border-radius: 1px;
+    background-color: transparent;
+    background-image: none;
+    scale: 0.65 1;
+}
+
+.yl-shell .yl-native-tabs .unity-tab__header:enabled:hover,
+.yl-shell .yl-tab-strip .unity-button:enabled:hover {
+    color: var(--yl-text);
+    background-color: var(--yl-stripe);
+}
+
+.yl-shell .yl-native-tabs .unity-tab__header:enabled:hover .unity-tab__header-label { color: var(--yl-text); }
+
+.yl-shell .yl-native-tabs .unity-tab__header:checked .unity-tab__header-label,
+.yl-shell .yl-tab-strip .yl-tab-active > .unity-button {
+    color: var(--yl-selected-text);
+    -unity-font-style: bold;
+}
+
+.yl-shell .yl-native-tabs .unity-tab__header:checked > .unity-tab__header-underline,
+.yl-shell .yl-tab-strip .yl-tab-active > .yl-tab-underline {
+    background-color: var(--yl-accent);
+    scale: 1 1;
+}
+
+.yl-input-pointer .yl-native-tabs .unity-tab__header:checked > .unity-tab__header-underline,
+.yl-input-pointer .yl-tab-strip .yl-tab-active > .yl-tab-underline {
+    transition: scale 120ms ease-out-cubic;
+}
+
+.yl-shell .yl-native-tabs .unity-tab__header.yl-is-pressed:enabled,
+.yl-shell .yl-tab-strip .unity-button:enabled:active {
+    background-color: var(--yl-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-focus-keyboard .yl-shell .yl-tab-key-target:enabled:focus,
+.yl-shell.yl-focus-keyboard .yl-tab-key-target:enabled:focus {
+    border-color: var(--yl-focus-ring);
+}
+
+.yl-shell .unity-button.yl-tab-scroll-button {
+    width: 22px;
+    height: 26px;
+    flex-shrink: 0;
+    margin: 0 0 0 2px;
+    padding: 0;
+    border-color: var(--yl-line);
+    color: var(--yl-icon);
+    transition-duration: 0ms;
+}
+
+.yl-shell .yl-status-neutral { background-color: var(--yl-icon); }
+.yl-shell .yl-status-success { background-color: var(--yl-success); }
+.yl-shell .yl-status-warning { background-color: var(--yl-warning); }
+.yl-shell .yl-status-error { background-color: var(--yl-danger); }
+
+.yl-shell .yl-page,
+.yl-shell .yl-workbench-split {
+    flex-grow: 1;
+    min-width: 0;
+    min-height: 0;
+}
+
+.yl-shell .yl-pane,
+.yl-shell .yl-workbench-split {
+    min-width: 0;
+    min-height: 0;
+    background-color: var(--yl-surface);
+}
+
+/* 由锚点绘制 1px 分隔线，原生拖动热区保留在两侧。 */
+.yl-shell .yl-workbench-split .unity-two-pane-split-view__dragline {
+    background-color: transparent;
+    background-image: none;
+}
+
+.yl-shell .yl-workbench-split .unity-two-pane-split-view__dragline-anchor {
+    width: 1px;
+    overflow: visible;
+    background-color: var(--yl-line);
+}
+
+.yl-shell .yl-workbench-split .unity-two-pane-split-view__dragline-anchor:hover,
+.yl-shell .yl-workbench-split .yl-split-dragging {
+    background-color: var(--yl-accent);
+}
+
+.yl-shell .yl-modal-shade {
+    opacity: 1;
+    transition: opacity 90ms ease-out-sine;
+}
+
+.yl-shell .yl-modal-shade { background-color: var(--yl-modal-overlay); }
+.yl-shell .yl-overlay-enter { opacity: 0; transition-duration: 0ms; }
+
+.yl-shell .yl-pane-title {
+    margin: 0;
+    padding: 9px 12px;
+    color: var(--yl-text);
+    font-size: 12px;
+    -unity-font-style: bold;
+    white-space: nowrap;
+}
+
+.yl-shell .yl-search-wrapper {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    max-width: 440px;
+    overflow: hidden;
+}
+
+/* Table surfaces include virtualized fill rows below the last item. */
+.yl-shell .unity-multi-column-view__header-container,
+.yl-shell .unity-multi-column-header,
+.yl-shell .unity-multi-column-header__column-container,
+.yl-shell .unity-multi-column-header__column {
+    color: var(--yl-text);
+    background-color: var(--yl-surface);
+    background-image: none;
+    border-color: var(--yl-line);
+}
+
+/* 只由外层贯通底线，表头内侧的分隔线跟随实际可拖动的列边界。 */
+.yl-shell .unity-multi-column-view__header-container {
+    height: var(--yl-header-height);
+    border-width: 0;
+    border-bottom-width: 1px;
+}
+
+.yl-shell .unity-multi-column-header {
+    flex-grow: 1;
+    border-width: 0;
+}
+
+.yl-shell .unity-multi-column-header__column {
+    flex-direction: row-reverse;
+    align-items: center;
+    border-width: 0;
+}
+
+.yl-shell .unity-multi-column-header__column--sortable:enabled:hover {
+    background-color: var(--yl-hover);
+}
+
+.yl-shell .unity-multi-column-header__column--sortable:enabled:active {
+    background-color: var(--yl-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-shell .unity-multi-column-header__column__content-container,
+.yl-shell .unity-multi-column-header__column__content,
+.yl-shell .unity-multi-column-header__column__default-content,
+.yl-shell .unity-multi-column-header__column__sort-indicator {
+    background-color: transparent;
+    background-image: none;
+}
+
+/* 原生表头把排序箭头放在标题上方。移到行尾后，未排序的列也能保持文字居中。 */
+.yl-shell .unity-multi-column-header__column__sort-indicator {
+    flex-shrink: 0;
+    margin-right: 5px;
+}
+
+.yl-shell .unity-multi-column-header__column__content-container {
+    align-self: stretch;
+    justify-content: center;
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    padding: 0 0 0 10px;
+}
+
+.yl-shell .unity-multi-column-header__column__default-content {
+    padding: 0;
+    align-items: center;
+}
+
+.yl-shell .unity-multi-column-header__column__title {
+    margin: 0;
+    padding: 0;
+    -unity-text-align: middle-left;
+    color: var(--yl-muted);
+    font-size: 12px;
+    -unity-font-style: bold;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.yl-shell .unity-multi-column-header__column__sort-indicator__arrow {
+    background-color: transparent;
+    -unity-background-image-tint-color: var(--yl-icon);
+}
+
+.yl-shell .unity-multi-column-header__column__sort-indicator__index-label {
+    margin: 0;
+    padding: 0;
+    color: var(--yl-muted);
+}
+
+.yl-shell .unity-multi-column-header__column-resize-handle {
+    width: 1px;
+    background-color: var(--yl-line);
+}
+
+.yl-shell .unity-multi-column-header__column-resize-handle:hover,
+.yl-shell .unity-multi-column-header__resize-preview__visual {
+    background-color: var(--yl-accent);
+}
+
+.yl-shell .unity-collection-view,
+.yl-shell .unity-collection-view__background-fill {
+    background-color: var(--yl-surface);
+    border-color: var(--yl-line);
+}
+
+.yl-shell .unity-collection-view__item {
+    background-color: var(--yl-surface);
+    background-image: none;
+    border-color: transparent;
+}
+
+.yl-shell .unity-collection-view__item--alternative-background {
+    background-color: var(--yl-stripe);
+}
+
+.yl-shell .yl-selectable-list { border-width: 0; }
+
+.yl-shell .yl-list-outline {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    border-width: 1px;
+    border-color: transparent;
+}
+
+.yl-focus-keyboard .yl-collection-focused > .yl-list-outline { border-color: var(--yl-focus-ring); }
+
+.yl-shell .yl-selectable-list .unity-collection-view__item {
+    border-width: 1px;
+    border-left-width: 2px;
+    border-color: transparent;
+}
+
+.yl-shell .yl-selectable-list .unity-collection-view__item:enabled:hover {
+    background-color: var(--yl-hover);
+}
+
+.yl-shell .yl-selectable-list .unity-collection-view__item--selected,
+.yl-shell .yl-selectable-list .unity-collection-view__item--selected:enabled:hover {
+    background-color: var(--yl-selected-inactive);
+    border-left-color: var(--yl-accent);
+}
+
+.yl-shell .yl-selectable-list.yl-collection-focused .unity-collection-view__item--selected {
+    background-color: var(--yl-selected);
+}
+
+.yl-shell .yl-selectable-list.yl-collection-focused .unity-collection-view__item--selected:enabled:hover {
+    background-color: var(--yl-selected-hover);
+}
+
+.yl-shell .yl-selectable-list .unity-collection-view__item--drag-hover {
+    border-top-color: var(--yl-drop-indicator);
+    border-right-color: var(--yl-drop-indicator);
+    border-bottom-color: var(--yl-drop-indicator);
+}
+
+.yl-shell .yl-selectable-list .unity-collection-view__drag-hover-bar { background-color: var(--yl-drop-indicator); }
+
+.yl-shell .yl-drop-rejected {
+    position: absolute;
+    right: 16px;
+    bottom: 6px;
+    padding: 3px 8px;
+    color: var(--yl-warning);
+    background-color: var(--yl-warning-surface);
+    border-width: 1px;
+    border-color: var(--yl-warning);
+    border-radius: 4px;
+}
+
+.yl-shell .yl-insertion-line {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    height: 2px;
+    background-color: var(--yl-drop-indicator);
+}
+
+.yl-shell .unity-multi-column-view__cell {
+    padding: 0;
+    border-color: var(--yl-line);
+    background-color: transparent;
+    background-image: none;
+}
+
+/* Shared inputs use a neutral, single focus outline. Icons keep Unity shapes. */
+.yl-shell .unity-base-field { min-width: 0; min-height: 24px; }
+.yl-shell .unity-base-field__label { color: var(--yl-muted); }
+
+/* PropertyField 保留 Inspector 的标签宽度与缩进，单行字段按实际输入框高度居中。 */
+.yl-shell .unity-property-field .unity-base-field__label {
+    -unity-text-align: middle-left;
+    align-self: center;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
+.yl-shell .unity-property-field .unity-base-text-field--multiline > .unity-base-field__label {
+    align-self: flex-start;
+    -unity-text-align: upper-left;
+}
+
+.yl-shell .unity-base-text-field__input,
+.yl-shell .unity-base-popup-field__input,
+.yl-shell .unity-enum-field__input,
+.yl-shell .unity-popup-field__input,
+.yl-shell .unity-object-field__input,
+.yl-shell .yl-select-box {
+    min-width: 0;
+    min-height: var(--yl-control-height);
+    color: var(--yl-text);
+    background-color: var(--yl-input);
+    background-image: none;
+    border-width: 1px;
+    border-radius: 5px;
+    border-color: var(--yl-control-line);
+}
+
+.yl-shell .yl-select-box {
+    flex-direction: row;
+    align-items: center;
+    padding: 0 7px;
+    transition: background-color 70ms ease-out-sine;
+}
+
+.yl-shell .yl-select-arrow {
+    flex-shrink: 0;
+    width: 14px;
+    margin: 0 0 0 4px;
+    padding: 0;
+    color: var(--yl-icon);
+    -unity-text-align: middle-center;
+}
+
+.yl-shell .yl-select-caption {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.yl-shell .yl-select:enabled:hover .yl-select-box { background-color: var(--yl-hover); }
+
+.yl-shell .yl-select.yl-is-pressed:enabled .yl-select-box {
+    background-color: var(--yl-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-shell .yl-select.yl-menu-trigger-open:enabled .yl-select-box {
+    background-color: var(--yl-selected);
+    border-color: var(--yl-accent);
+    transition-duration: 0ms;
+}
+
+.yl-focus-keyboard .yl-select:enabled:focus .yl-select-box { border-color: var(--yl-focus-ring); }
+.yl-shell .yl-select:disabled .yl-select-box { opacity: 0.55; }
+
+.yl-shell .unity-base-text-field__input {
+    --unity-cursor-color: var(--yl-accent);
+    --unity-selection-color: var(--yl-text-selection);
+    padding-left: 7px;
+    padding-right: 7px;
+}
+
+.yl-shell .unity-base-text-field__input .unity-text-element,
+.yl-shell .unity-base-popup-field__text,
+.yl-shell .unity-enum-field__text,
+.yl-shell .unity-object-field-display__label {
+    color: var(--yl-text);
+}
+
+.yl-shell .unity-base-popup-field__text,
+.yl-shell .unity-enum-field__text,
+.yl-shell .unity-object-field-display__label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.yl-shell .unity-base-popup-field__arrow,
+.yl-shell .unity-enum-field__arrow,
+.yl-shell .unity-object-field__selector,
+.yl-shell .unity-foldout__checkmark {
+    background-color: transparent;
+    -unity-background-image-tint-color: var(--yl-icon);
+}
+
+.yl-shell .unity-object-field__object,
+.yl-shell .unity-object-field-display {
+    background-color: transparent;
+    background-image: none;
+}
+
+.yl-shell .unity-object-field-display { border-width: 1px; border-color: transparent; }
+
+.yl-shell .unity-object-field-display.unity-object-field-display--accept-drop {
+    border-color: var(--yl-drop-indicator);
+    background-color: transparent;
+}
+
+/* 保留全高点击区。清除原生九宫格，按选择器贴图的宽高比居中绘制。 */
+.yl-shell .unity-object-field__selector {
+    flex-shrink: 0;
+    width: 22px;
+    min-width: 22px;
+    height: auto;
+    align-self: stretch;
+    border-color: var(--yl-line);
+    -unity-slice-top: 0;
+    -unity-slice-right: 0;
+    -unity-slice-bottom: 0;
+    -unity-slice-left: 0;
+    background-size: 18px 16px;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+.yl-shell .unity-object-field__selector:enabled:hover,
+.yl-shell .unity-base-popup-field:enabled:hover .unity-base-popup-field__input,
+.yl-shell .unity-enum-field:enabled:hover .unity-enum-field__input {
+    background-color: var(--yl-hover);
+}
+
+.yl-shell .unity-object-field__selector:enabled:active,
+.yl-shell .unity-object-field__selector.yl-is-pressed:enabled,
+.yl-shell .unity-base-popup-field.yl-is-pressed:enabled .unity-base-popup-field__input,
+.yl-shell .unity-enum-field.yl-is-pressed:enabled .unity-enum-field__input {
+    background-color: var(--yl-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-shell .unity-base-text-field__input:focus,
+.yl-shell .unity-base-text-field:focus .unity-base-text-field__input {
+    border-color: var(--yl-accent);
+}
+
+.yl-focus-keyboard .yl-shell .unity-base-popup-field:enabled:focus .unity-base-popup-field__input,
+.yl-shell.yl-focus-keyboard .unity-base-popup-field:enabled:focus .unity-base-popup-field__input,
+.yl-focus-keyboard .yl-shell .unity-enum-field:enabled:focus .unity-enum-field__input,
+.yl-shell.yl-focus-keyboard .unity-enum-field:enabled:focus .unity-enum-field__input,
+.yl-focus-keyboard .yl-shell .unity-object-field:enabled:focus .unity-object-field__input,
+.yl-shell.yl-focus-keyboard .unity-object-field:enabled:focus .unity-object-field__input,
+.yl-focus-keyboard .yl-shell .unity-object-field__input:enabled:focus,
+.yl-shell.yl-focus-keyboard .unity-object-field__input:enabled:focus {
+    border-color: var(--yl-focus-ring);
+}
+
+.yl-shell .unity-foldout,
+.yl-shell .unity-foldout__content,
+.yl-shell .unity-foldout__toggle,
+.yl-shell .unity-foldout__input {
+    flex-shrink: 0;
+    background-color: transparent;
+    background-image: none;
+}
+
+.yl-shell .unity-foldout__toggle {
+    min-height: 24px;
+    border-width: 1px;
+    border-color: transparent;
+    border-radius: 4px;
+}
+
+.yl-shell .unity-foldout__toggle:enabled:hover { background-color: var(--yl-hover); }
+
+.yl-shell .unity-foldout__toggle:enabled:active,
+.yl-shell .unity-foldout__toggle.yl-is-pressed:enabled {
+    background-color: var(--yl-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-focus-keyboard .yl-shell .unity-foldout__toggle:enabled:focus,
+.yl-shell.yl-focus-keyboard .unity-foldout__toggle:enabled:focus {
+    border-color: var(--yl-focus-ring);
+}
+
+/* 编辑器原生复选框贴图带底色。空框用工作台轮廓，勾选与混合选择保留 Unity 图形。 */
+.yl-shell .unity-toggle__checkmark {
+    border-width: 1px;
+    border-radius: 3px;
+    border-color: var(--yl-outline-strong);
+    background-color: var(--yl-input);
+    -unity-background-image-tint-color: transparent;
+}
+
+.yl-shell .unity-toggle__text { margin-left: 5px; }
+.yl-shell .unity-foldout__text { margin-left: 2px; color: var(--yl-text); }
+.yl-shell .unity-toggle:enabled:hover .unity-toggle__checkmark { background-color: var(--yl-hover); }
+
+.yl-shell .unity-toggle:checked .unity-toggle__checkmark,
+.yl-shell .unity-toggle .unity-toggle__mixed-values {
+    border-color: var(--yl-accent);
+    background-color: var(--yl-selected);
+    -unity-background-image-tint-color: white;
+}
+
+.yl-shell .unity-toggle:enabled:checked:hover .unity-toggle__checkmark { background-color: var(--yl-selected-hover); }
+
+.yl-shell .unity-toggle:enabled:active .unity-toggle__checkmark,
+.yl-shell .unity-toggle.yl-is-pressed:enabled .unity-toggle__checkmark,
+.yl-shell .unity-toggle:enabled:checked:active .unity-toggle__checkmark,
+.yl-shell .unity-toggle.yl-is-pressed:enabled:checked .unity-toggle__checkmark {
+    background-color: var(--yl-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-focus-keyboard .yl-shell .unity-toggle:enabled:focus .unity-toggle__checkmark,
+.yl-shell.yl-focus-keyboard .unity-toggle:enabled:focus .unity-toggle__checkmark {
+    border-color: var(--yl-focus-ring);
+}
+
+.yl-shell .unity-foldout .unity-foldout__toggle .unity-foldout__checkmark,
+.yl-shell .unity-foldout .unity-foldout__toggle:enabled:checked .unity-foldout__checkmark,
+.yl-shell .unity-tree-view .unity-tree-view__item-toggle .unity-toggle__checkmark,
+.yl-shell .unity-tree-view .unity-tree-view__item-toggle:enabled:checked .unity-toggle__checkmark {
+    background-color: transparent;
+    border-width: 0;
+    border-color: transparent;
+    background-image: url("Disclosure.png");
+    -unity-slice-top: 0;
+    -unity-slice-right: 0;
+    -unity-slice-bottom: 0;
+    -unity-slice-left: 0;
+    background-size: 12px 12px;
+    background-position: center;
+    background-repeat: no-repeat;
+    -unity-background-image-tint-color: var(--yl-icon);
+    rotate: 0deg;
+}
+
+.yl-shell .unity-foldout .unity-foldout__toggle:enabled:checked .unity-foldout__checkmark,
+.yl-shell .unity-foldout .unity-foldout__toggle:disabled:checked .unity-foldout__checkmark,
+.yl-shell .unity-tree-view .unity-tree-view__item-toggle:enabled:checked .unity-toggle__checkmark,
+.yl-shell .unity-tree-view .unity-tree-view__item-toggle:disabled:checked .unity-toggle__checkmark {
+    rotate: 90deg;
+}
+
+.yl-shell .unity-foldout .unity-foldout__toggle:enabled:hover .unity-foldout__checkmark,
+.yl-shell .unity-tree-view .unity-tree-view__item-toggle:enabled:hover .unity-toggle__checkmark {
+    -unity-background-image-tint-color: var(--yl-text);
+}
+
+.yl-shell .unity-toolbar-search-field {
+    height: var(--yl-control-height);
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    flex-shrink: 0;
+    margin: 0;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: var(--yl-control-line);
+    background-color: var(--yl-input);
+    background-image: none;
+}
+
+.yl-shell .unity-toolbar-search-field:enabled:hover {
+    border-color: var(--yl-icon);
+}
+
+.yl-shell.yl-search-wrapper--focused .unity-toolbar-search-field:enabled,
+.yl-shell .yl-search-wrapper--focused .unity-toolbar-search-field:enabled,
+.yl-shell .unity-toolbar-search-field:enabled:focus {
+    border-color: var(--yl-accent);
+}
+
+.yl-shell .unity-toolbar-search-field .unity-search-field-base__text-field,
+.yl-shell .unity-toolbar-search-field .unity-search-field-base__text-field__input,
+.yl-shell .unity-toolbar-search-field .unity-text-field__input {
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    min-height: 0;
+    max-width: 100%;
+    color: var(--yl-text);
+    background-color: transparent;
+    background-image: none;
+    border-width: 0;
+}
+
+.yl-shell .unity-toolbar-search-field .unity-search-field-base__text-field {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0px;
+}
+
+.yl-shell .yl-search-wrapper .unity-toolbar-search-field .unity-search-field-base__search-button,
+.yl-shell .yl-search-wrapper .unity-toolbar-search-field .unity-search-field-base__cancel-button {
+    flex-shrink: 0;
+    align-self: center;
+    padding: 0;
+    border-width: 0;
+    background-color: transparent;
+    border-color: transparent;
+    -unity-background-scale-mode: scale-to-fit;
+    -unity-background-image-tint-color: var(--yl-placeholder);
+}
+
+.yl-shell .yl-search-wrapper .unity-toolbar-search-field .unity-search-field-base__search-button {
+    width: 14px;
+    min-width: 14px;
+    max-width: 14px;
+    height: 14px;
+    min-height: 14px;
+    max-height: 14px;
+    margin: 0 4px 0 8px;
+}
+
+.yl-shell .yl-search-wrapper .unity-toolbar-search-field .unity-search-field-base__cancel-button {
+    width: 20px;
+    min-width: 20px;
+    max-width: 20px;
+    height: 20px;
+    min-height: 20px;
+    max-height: 20px;
+    margin: 0 3px;
+    border-radius: 4px;
+    background-size: 17px 17px;
+}
+
+.yl-shell .unity-toolbar-search-field .unity-search-field-base__cancel-button:enabled:hover {
+    background-color: var(--yl-hover);
+}
+
+.yl-shell .unity-toolbar-search-field .unity-search-field-base__cancel-button:enabled:active,
+.yl-shell .unity-toolbar-search-field .unity-search-field-base__cancel-button.yl-is-pressed:enabled {
+    background-color: var(--yl-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-shell .yl-search-placeholder {
+    position: absolute;
+    left: 28px;
+    right: 25px;
+    top: 0;
+    bottom: 0;
+    margin: 0;
+    padding: 0;
+    color: var(--yl-placeholder);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    -unity-text-align: middle-left;
+}
+
+.yl-shell .unity-scroller,
+.yl-workbench-menu .unity-scroller,
+.unity-scroller .unity-scroller__slider,
+.unity-scroller .unity-base-slider__input,
+.unity-scroller .unity-base-slider__drag-container,
+.unity-scroller .unity-base-slider__tracker {
+    background-color: transparent;
+    background-image: none;
+    border-color: transparent;
+}
+
+/* 收细滑块内的色带，保留原生滑块、拖动范围及两端按钮。 */
+.yl-shell .unity-scroller .unity-base-slider__dragger,
+.yl-workbench-menu .unity-scroller .unity-base-slider__dragger {
+    background-color: var(--yl-thumb);
+    background-image: none;
+    border-width: 1px 3px;
+    border-color: var(--yl-surface);
+    border-radius: 6px;
+}
+
+.yl-shell .unity-scroll-view__horizontal-scroller .unity-base-slider__dragger { border-width: 3px 1px; }
+.yl-shell .yl-page-scroll .unity-base-slider__dragger { border-color: var(--yl-window); }
+.yl-workbench-menu .unity-scroller .unity-base-slider__dragger { border-color: var(--yl-raised); }
+
+.yl-shell .unity-scroller .unity-base-slider__dragger:hover,
+.yl-workbench-menu .unity-scroller .unity-base-slider__dragger:hover {
+    background-color: var(--yl-outline-strong);
+}
+
+.yl-shell .unity-scroller .unity-base-slider__dragger:active,
+.yl-workbench-menu .unity-scroller .unity-base-slider__dragger:active {
+    background-color: var(--yl-icon);
+    transition-duration: 0ms;
+}
+
+.yl-shell .unity-scroller .unity-base-slider__dragger-border,
+.yl-workbench-menu .unity-scroller .unity-base-slider__dragger-border {
+    border-color: transparent;
+    background-color: transparent;
+    background-image: none;
+}
+
+.yl-shell .unity-scroller__low-button,
+.yl-shell .unity-scroller__high-button,
+.yl-workbench-menu .unity-scroller__low-button,
+.yl-workbench-menu .unity-scroller__high-button {
+    background-color: transparent;
+    border-color: transparent;
+    -unity-background-image-tint-color: var(--yl-icon);
+}
+
+.yl-shell .unity-scroller__low-button:hover,
+.yl-shell .unity-scroller__high-button:hover,
+.yl-workbench-menu .unity-scroller__low-button:hover,
+.yl-workbench-menu .unity-scroller__high-button:hover { background-color: var(--yl-hover); }
+
+.yl-shell .yl-page-scroll { flex-grow: 1; min-height: 0; }
+.yl-shell .yl-page-content { align-items: center; }
+
+.yl-shell .yl-page-body {
+    width: 100%;
+    max-width: 980px;
+    align-self: center;
+    padding: 20px;
+}
+
+.yl-shell .yl-card {
+    flex-shrink: 0;
+    min-width: 0;
+    margin: 0 0 10px;
+    padding: 13px;
+    border-width: 1px;
+    border-radius: 8px;
+    border-color: var(--yl-line);
+    background-color: var(--yl-panel);
+}
+
+.yl-shell .yl-card-title {
+    margin: 0 0 var(--yl-row-gap);
+    padding: 0;
+    font-size: 14px;
+    -unity-font-style: bold;
+}
+
+.yl-shell .yl-help-heading {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    min-width: 0;
+    margin-bottom: 8px;
+}
+
+.yl-shell .yl-help-heading .yl-help-heading-content {
+    min-width: 0;
+    flex-shrink: 1;
+    margin-bottom: 0;
+}
+
+.yl-shell .yl-help-button {
+    width: 18px;
+    min-width: 18px;
+    max-width: 18px;
+    height: 18px;
+    min-height: 18px;
+    max-height: 18px;
+    flex-shrink: 0;
+    margin: 0 0 0 6px;
+    padding: 0;
+    border-width: 1px;
+    border-radius: 9px;
+    border-color: var(--yl-control-line);
+    color: var(--yl-muted);
+    background-color: var(--yl-surface);
+    background-image: none;
+    font-size: 11px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}
+
+.yl-shell .yl-help-button:enabled:hover { color: var(--yl-text); }
+
+.yl-shell .yl-help-button.yl-help-button-open:enabled {
+    color: var(--yl-on-accent-emphasis);
+    border-color: var(--yl-accent-emphasis);
+    background-color: var(--yl-accent-emphasis);
+    transition-duration: 0ms;
+}
+
+.yl-shell .yl-inline-help {
+    flex-shrink: 0;
+    min-width: 0;
+    margin: 0 0 8px;
+    padding: 7px 10px;
+    border-width: 1px;
+    border-radius: 5px;
+    border-color: var(--yl-line);
+    color: var(--yl-text);
+    background-color: var(--yl-surface);
+    font-size: 12px;
+    white-space: normal;
+    opacity: 1;
+    transition: opacity 90ms ease-out-sine;
+}
+
+.yl-shell .yl-inline-help.yl-help-enter { opacity: 0.85; transition-duration: 0ms; }
+
+.yl-shell .yl-card > .unity-label,
+.yl-shell .yl-section > .unity-label,
+.yl-shell .yl-card-copy {
+    white-space: normal;
+}
+
+.yl-shell .yl-card-copy,
+.yl-shell .yl-muted,
+.yl-shell .yl-form-label {
+    color: var(--yl-muted);
+    font-size: 12px;
+}
+
+.yl-shell .yl-badge,
+.yl-shell .yl-state-chip {
+    align-self: flex-start;
+    max-width: 100%;
+    padding: 2px 7px;
+    border-radius: 8px;
+    background-color: var(--yl-selected);
+    color: var(--yl-text);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.yl-shell .yl-error { color: var(--yl-danger); }
+.yl-shell .yl-warning { color: var(--yl-warning); }
+.yl-shell .yl-success { color: var(--yl-success); }
+.yl-shell .yl-badge.yl-error { background-color: var(--yl-danger-surface); }
+.yl-shell .yl-badge.yl-warning { background-color: var(--yl-warning-surface); }
+.yl-shell .yl-badge.yl-success { background-color: var(--yl-success-surface); }
+
+.yl-shell .yl-toolbar,
+.yl-shell .yl-row,
+.yl-shell .yl-page-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.yl-shell .yl-page-actions {
+    margin-top: 8px;
+}
+
+.yl-shell .yl-page-actions .unity-button { margin: 0 6px 4px 0; }
+
+.yl-shell .yl-primary,
+.yl-shell .yl-secondary,
+.yl-shell .yl-danger {
+    align-self: flex-start;
+    min-height: var(--yl-control-height);
+    max-width: 100%;
+    padding: 0 9px;
+    margin: 2px;
+    border-width: 1px;
+    border-radius: 5px;
+    background-image: none;
+    white-space: nowrap;
+}
+
+.yl-shell .yl-primary {
+    background-color: var(--yl-accent-emphasis);
+    border-color: var(--yl-accent-emphasis);
+    color: var(--yl-on-accent-emphasis);
+    -unity-font-style: bold;
+}
+
+.yl-shell .yl-secondary {
+    background-color: var(--yl-surface);
+    border-color: var(--yl-line);
+    color: var(--yl-text);
+}
+
+/* 工具按钮与所在面板共用底色，保持命中范围和键盘轮廓。 */
+.yl-shell .yl-tool-action {
+    background-color: transparent;
+    border-color: transparent;
+}
+
+.yl-shell .yl-danger {
+    background-color: var(--yl-danger-surface);
+    border-color: var(--yl-danger-border);
+    color: var(--yl-danger);
+}
+
+.yl-shell .yl-secondary:enabled:hover {
+    border-color: var(--yl-control-line);
+}
+
+.yl-shell .yl-danger:enabled:hover { background-color: var(--yl-danger-hover); }
+
+.yl-shell .yl-primary:enabled:hover {
+    background-color: var(--yl-accent-hover);
+    border-color: var(--yl-accent-hover);
+}
+
+.yl-shell .yl-copy-feedback {
+    position: absolute;
+    right: 12px;
+    bottom: 48px;
+    max-width: 90%;
+    white-space: normal;
+    padding: 5px 10px;
+    margin: 0;
+    border-width: 1px;
+    border-radius: 6px;
+    border-color: var(--yl-success);
+    background-color: var(--yl-success-surface);
+    color: var(--yl-success);
+    opacity: 1;
+    transition-duration: 0ms;
+}
+
+.yl-shell .yl-feedback-info {
+    background-color: var(--yl-raised);
+    border-color: var(--yl-accent);
+    color: var(--yl-text);
+}
+
+.yl-shell .yl-feedback-warning {
+    background-color: var(--yl-warning-surface);
+    border-color: var(--yl-warning);
+    color: var(--yl-warning);
+}
+
+.yl-shell .yl-feedback-error {
+    background-color: var(--yl-danger-surface);
+    border-color: var(--yl-danger-border);
+    color: var(--yl-danger);
+}
+
+.yl-shell .yl-copy-feedback.yl-toast-leaving {
+    opacity: 0;
+    transition: opacity 90ms ease-out-sine;
+}
+
+.yl-workbench-menu {
+    margin: 0;
+    padding: 0;
+    max-width: 100%;
+    overflow: hidden;
+    background-color: var(--yl-raised);
+    background-image: none;
+    border-width: 1px;
+    border-radius: 7px;
+    border-color: var(--yl-control-line);
+    color: var(--yl-text);
+    opacity: 1;
+    transition: opacity 70ms ease-out-sine;
+}
+
+.yl-workbench-menu.yl-menu-enter { opacity: 0.9; transition-duration: 0ms; }
+
+.yl-workbench-menu .unity-scroll-view,
+.yl-workbench-menu .unity-scroll-view__content-viewport,
+.yl-workbench-menu .unity-scroll-view__content-container {
+    background-color: var(--yl-raised);
+    border-width: 0;
+}
+
+.yl-workbench-menu .yl-workbench-menu-row {
+    align-self: stretch;
+    flex-direction: row;
+    align-items: center;
+    min-height: 26px;
+    margin: 1px 4px;
+    padding: 2px 7px 2px 6px;
+    border-width: 1px;
+    border-left-width: 2px;
+    border-color: transparent;
+    border-radius: 4px;
+    color: var(--yl-text);
+    background-color: var(--yl-raised);
+    transition: background-color 70ms ease-out-sine;
+}
+
+.yl-workbench-menu .yl-workbench-menu-row:enabled:checked { background-color: var(--yl-menu-checked); }
+
+.yl-workbench-menu .yl-workbench-menu-row.yl-menu-first-match:enabled {
+    border-left-color: var(--yl-focus-ring);
+    background-color: var(--yl-menu-candidate);
+    transition-duration: 0ms;
+}
+
+.yl-workbench-menu .yl-workbench-menu-row--with-reason {
+    flex-shrink: 0;
+    height: auto;
+    min-height: 42px;
+}
+
+.yl-workbench-menu .yl-workbench-menu-text {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.yl-workbench-menu .yl-workbench-menu-reason {
+    min-width: 0;
+    white-space: normal;
+    color: var(--yl-muted);
+    font-size: 11px;
+    margin: 1px 0;
+    padding: 0;
+}
+
+.yl-workbench-menu .yl-workbench-menu-row:enabled:hover { background-color: var(--yl-menu-candidate); }
+.yl-workbench-menu.yl-focus-keyboard .yl-workbench-menu-row:enabled:hover { border-color: var(--yl-focus-ring); }
+
+.yl-workbench-menu .yl-workbench-menu-row.yl-is-pressed:enabled {
+    background-color: var(--yl-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-workbench-menu.yl-focus-keyboard .yl-workbench-menu-row { transition-duration: 0ms; }
+
+.yl-workbench-menu .yl-workbench-menu-row > .yl-workbench-menu-content {
+    flex-grow: 1;
+    min-width: 0;
+    flex-direction: row;
+    align-items: center;
+}
+
+.yl-workbench-menu .yl-workbench-menu-caption {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    color: var(--yl-text);
+    -unity-text-align: middle-left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.yl-workbench-menu .yl-workbench-menu-shortcut {
+    flex-shrink: 0;
+    margin-left: auto;
+    margin-right: 0;
+    padding-left: 14px;
+    color: var(--yl-muted);
+    font-size: 11px;
+    -unity-text-align: middle-right;
+}
+
+.yl-workbench-menu .yl-workbench-menu-row:checked:enabled .unity-base-dropdown__checkmark {
+    -unity-background-image-tint-color: var(--yl-selected-text);
+}
+
+.yl-workbench-menu .yl-workbench-menu-row--dangerous .yl-workbench-menu-caption { color: var(--yl-danger); }
+
+.yl-workbench-menu .yl-workbench-menu-row--disabled {
+    opacity: 0.82;
+    background-color: var(--yl-raised);
+    transition-duration: 0ms;
+}
+
+.yl-workbench-menu .yl-workbench-menu-row--disabled .yl-workbench-menu-caption { color: var(--yl-muted); }
+
+.yl-workbench-menu .yl-workbench-menu-row--disabled .unity-base-dropdown__checkmark {
+    -unity-background-image-tint-color: var(--yl-muted);
+}
+
+.yl-workbench-menu .yl-workbench-menu-separator {
+    height: 1px;
+    min-height: 1px;
+    margin: 3px 8px;
+    padding: 0;
+    border-width: 0;
+    background-color: var(--yl-line);
+}
+
+.yl-shell .yl-empty-icon { width: 28px; height: 28px; margin: 0 0 10px; }
+.yl-shell .yl-empty-title { font-size: 14px; -unity-font-style: bold; margin: 0 0 5px; }
+.yl-shell .yl-empty-copy { color: var(--yl-muted); white-space: normal; margin: 0 0 8px; }
+
+.yl-shell .yl-form-row {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    min-width: 0;
+}
+
+.yl-shell .yl-form-heading .yl-card-title {
+    flex-grow: 1;
+    margin: 0;
+    padding: 0;
+}
+
+.yl-shell .yl-form-row > .unity-button {
+    align-self: center;
+    flex-shrink: 0;
+    height: var(--yl-control-height);
+    margin: 0;
+    margin-left: var(--yl-action-gap);
+}
+
+.yl-shell .yl-form-caption { width: var(--yl-form-label-width); margin: 0; padding: 0; }
+.yl-shell .yl-form-section { margin: 0; margin-top: var(--yl-section-gap); padding: 0; }
+
+.yl-shell .yl-form-field {
+    flex-shrink: 0;
+    min-width: 0;
+    height: var(--yl-control-height);
+    margin: 0;
+    padding: 0;
+}
+
+.yl-shell .yl-form-item { margin-top: 4px; }
+.yl-shell .yl-form-row > .yl-form-item { margin-top: 0; }
+
+.yl-shell .yl-form-row > .yl-form-field {
+    flex-basis: 0;
+    flex-grow: 1;
+    flex-shrink: 1;
+}
+
+.yl-shell .yl-form-next { margin-top: var(--yl-row-gap); }
+
+.yl-shell .yl-form-field > .unity-base-field__label {
+    width: var(--yl-form-label-width);
+    min-width: var(--yl-form-label-width);
+    flex-shrink: 0;
+    margin: 0;
+    padding: 0 8px 0 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    -unity-text-align: middle-left;
+}
+
+.yl-shell .yl-form-field > .unity-base-field__input {
+    flex-grow: 1;
+    min-width: 0;
+    height: var(--yl-control-height);
+    margin: 0;
+}
+
+.yl-shell .yl-form-hint {
+    margin: 5px 0 0;
+    margin-left: var(--yl-form-label-width);
+    padding: 0;
+}
+
+.yl-shell .yl-primary:disabled {
+    -unity-font-style: normal;
+    color: var(--yl-text);
+    background-color: var(--yl-surface);
+    border-color: var(--yl-control-line);
+}
+
+/* 按压规则优先于同一控件的悬停规则，松开后恢复控件的底色过渡。 */
+.yl-shell .unity-button:enabled:active,
+.yl-shell .unity-button.yl-is-pressed:enabled {
+    background-color: var(--yl-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-shell .yl-primary:enabled:active,
+.yl-shell .yl-primary.yl-is-pressed:enabled,
+.yl-shell .yl-help-button.yl-help-button-open:enabled:active {
+    background-color: var(--yl-accent-pressed);
+    border-color: var(--yl-accent-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-shell .yl-danger:enabled:active,
+.yl-shell .yl-danger.yl-is-pressed:enabled {
+    background-color: var(--yl-danger-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-focus-keyboard .yl-shell .yl-primary:enabled:focus,
+.yl-shell.yl-focus-keyboard .yl-primary:enabled:focus,
+.yl-focus-keyboard .yl-help-button.yl-help-button-open:enabled:focus {
+    border-color: var(--yl-focus-ring);
+}
+
+/* 原生菜单会接管指针，锚点的按压由窗口记录的实按状态决定。 */
+.yl-shell .unity-button.yl-menu-trigger:enabled:active {
+    background-color: var(--yl-surface);
+    transition-duration: 70ms;
+}
+
+.yl-shell .unity-button.yl-menu-trigger:enabled:active:hover { background-color: var(--yl-hover); }
+
+.yl-shell .unity-button.yl-menu-trigger.yl-is-pressed:enabled,
+.yl-shell .unity-button.yl-menu-trigger.yl-is-pressed:enabled:hover {
+    background-color: var(--yl-pressed);
+    transition-duration: 0ms;
+}
+
+.yl-shell .unity-button.yl-menu-trigger.yl-menu-trigger-open:enabled,
+.yl-shell .unity-button.yl-menu-trigger.yl-menu-trigger-open:enabled:active,
+.yl-shell .unity-button.yl-menu-trigger.yl-menu-trigger-open:enabled:hover,
+.yl-shell .unity-button.yl-menu-trigger.yl-menu-trigger-open.yl-is-pressed:enabled:hover,
+.yl-shell .unity-button.yl-menu-trigger.yl-menu-trigger-open:enabled:active:hover {
+    background-color: var(--yl-selected);
+    transition-duration: 0ms;
+}
+
+.yl-shell .unity-collection-view .unity-button,
+.yl-shell .unity-collection-view .unity-toggle__checkmark,
+.yl-shell .unity-collection-view .unity-base-popup-field__input,
+.yl-shell .unity-collection-view .unity-enum-field__input,
+.yl-shell .unity-collection-view .unity-object-field__selector,
+.yl-shell .unity-collection-view .unity-search-field-base__cancel-button {
+    transition-duration: 0ms;
+}
+
+.yl-reduced-motion .yl-native-tabs .unity-tab__header:checked > .unity-tab__header-underline,
+.yl-reduced-motion .yl-tab-strip .yl-tab-active > .yl-tab-underline { transition-duration: 0ms; }
+
+.yl-workbench-menu .yl-menu-search {
+    flex-grow: 0;
+    flex-shrink: 0;
+    padding: 4px 6px;
+    background-color: transparent;
+}
+
+.yl-workbench-menu #workbench-menu-empty {
+    margin: 0;
+    padding: 5px 10px;
+    color: var(--yl-muted);
+}

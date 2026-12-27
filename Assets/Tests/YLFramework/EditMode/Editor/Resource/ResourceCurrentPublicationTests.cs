@@ -21,6 +21,7 @@ using UnityEngine.ResourceManagement.ResourceProviders;
 using YLFramework.Editor.Resource;
 using YLFramework.Resource;
 using YLFramework.Testing;
+using YLFramework.Testing.Editor;
 using YLFramework.Testing.EditorFixtures;
 using YLFramework.Tests.Resource;
 
@@ -566,31 +567,24 @@ namespace YLFramework.Tests.ResourceBuild
             Assert.That(eventRow.tooltip, Is.EqualTo(detail.text));
             Assert.That(_window.DisplayedEvents, Is.SameAs(displayed), "Filtering must not alter the unfiltered event contract.");
 
-            string previous = EditorGUIUtility.systemCopyBuffer;
-            try
+            using var clipboard = new TestClipboard();
+            clipboard.Write(() => Submit(copy));
+            string copied = clipboard.ReadText();
+            Assert.That(copied == string.Join("\n", rows.Select(item => item.Text)), Is.True);
+            var feedback = root.Q<Label>("workbench-copy-feedback");
+            Assert.That(feedback.text, Is.EqualTo("已复制筛选结果"));
+            Assert.That(feedback.pickingMode, Is.EqualTo(PickingMode.Ignore));
+            Assert.That(feedback.style.position.value, Is.EqualTo(Position.Absolute));
+            foreach (var secret in secrets)
             {
-                Submit(copy);
-                string copied = EditorGUIUtility.systemCopyBuffer;
-                Assert.That(copied, Is.EqualTo(string.Join("\n", rows.Select(item => item.Text))));
-                var feedback = root.Q<Label>("workbench-copy-feedback");
-                Assert.That(feedback.text, Is.EqualTo("已复制筛选结果"));
-                Assert.That(feedback.pickingMode, Is.EqualTo(PickingMode.Ignore));
-                Assert.That(feedback.style.position.value, Is.EqualTo(Position.Absolute));
-                foreach (var secret in secrets)
+                Assert.That(copied.Contains(secret), Is.False, "事件文本包含未脱敏信息。");
+                Assert.That(detail.text, Does.Not.Contain(secret));
+                Assert.That(eventRow.tooltip, Does.Not.Contain(secret));
+                foreach (var label in list.Query<Label>().ToList())
                 {
-                    Assert.That(copied, Does.Not.Contain(secret));
-                    Assert.That(detail.text, Does.Not.Contain(secret));
-                    Assert.That(eventRow.tooltip, Does.Not.Contain(secret));
-                    foreach (var label in list.Query<Label>().ToList())
-                    {
-                        Assert.That(label.text ?? "", Does.Not.Contain(secret));
-                        Assert.That(label.tooltip ?? "", Does.Not.Contain(secret));
-                    }
+                    Assert.That(label.text ?? "", Does.Not.Contain(secret));
+                    Assert.That(label.tooltip ?? "", Does.Not.Contain(secret));
                 }
-            }
-            finally
-            {
-                EditorGUIUtility.systemCopyBuffer = previous;
             }
         }
 

@@ -1,14 +1,19 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.SceneManagement;
-using UnityEngine.UI;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Localization;
 using LocalizationGroup = YLFramework.Localization.LocalizationGroup;
+using Text = UnityEngine.UI.Text;
 
 namespace YLFramework.Tests.Localization.Samples
 {
@@ -39,6 +44,118 @@ namespace YLFramework.Tests.Localization.Samples
             foreach (var path in _preparedScenes)
                 AssetDatabase.DeleteAsset(path);
             _preparedScenes.Clear();
+        }
+
+        [UnityTest]
+        public IEnumerator FolderInputStaysAlignedWithItsPickerWhenValidationAppears()
+        {
+            var window = OpenWizard();
+            try
+            {
+                var root = window.rootVisualElement;
+                var field = root.Q<TextField>("sample-folder");
+                var picker = root.Q<Button>("sample-folder-parent");
+                var issue = root.Q<Label>("sample-folder-issue");
+                string initial = field.value;
+                foreach (string folder in new[] { initial, "Assets/../Invalid", initial })
+                {
+                    field.value = folder;
+                    window.Repaint();
+                    yield return null;
+                    Assert.That(issue.resolvedStyle.display, Is.EqualTo(folder == initial ? DisplayStyle.None : DisplayStyle.Flex));
+                    Assert.That(root.Q<Label>("sample-folder-hint").resolvedStyle.display,
+                        Is.EqualTo(folder == initial ? DisplayStyle.Flex : DisplayStyle.None));
+                    Assert.That(field.worldBound.width, Is.Positive);
+                    Assert.That(picker.worldBound.height, Is.Positive);
+                    Assert.That(field.worldBound.xMax, Is.LessThan(picker.worldBound.xMin));
+                    Assert.That(field.worldBound.center.y, Is.EqualTo(picker.worldBound.center.y).Within(1f));
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [Test]
+        public void ImportedWizardPreservesDraftAndRechecksInvalidInputsWithoutCreatingAssets()
+        {
+            var window = OpenWizard();
+            var root = window.rootVisualElement;
+            string folder = "Assets/__YLWizard_" + Guid.NewGuid().ToString("N");
+            try
+            {
+                string initial = root.Q<TextField>("sample-folder").value;
+                Assert.That(initial, Does.StartWith("Assets/YLLocalizationDemo_"));
+                Invoke(window, "CreateGUI");
+                Assert.That(root.Q<TextField>("sample-folder").value, Is.EqualTo(initial));
+                root.Q<TextField>("sample-folder").value = "Assets/../Invalid";
+                Assert.That(root.Q<Button>("sample-create").enabledSelf, Is.False);
+                root.Q<TextField>("sample-folder").value = folder;
+                root.Q<Foldout>("sample-fonts").value = true;
+                var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                Assert.That(font, Is.Not.Null);
+                root.Q<ObjectField>("sample-english").value = font;
+                Invoke(window, "CreateGUI");
+                Assert.That(root.Q<TextField>("sample-folder").value, Is.EqualTo(folder));
+                Assert.That(root.Q<Foldout>("sample-fonts").value, Is.True);
+                Assert.That(root.Q<ObjectField>("sample-english").value, Is.EqualTo(font));
+                Assert.That(root.Q<Label>("sample-font-issue").text, Does.Contain("Font"));
+                Assert.That(root.Q<Button>("sample-create").enabledSelf, Is.False);
+                root.Q<ObjectField>("sample-english").value = null;
+                Assert.That(root.Q<Button>("sample-create").enabledSelf, Is.True);
+                Assert.That(Directory.Exists(folder) || File.Exists(folder + ".meta"), Is.False);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [Test]
+        public void WizardPreviewsFolderAndProjectImpactWithoutSavingOrCreatingIt()
+        {
+            var original = SceneManager.GetActiveScene();
+            bool dirty = original.isDirty;
+            var window = OpenWizard();
+            try
+            {
+                var root = window.rootVisualElement;
+                string target = "Assets/__YLWizard_" + Guid.NewGuid().ToString("N");
+                root.Q<TextField>("sample-folder").value = target;
+                Assert.That(root.Q<Label>("sample-output")?.text, Is.EqualTo(target));
+                Assert.That(root.Q<Label>("sample-output").selection.isSelectable, Is.True);
+                Assert.That(root.Q<Label>("sample-impact")?.text, Does.Contain("Addressables").And.Contain("Localization"));
+                Assert.That(root.Q<Button>("sample-folder-parent")?.enabledInHierarchy, Is.True);
+                var choose = window.GetType().GetMethod("SetParentFolder", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.That(choose, Is.Not.Null);
+                choose.Invoke(window, new object[] { "" });
+                Assert.That(root.Q<TextField>("sample-folder").value, Is.EqualTo(target), "Cancelled selection");
+                choose.Invoke(window, new object[] { "Assets/Samples" });
+                Assert.That(root.Q<TextField>("sample-folder").value, Is.EqualTo("Assets/Samples/" + Path.GetFileName(target)));
+                Assert.That(Directory.Exists(target) || File.Exists(target + ".meta"), Is.False);
+                Assert.That(Directory.Exists(root.Q<TextField>("sample-folder").value), Is.False);
+                Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(original));
+                Assert.That(original.isDirty, Is.EqualTo(dirty));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        private static EditorWindow OpenWizard()
+        {
+            var type = Type.GetType("YLFramework.Localization.Samples.Editor.LocalizationSampleWindow, YLFramework.Localization.Sample.Editor");
+            Assert.That(type, Is.Not.Null);
+            var window = (EditorWindow)ScriptableObject.CreateInstance(type);
+            window.Show();
+            return window;
+        }
+
+        private static void Invoke(EditorWindow window, string method)
+        {
+            window.GetType().GetMethod(method, BindingFlags.NonPublic | BindingFlags.Instance).Invoke(window, null);
         }
 
         [Test]
@@ -210,6 +327,22 @@ namespace YLFramework.Tests.Localization.Samples
             var output = scope + "/Generated";
             try
             {
+                var window = OpenWizard();
+                try
+                {
+                    var root = window.rootVisualElement;
+                    root.Q<TextField>("sample-folder").value = output;
+                    Invoke(window, "ConfirmCreation");
+                    Assert.That(root.Q<Label>("form-error-text").text, Does.Contain(path).And.Contain(output));
+                    Assert.That(root.Q<TextField>("sample-folder").value, Is.EqualTo(output));
+                    Assert.That(Directory.Exists(output) || File.Exists(output + ".meta"), Is.False);
+                    root.Q<TextField>("sample-folder").value = output + "Retry";
+                    Assert.That(root.Q<Label>("form-error-text").text, Is.Null.Or.Empty);
+                }
+                finally
+                {
+                    window.Close();
+                }
                 var error = Assert.Throws<System.Reflection.TargetInvocationException>(() => type.GetMethod("Create").Invoke(null, new object[] { output, null, null }));
                 Assert.That(error.InnerException.Message, Does.Contain(path));
                 Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));

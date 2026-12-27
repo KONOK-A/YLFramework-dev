@@ -5,6 +5,7 @@ using UnityEngine;
 using YLFramework.Foundation;
 using YLFramework.Attributes;
 using YLFramework.Equipment;
+using YLFramework.Editor.Domain;
 namespace YLFramework.Editor.Equipment
 {
     /// <summary>为 Script 模式选择普通装备类，维护类型全名、脚本 GUID 并展示绑定诊断。</summary>
@@ -59,8 +60,7 @@ namespace YLFramework.Editor.Equipment
         private static void ShowMenu(Rect rect, EquipmentConfigData data, Type currentType)
         {
             var menu = new GenericMenu();
-            var types = TypeCache.GetTypesDerivedFrom<IEquipment>().Where(ScriptBindController.IsEquipmentType)
-                .OrderBy(type => type.FullName, StringComparer.Ordinal).ToArray();
+            var types = Candidates();
             foreach (var type in types)
             {
                 var selected = type;
@@ -73,12 +73,18 @@ namespace YLFramework.Editor.Equipment
             menu.DropDown(rect);
         }
 
-        private static void BindType(EquipmentConfigData data, Type type)
+        internal static Type[] Candidates() =>
+            TypeCache.GetTypesDerivedFrom<IEquipment>().Where(ScriptBindController.IsEquipmentType)
+                .OrderBy(type => type.FullName, StringComparer.Ordinal).ToArray();
+
+        internal static bool BindType(EquipmentConfigData data, Type type)
         {
             // 菜单回调可能在绘制结束后执行，按原对象重建序列化上下文。
-            if (!data || data.equipmentType != EquipmentType.Script || EditorApplication.isPlayingOrWillChangePlaymode)
+            if (!DomainRootInspectorGUI.CanEdit(data) || data.equipmentType != EquipmentType.Script ||
+                EditorApplication.isPlayingOrWillChangePlaymode ||
+                !ScriptBindController.IsEquipmentType(type))
             {
-                return;
+                return false;
             }
 
             using var serialized = new SerializedObject(data);
@@ -86,7 +92,12 @@ namespace YLFramework.Editor.Equipment
             using var guid = serialized.FindProperty(nameof(EquipmentConfigData.equipmentClassGuid));
             name.stringValue = type.FullName;
             guid.stringValue = ScriptBindController.GetScriptGuid(type);
-            serialized.ApplyModifiedProperties();
+            if (!serialized.ApplyModifiedProperties())
+            {
+                return false;
+            }
+            EquipmentConfigDataInspector.SaveEditedEntry(data);
+            return true;
         }
     }
 }

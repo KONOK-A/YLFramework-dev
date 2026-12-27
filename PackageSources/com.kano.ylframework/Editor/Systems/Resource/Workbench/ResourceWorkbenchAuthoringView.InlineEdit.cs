@@ -4,6 +4,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchFocus;
 
 namespace YLFramework.Editor.Resource
@@ -167,7 +168,7 @@ namespace YLFramework.Editor.Resource
             detail.Group = Button("", "yl-group-badge", () => ShowGroupDetails(detail.Row.Group.Asset));
             detail.Group.name = "workbench-detail-group";
             detail.Group.tooltip = "返回分组设置";
-            ResourceWorkbenchInteraction.ShowClippedText(detail.Group, detail.Group);
+            YLEditorInteraction.ShowClippedText(detail.Group, detail.Group);
             headingCopy.Add(detail.Heading);
             headingCopy.Add(detail.Group);
             heading.Add(headingCopy);
@@ -451,7 +452,7 @@ namespace YLFramework.Editor.Resource
             }
             var row = detail.Row;
             bool isSelected = row.Labels.Contains(name, StringComparer.Ordinal);
-            bool shouldRestoreChipFocus = ResourceWorkbenchInteraction.IsKeyboard(Root) &&
+            bool shouldRestoreChipFocus = YLEditorInteraction.IsKeyboard(Root) &&
                 IsInside(chip, Root.focusController?.focusedElement as VisualElement);
             if (ApplyInline(row, new ResourceEntryEdits.Edit
             {

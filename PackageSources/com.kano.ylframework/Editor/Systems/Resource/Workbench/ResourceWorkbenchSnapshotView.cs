@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using UnityEditor;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Resource;
 
 namespace YLFramework.Editor.Resource
@@ -95,6 +96,7 @@ namespace YLFramework.Editor.Resource
             _state = state;
             _filter = state.Filter.Trim();
             _scroll = Styled(new ScrollView { name = "workbench-snapshot" }, "yl-page-scroll");
+            _scroll.AddToClassList(YLEditorFeedback.Scope);
             _scroll.contentContainer.AddToClassList("yl-page-content");
             Root = _scroll;
             var body = Styled(new VisualElement(), "yl-page-body");
@@ -146,8 +148,8 @@ namespace YLFramework.Editor.Resource
             var search = Styled(new VisualElement(), "yl-page-actions");
             search.AddToClassList("yl-snapshot-search-controls");
             _details.Add(search);
-            var filter = ResourceWorkbenchDiagnosticsView.AddSearch(search, "workbench-snapshot-filter", "yl-snapshot-search",
-                "搜索持有者、作用域、资源键或错误详情", state.Filter);
+            var filter = YLEditorSearch.Add(search, "workbench-snapshot-filter", "搜索持有者、作用域、资源键或错误详情", state.Filter,
+                "yl-snapshot-search");
             filter.RegisterValueChangedCallback(HandleFilterChange);
             _locate = AddButton(search, "workbench-snapshot-locate", "定位首个匹配",
                 () => LocateSection(_firstMatch), "yl-secondary");
@@ -270,7 +272,7 @@ namespace YLFramework.Editor.Resource
 
             var trigger = offset > 0 ? _historyOlder : _historyNewer;
             var other = offset > 0 ? _historyNewer : _historyOlder;
-            bool hadKeyboardFocus = ResourceWorkbenchInteraction.IsKeyboard(trigger) &&
+            bool hadKeyboardFocus = YLEditorInteraction.IsKeyboard(trigger) &&
                 trigger.focusController?.focusedElement == trigger;
             _state.HistoryPage = next;
             RefreshHistory();
@@ -555,7 +557,7 @@ namespace YLFramework.Editor.Resource
 
         private void FadeLocation()
         {
-            if (ResourceWorkbenchInteraction.IsReduced(Root))
+            if (YLEditorInteraction.IsReduced(Root))
             {
                 ClearLocationHighlight();
                 return;

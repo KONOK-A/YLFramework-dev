@@ -8,6 +8,7 @@ using UnityEditor.AddressableAssets.Build.DataBuilders;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Resource
 {
@@ -190,7 +191,7 @@ namespace YLFramework.Editor.Resource
                 Button = new Button(OpenMenu) { name = "resource-play-mode", userData = this, enableRichText = false };
                 Button.AddToClassList("resource-state-chip");
                 Button.displayTooltipWhenElided = false;
-                ResourceWorkbenchMenu.BindTrigger(Button);
+                YLEditorMenu.BindTrigger(Button);
                 Button.RegisterCallback<AttachToPanelEvent>(OnAttach);
                 Button.RegisterCallback<DetachFromPanelEvent>(OnDetach);
                 _availability = Button.schedule.Execute(RefreshAvailability).Every(300);
@@ -305,7 +306,7 @@ namespace YLFramework.Editor.Resource
                 }
 
                 Refresh();
-                var menu = new ResourceWorkbenchMenu();
+                var menu = new YLEditorMenu();
                 if (!_displayIndex.HasValue && !_isSaveUnconfirmed)
                 {
                     menu.Add("读取当前选项…", () => ReadOfficial(settings));

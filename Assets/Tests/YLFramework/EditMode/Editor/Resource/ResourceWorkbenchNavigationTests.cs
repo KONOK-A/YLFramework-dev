@@ -13,6 +13,7 @@ using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 
 namespace YLFramework.Tests.Resource
@@ -20,6 +21,46 @@ namespace YLFramework.Tests.Resource
     [Category("YL.Resource.Addressables")]
     public sealed class ResourceWorkbenchNavigationTests
     {
+        [UnityTest]
+        public IEnumerator SelectedLabelShowsThePressedColorWhileThePointerStillHovers()
+        {
+            var window = OpenWindow();
+            try
+            {
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-shell")?.worldBound.height > 200, "工作台进入布局");
+                var shell = root.Q("workbench-shell");
+                int calls = 0;
+                var chip = ResourceWorkbenchAuthoringView.Button("标签", "yl-entry-label-chip", () => calls++);
+                chip.AddToClassList("yl-entry-label-chip--selected");
+                chip.style.position = Position.Absolute;
+                chip.style.left = 100;
+                chip.style.top = 100;
+                shell.Add(chip);
+                yield return WaitFor(() => chip.worldBound.height > 0, "标签进入布局");
+                var point = chip.worldBound.center;
+                var away = point + Vector2.down * 80;
+                Assert.That(chip.panel.Pick(point), Is.SameAs(chip));
+                bool dark = root.ClassListContains("yl-dark");
+                string pressed = dark ? "3D4654" : "DFE5EC";
+                string hover = dark ? "39567F" : "C5E6FF";
+                string ColorCode() => ColorUtility.ToHtmlStringRGB(chip.resolvedStyle.backgroundColor);
+
+                window.SendEvent(new Event { type = EventType.MouseMove, mousePosition = point });
+                yield return WaitFor(() => ColorCode() == hover, "已选标签悬停", ColorCode);
+                window.SendEvent(new Event { type = EventType.MouseDown, mousePosition = point, button = 0 });
+                yield return WaitFor(() => ColorCode() == pressed, "按下必须覆盖悬停", ColorCode);
+                window.SendEvent(new Event { type = EventType.MouseDrag, mousePosition = away, button = 0 });
+                window.SendEvent(new Event { type = EventType.MouseUp, mousePosition = away, button = 0 });
+                yield return WaitFor(() => ColorCode() != pressed, "移出后释放按压");
+                Assert.That(calls, Is.Zero);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
         [UnityTest]
         public IEnumerator TabsKeepSelectionSeparateFromKeyboardFocusAndIgnoreSecondaryClicks()
         {
@@ -94,6 +135,14 @@ namespace YLFramework.Tests.Resource
 #endif
                 SendPointer(authoring, EventType.MouseUp);
                 Assert.That(authoring.ClassListContains("yl-is-pressed"), Is.False);
+                Assert.That(IsActive(root, "authoring"), Is.True);
+
+                SendPointer(authoring, EventType.MouseDown);
+                Assert.That(authoring.ClassListContains("yl-is-pressed"), Is.True);
+                SendKey(authoring, KeyCode.Escape);
+                Assert.That(authoring.ClassListContains("yl-is-pressed"), Is.False);
+                Assert.That(root.ClassListContains("yl-focus-keyboard"), Is.True);
+                SendPointer(authoring, EventType.MouseUp);
                 Assert.That(IsActive(root, "authoring"), Is.True);
 
                 var field = new TextField();
@@ -307,7 +356,7 @@ namespace YLFramework.Tests.Resource
                 bool hadFocusWhenInvoked = false;
                 anchor.clicked += () =>
                 {
-                    var menu = new ResourceWorkbenchMenu();
+                    var menu = new YLEditorMenu();
                     menu.Add("Current", null, "Unavailable", isChecked: true);
                     menu.AddSeparator();
                     menu.Add("Remove", () =>
@@ -318,7 +367,7 @@ namespace YLFramework.Tests.Resource
                     menu.Add("Other", null, "Unavailable");
                     menu.Open(anchor);
                 };
-                ResourceWorkbenchMenu.BindTrigger(anchor);
+                YLEditorMenu.BindTrigger(anchor);
                 root.Insert(0, anchor);
                 yield return WaitFor(() => anchor.layout.width > 0, "menu anchor layout");
 
@@ -407,6 +456,95 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator MenuCommandFollowsItsOwnerWhenTheTriggerIsReplaced()
+        {
+            var window = OpenWindow();
+            try
+            {
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-shell")?.layout.height > 200, "shell layout");
+                var owner = new VisualElement();
+                var shell = root.Q("workbench-shell");
+                shell.Add(owner);
+                int commands = 0;
+                foreach (var change in new[] { "replaced", "reattached", "disabled" })
+                {
+                    var anchor = new Button { text = "选项" };
+                    anchor.style.position = Position.Absolute;
+                    anchor.style.top = 16;
+                    shell.Add(anchor);
+                    yield return WaitFor(() => anchor.worldBound.width > 0, "button layout");
+                    var menu = new YLEditorMenu();
+                    menu.Add("编辑", () => commands++);
+                    menu.Open(anchor, anchor.worldBound.center, actionOwner: owner);
+                    var row = FindPopup(root).Q(className: "yl-workbench-menu-row");
+                    yield return WaitFor(() => CanPickMenuRow(row), "menu ready");
+                    SendMenuPointer(window, row, EventType.MouseDown);
+                    SendMenuPointer(window, row, EventType.MouseUp);
+                    Assert.That(FindPopup(root), Is.Null);
+                    anchor.RemoveFromHierarchy();
+                    if (change == "reattached")
+                    {
+                        owner.RemoveFromHierarchy();
+                        shell.Add(owner);
+                    }
+                    else if (change == "disabled")
+                    {
+                        owner.SetEnabled(false);
+                    }
+                    bool nextUpdate = false;
+                    shell.schedule.Execute(() => nextUpdate = true);
+                    yield return WaitFor(() => nextUpdate, "pending command dispatched");
+                    yield return null;
+                    Assert.That(commands, Is.EqualTo(1), change);
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ThrowingMenuCommandIsNotDispatchedAgain()
+        {
+            var window = OpenWindow();
+            try
+            {
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q("workbench-shell")?.layout.height > 200, "shell layout");
+                var shell = root.Q("workbench-shell");
+                int calls = 0;
+                var menu = new YLEditorMenu();
+                menu.Add("执行", () =>
+                {
+                    calls++;
+                    if (calls == 1)
+                    {
+                        throw new InvalidOperationException("menu-command-failed-after-write");
+                    }
+                });
+                menu.Open(shell, shell.worldBound.center);
+                var row = FindPopup(root).Q(className: "yl-workbench-menu-row");
+                yield return WaitFor(() => CanPickMenuRow(row), "menu ready");
+                LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex(
+                    "InvalidOperationException: menu-command-failed-after-write"));
+                SendMenuPointer(window, row, EventType.MouseDown);
+                SendMenuPointer(window, row, EventType.MouseUp);
+                yield return WaitFor(() => calls > 0, "first command dispatched");
+                bool nextUpdate = false;
+                shell.schedule.Execute(() => nextUpdate = true);
+                yield return WaitFor(() => nextUpdate, "a later scheduler update");
+                Assert.That(calls, Is.EqualTo(1));
+                Assert.That(FindPopup(root), Is.Null);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
         public IEnumerator PointerMenuUsesTheAvailableSideAndScrollsOnlyWhenNeitherSideFits()
         {
             var window = OpenWindow();
@@ -428,7 +566,7 @@ namespace YLFramework.Tests.Resource
                     {
                         return;
                     }
-                    var menu = new ResourceWorkbenchMenu();
+                    var menu = new YLEditorMenu();
                     for (int i = 0; i < 8; i++)
                     {
                         if (i is 4 or 7)
@@ -544,6 +682,22 @@ namespace YLFramework.Tests.Resource
                 Assert.That(anchor.ClassListContains("yl-context-anchor-open"), Is.False);
                 Assert.That(anchor.hierarchy.childCount, Is.EqualTo(anchorChildren));
                 Assert.That(root.hierarchy.childCount, Is.EqualTo(scopeChildren - 1));
+
+                // 从行菜单切换整页时，宿主可能早于代理目标的延迟清理被清空。
+                var page = new VisualElement();
+                YLEditorInteraction.BindWindow(page);
+                root.Insert(0, page);
+                page.Add(anchor);
+                yield return WaitFor(() => anchor.worldBound.width > 0, "rebuilt page anchor");
+                OpenContextMenu(anchor);
+                yield return WaitFor(() => FindPopup(root)?.Q<ScrollView>().contentContainer is { } content &&
+                    HasFocus(content), "page menu focus");
+                SendKey(FindPopup(root).Q<ScrollView>().contentContainer, KeyCode.Escape);
+                page.Clear();
+                yield return null;
+                Assert.That(page.hierarchy.childCount, Is.Zero);
+                Assert.That(anchor.panel, Is.Null);
+                Assert.That(FindPopup(root), Is.Null);
             }
             finally
             {
@@ -656,7 +810,7 @@ namespace YLFramework.Tests.Resource
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static WeakReference OpenContextMenu(VisualElement anchor)
         {
-            var menu = new ResourceWorkbenchMenu();
+            var menu = new YLEditorMenu();
             menu.Add("Test command", () => { });
             var bounds = anchor.worldBound;
             menu.Open(anchor, new Vector2(bounds.xMin, bounds.yMax));
@@ -699,7 +853,7 @@ namespace YLFramework.Tests.Resource
                 };
                 table.style.height = 90;
                 table.style.flexShrink = 0;
-                ResourceWorkbenchInteraction.BindCollection(table);
+                YLEditorInteraction.BindCollection(table);
                 shell.Insert(0, table);
                 var outside = root.Q<Button>("workbench-validate");
                 var input = table.Q<ScrollView>().contentContainer;
@@ -768,8 +922,8 @@ namespace YLFramework.Tests.Resource
                 host.style.width = 480;
                 host.style.top = 50;
                 root.Q("workbench-shell").Add(host);
-                var field = new ResourceWorkbenchMenu.SelectField<string>("新条目地址",
-                    new[] { "完整资产路径", "文件名" }.ToList(), "完整资产路径", name => name);
+                var choices = new[] { "完整资产路径", "文件名" }.ToList();
+                var field = new YLEditorMenu.SelectField<string>("新条目地址", choices, choices[0], name => name);
                 host.Add(field);
                 var box = field.Q(className: "yl-select-box");
                 yield return WaitFor(() => box.worldBound.width > 216, "input layout");
@@ -807,6 +961,14 @@ namespace YLFramework.Tests.Resource
                     }
                     yield return WaitFor(() => popup.layout.height > 40 && HasFocusWithin(popup), "menu layout");
                     yield return null;
+                    if (!flip)
+                    {
+                        // 父容器重排不改变输入框局部布局，仍须跟随它的面板坐标。
+                        float previous = popup.worldBound.yMin;
+                        host.style.top = 90;
+                        yield return WaitFor(() => popup.worldBound.yMin > previous + 35f &&
+                            Mathf.Abs(popup.worldBound.yMin - box.worldBound.yMax) <= 1f, "move menu with its host");
+                    }
                     string geometry = $"flip={flip}, box={box.worldBound}, popup={popup.worldBound}, " +
                         $"overlay={popup.parent.worldBound}, panel={root.panel.visualTree.worldBound}";
                     Assert.That(popup.worldBound.width, Is.EqualTo(box.worldBound.width).Within(1), geometry);
@@ -836,6 +998,18 @@ namespace YLFramework.Tests.Resource
                     Assert.That(field.value, Is.EqualTo(field.Choices[next]));
                     Assert.That(FindPopup(root), Is.Null);
                 }
+
+                // 列表重排后旧行的值仍然存在，不能按旧位置提交到新列表。
+                SendKey(field, KeyCode.Return, '\n');
+                var staleMenu = FindPopup(root);
+                yield return WaitFor(() => staleMenu.layout.height > 40 && HasFocusWithin(staleMenu), "old choices");
+                var oldRow = staleMenu.Query(className: "yl-workbench-menu-row").ToList()[1];
+                int previousChanges = changes;
+                choices.Reverse();
+                ResourceWorkbenchViewTests.SendPointerClick(oldRow, 0);
+                yield return WaitFor(() => FindPopup(root) == null && HasFocus(field), "dismiss changed choices");
+                Assert.That(field.value, Is.EqualTo("完整资产路径"));
+                Assert.That(changes, Is.EqualTo(previousChanges));
             }
             finally
             {
@@ -943,7 +1117,7 @@ namespace YLFramework.Tests.Resource
         private static IEnumerator VerifyTargetGroupSearch(VisualElement root, string initialName, string chosenName)
         {
             ResourceWorkbenchViewTests.SendPointerClick(root.Q<Button>("workbench-add-assets"), 0);
-            var field = root.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group");
+            var field = root.Q<YLEditorMenu.SelectField<string>>("workbench-edit-target-group");
             yield return WaitFor(() => field.layout.width > 0, "add target field");
             field.Focus();
             SendKey(field, KeyCode.Return, '\n');
@@ -998,8 +1172,7 @@ namespace YLFramework.Tests.Resource
                 var names = Enumerable.Range(1, 7).Select(index => "Panel_" + index).ToList();
                 names.Insert(0, "请选择目标分组");
                 names.Add("UI_Shared");
-                var field = new ResourceWorkbenchMenu.SelectField<string>("目标分组", names, "Panel_1",
-                    name => name, searchGroups: true);
+                var field = ResourceWorkbenchMenu.CreateGroupField("目标分组", names, "Panel_1");
                 field.style.position = Position.Absolute;
                 field.style.left = 12;
                 field.style.top = 48;
@@ -1057,7 +1230,7 @@ namespace YLFramework.Tests.Resource
                 var root = window.rootVisualElement;
                 yield return WaitFor(() => root.Q("workbench-shell")?.layout.height > 200, "shell layout");
                 var groups = Enumerable.Range(1, 100).Select(index => $"分组 {index}").ToList();
-                var field = new ResourceWorkbenchMenu.SelectField<string>("目标分组", groups, groups[0], name => name);
+                var field = new YLEditorMenu.SelectField<string>("目标分组", groups, groups[0], name => name);
                 field.style.position = Position.Absolute;
                 field.style.left = 12;
                 field.style.top = 48;

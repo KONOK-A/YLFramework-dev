@@ -7,9 +7,12 @@ using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.Playables;
 using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Buff;
 using YLFramework.Mission;
 using YLFramework.Skill;
@@ -36,6 +39,108 @@ namespace YLFramework.Tests.Extensions.Domain
             AssetDatabase.CreateFolder("Assets", System.IO.Path.GetFileName(_folder));
         }
         [TearDown] public void Cleanup() => DomainTestAssets.DeleteFolder(_folder, _absentParents);
+
+        [UnityTest]
+        public IEnumerator DerivedSkillWindowCanOwnInputBeforeOptingIntoTheDefaultSplit()
+        {
+            var previous = EditorWindow.focusedWindow;
+            var table = ScriptableObject.CreateInstance<SkillsConfig>();
+            var window = ScriptableObject.CreateInstance<CustomSkillWindow>();
+            try
+            {
+                window.SetCurrentConfigs(table);
+                window.ShowUtility();
+                window.position = new Rect(64, 80, 900, 510);
+                window.Focus();
+                for (int frame = 0; frame < 60 && !window.HasDrawn; frame++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                Assert.That(window.HasDrawn, Is.True);
+                var root = window.rootVisualElement;
+                var point = root.LocalToWorld(CustomSkillWindow.Target.center);
+                foreach (var type in new[] { EventType.MouseDown, EventType.MouseUp })
+                {
+                    window.SendEvent(new Event { type = type, mousePosition = point, button = 0, clickCount = 1 });
+                }
+                Assert.That(window.Clicks, Is.EqualTo(1));
+                window.SetCurrentConfigs(null);
+                yield return null;
+                window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.K });
+                Assert.That(window.Keys, Is.EqualTo(1));
+                Assert.That(root.Q("gameplay-toolbar"), Is.Null);
+
+                window.SetCurrentConfigs(table);
+                Assert.That(root.Q("gameplay-toolbar"), Is.Null);
+                window.HorizontalSplitPercent = 0.4f;
+                window.UseDefaultLayout = true;
+                for (int frame = 0; frame < 60 && Mathf.Abs(window.Left.width - 360) > 1; frame++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                Assert.That(window.Left.width, Is.EqualTo(360).Within(1));
+                Assert.That(window.Right.xMin, Is.GreaterThanOrEqualTo(window.Left.xMax));
+                Assert.That(window.Right.width, Is.GreaterThan(500));
+                Assert.That(root.Q("gameplay-search").visible, Is.True);
+                Assert.That(root.Q("gameplay-details"), Is.Not.Null);
+            }
+            finally
+            {
+                window.Close();
+                UnityEngine.Object.DestroyImmediate(table);
+                if (previous)
+                {
+                    previous.Focus();
+                }
+            }
+        }
+
+        private sealed class CustomSkillWindow : YLFramework.Editor.Skill.ConfigsWindow
+        {
+            internal static readonly Rect Target = new Rect(610, 120, 180, 32);
+            internal bool HasDrawn;
+            internal bool UseDefaultLayout;
+            internal int Clicks;
+            internal int Keys;
+            internal Rect Left;
+            internal Rect Right;
+
+            protected override void OnGUI()
+            {
+                if (UseDefaultLayout)
+                {
+                    base.OnGUI();
+                    return;
+                }
+                if (Event.current.type == EventType.Repaint)
+                {
+                    HasDrawn = true;
+                }
+                if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.K)
+                {
+                    Keys++;
+                    Event.current.Use();
+                }
+                if (GUI.Button(Target, "自绘整窗"))
+                {
+                    Clicks++;
+                }
+            }
+
+            protected override void DrawGuiLeft(Rect rect)
+            {
+                Left = rect;
+                base.DrawGuiLeft(rect);
+            }
+
+            protected override void DrawGuiRight(Rect rect)
+            {
+                Right = rect;
+                base.DrawGuiRight(rect);
+            }
+        }
 
         [TestCase("Skill")]
         [TestCase("Buff")]
@@ -773,7 +878,7 @@ namespace YLFramework.Tests.Extensions.Domain
                 Assert.That(Values()[0], Is.SameAs(first));
                 Undo.PerformRedo();
                 Assert.That((int)id.GetValue(Values()[0]), Is.EqualTo(copiedId));
-                treeType.GetMethod("Delete" + module, BindingFlags.NonPublic | BindingFlags.Instance).Invoke(tree, new object[] { (int)id.GetValue(first) });
+                DomainTestAssets.ConfirmEntryRemoval(tree, first);
                 Assert.That(Values().Count, Is.EqualTo(1));
                 var copy = (ScriptableObject)Values()[0];
                 EditorUtility.SetDirty(copy);
@@ -819,6 +924,74 @@ namespace YLFramework.Tests.Extensions.Domain
             Assert.That(EditorJsonUtility.ToJson(root), Does.Not.Contain("excel_path"));
         }
 
+        private sealed class MissionPickerHost : EditorWindow
+        {
+        }
+
+        [UnityTest]
+        public IEnumerator MissionPickerSkipsAmbiguousAndInvalidParametersWithoutLosingSearchResults()
+        {
+            var host = ScriptableObject.CreateInstance<MissionPickerHost>();
+            var table = ScriptableObject.CreateInstance<MissionsConfig>();
+            var mission = ScriptableObject.CreateInstance<MissionConfigData>();
+            mission.parent = table;
+            table.missions.Add(mission);
+            table.parameters.Add(new MissionParameter { name = "速度", type = MissionParamType.Float });
+            table.parameters.Add(new MissionParameter { name = "速度", type = MissionParamType.Int });
+            table.parameters.Add(new MissionParameter { name = "方向", type = MissionParamType.Int });
+            table.parameters.Add(new MissionParameter { name = "失效", type = (MissionParamType)999 });
+            table.parameters.Add(new MissionParameter { name = "完成", type = MissionParamType.Bool });
+            var picker = new SelectParamPopWindow(240, table, mission) { MayApply = () => true };
+            try
+            {
+                host.ShowUtility();
+                host.position = new Rect(64, 80, 240, 240);
+                host.Focus();
+                var root = host.rootVisualElement;
+                picker.BuildContent(root);
+                var list = root.Q<ListView>("parameter-picker-list");
+                var search = root.Q<ToolbarSearchField>("parameter-picker-search");
+                for (int i = 0; i < 60 && !(list.GetRootElementForIndex(4)?.worldBound.height > 0); i++)
+                {
+                    yield return null;
+                }
+                Assert.That(list.GetRootElementForIndex(4)?.worldBound.height, Is.GreaterThan(0));
+                Assert.That(list.selectedIndex, Is.EqualTo(2));
+                search.Focus();
+                Press(KeyCode.DownArrow);
+                Assert.That(list.selectedIndex, Is.EqualTo(2));
+                Press(KeyCode.DownArrow);
+                Assert.That(list.selectedIndex, Is.EqualTo(4));
+                Press(KeyCode.UpArrow);
+                Assert.That(list.selectedIndex, Is.EqualTo(2));
+
+                search.value = "Float";
+                Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+                Assert.That(list.selectedIndex, Is.EqualTo(-1));
+                Press(KeyCode.Return);
+                Assert.That(mission.conditions, Is.Empty);
+                search.value = "";
+                Assert.That(list.selectedIndex, Is.EqualTo(2));
+                Press(KeyCode.KeypadEnter);
+                Assert.That(mission.conditions.Single().paramName, Is.EqualTo("方向"));
+                Assert.That(mission.conditions[0].compareType, Is.EqualTo(CompareType.Greater));
+            }
+            finally
+            {
+                picker.OnClose();
+                host.Close();
+                Undo.ClearUndo(mission);
+                UnityEngine.Object.DestroyImmediate(mission);
+                UnityEngine.Object.DestroyImmediate(table);
+            }
+
+            void Press(KeyCode key)
+            {
+                host.SendEvent(new Event { type = EventType.KeyDown, keyCode = key });
+                host.SendEvent(new Event { type = EventType.KeyUp, keyCode = key });
+            }
+        }
+
         [Test]
         public void MissionParameterRenameUpdatesOnlyItsConditionsAndCanUndo()
         {
@@ -850,6 +1023,36 @@ namespace YLFramework.Tests.Extensions.Domain
 
     internal static class DomainTestAssets
     {
+        internal static void ConfirmEntryRemoval(object tree, object target)
+        {
+            int prompts = 0;
+            bool Confirm(string title, string message, string accept, string cancel)
+            {
+                prompts++;
+                Assert.That(message, Does.Contain("删除文件无法撤销"));
+                Assert.That(accept, Is.EqualTo("删除"));
+                Assert.That(cancel, Is.EqualTo("取消"));
+                return true;
+            }
+
+            switch (tree, target)
+            {
+                case (SkillListTree skills, SkillConfigData skill):
+                    skills.ConfirmDelete(new[] { skill }, Confirm);
+                    break;
+                case (BuffListTree buffs, BuffConfigData buff):
+                    buffs.ConfirmDelete(new[] { buff }, Confirm);
+                    break;
+                case (MissionListTree missions, MissionConfigData mission):
+                    missions.ConfirmDelete(new[] { mission }, Confirm);
+                    break;
+                default:
+                    Assert.Fail("测试传入的树与条目类型不匹配。");
+                    break;
+            }
+            Assert.That(prompts, Is.EqualTo(1));
+        }
+
         internal static string[] CaptureAbsentParents() => new[]
         {
             "Assets/YLFrameworkData/Skill/Skills", "Assets/YLFrameworkData/Buff/Buffs", "Assets/YLFrameworkData/Skill",

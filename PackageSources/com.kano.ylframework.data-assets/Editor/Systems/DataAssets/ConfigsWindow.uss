@@ -1,0 +1,161 @@
+.yl-shell #data-window,
+.yl-shell #data-entries,
+.yl-shell #data-settings,
+.yl-shell #data-details {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+#data-window .yl-topbar .unity-button {
+    align-self: center;
+    min-height: var(--yl-control-height);
+    margin: 0 0 0 6px;
+    padding: 0 9px;
+    flex-shrink: 0;
+}
+#data-window #data-table,
+#data-window #data-title,
+#data-window #data-count,
+#data-window #data-row-name,
+#data-window #data-sort-name,
+#data-window .yl-search-wrapper {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+}
+#data-window #data-table,
+#data-window #data-title,
+#data-window #data-row-name,
+#data-window #data-count {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    -unity-text-align: middle-left;
+}
+#data-window .yl-tab-strip,
+#data-window .data-header,
+#data-window .data-footer {
+    background-color: var(--yl-surface);
+    border-color: var(--yl-line);
+    border-bottom-width: 1px;
+}
+#data-window .data-header,
+#data-window .data-tools,
+#data-window .data-row,
+#data-window .data-footer,
+#data-window .data-heading,
+#data-window .data-actions {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+}
+#data-window .data-row { padding-left: 6px; }
+#data-window .data-tools {
+    height: 42px;
+    padding: 0 8px;
+    background-color: var(--yl-panel);
+}
+#data-window #data-create {
+    align-self: center;
+    margin: 0 0 0 6px;
+    min-height: var(--yl-control-height);
+    flex-shrink: 0;
+}
+#data-window #data-table { max-width: 260px; }
+
+#data-window #data-create-issue {
+    white-space: normal;
+    margin: 0 8px 6px;
+}
+#data-window .data-header {
+    height: 28px;
+    padding-left: 9px;
+    border-top-width: 1px;
+}
+#data-window .data-header .unity-button {
+    height: 28px;
+    border-width: 0;
+    border-radius: 0;
+    margin: 0;
+    padding: 0;
+    background-color: transparent;
+    color: var(--yl-muted);
+    -unity-text-align: middle-left;
+}
+#data-window .data-header .unity-button:enabled:hover { background-color: var(--yl-hover); }
+#data-window .data-header .unity-label {
+    width: 36px;
+    margin: 0;
+    color: var(--yl-muted);
+    -unity-text-align: middle-center;
+}
+#data-window .data-row .data-row-icon {
+    width: 22px;
+    height: 22px;
+    margin: 0 7px;
+    padding: 0;
+    color: var(--yl-muted);
+    -unity-text-align: middle-center;
+}
+#data-window .data-row .data-row-icon.unity-label {
+    opacity: 0.55;
+    font-size: 11px;
+}
+#data-window #data-row-id,
+#data-window #data-row-name { padding: 0; }
+#data-window #data-row-id {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    -unity-text-overflow-position: middle;
+}
+#data-window #data-row-id,
+#data-window #data-sort-id {
+    width: 65px;
+    margin: 0;
+    white-space: nowrap;
+}
+#data-window #data-row-name { margin: 0 6px 0 0; }
+#data-window .data-empty {
+    flex-grow: 1;
+    align-items: center;
+    justify-content: center;
+    min-height: 76px;
+}
+#data-window .data-empty .unity-label { margin-bottom: 8px; color: var(--yl-muted); }
+#data-window .data-scroll-content {
+    padding: 10px;
+}
+#data-window .data-heading {
+    margin-bottom: 8px;
+    min-height: 28px;
+}
+#data-window .data-heading #data-title { margin: 0; font-size: 15px; }
+#data-window #data-identity { flex-shrink: 0; margin: 0 2px; }
+#data-window #data-id > .unity-base-field__input { max-width: 112px; }
+#data-window #data-details .yl-card > .unity-foldout > .unity-foldout__toggle .unity-foldout__text {
+    -unity-font-style: bold;
+}
+#data-window #data-locate-entry {
+    height: var(--yl-control-height);
+    flex-shrink: 0;
+    margin: 0 0 0 6px;
+    padding: 0 8px;
+}
+#data-window .yl-card .unity-base-field { margin: 3px 0; }
+#data-window .yl-card .unity-base-field__label { width: 122px; min-width: 122px; }
+#data-window .data-description .unity-base-text-field__input { min-height: 48px; white-space: normal; }
+#data-window #data-preview {
+    height: 44px;
+    width: 44px;
+    -unity-background-scale-mode: scale-to-fit;
+    align-self: flex-end;
+}
+#data-window #data-more { align-self: flex-end; }
+#data-window .data-actions { justify-content: flex-end; margin-bottom: 6px; }
+#data-window .data-footer {
+    height: 32px;
+    border-bottom-width: 0;
+    border-top-width: 1px;
+    padding: 0 8px;
+}
+#data-window #data-issues { align-self: center; margin-left: 8px; }

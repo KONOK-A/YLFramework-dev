@@ -65,10 +65,10 @@ Runtime / Editor 主体的 `autoReferenced` 为 true；具体程序集依赖见[
 打开：菜单 YLFramework/帮助 → HelpWindow.Open() → 在模块下拉中选择模块
 定位：所属界面调用 HelpWindow.Open(id) → SelectModule → LoadModule
 构建：registration.Create()（调用工厂）→ HelpApiIndex.Build（反射 + XML + Documentation 覆盖合并）
-交互：OnGUI → 页签/模块下拉/搜索/返回；注册表变更时检查当前注册项，替换后重建内容
+交互：CreateGUI 初始化页签、模块选择、搜索与返回。注册项替换后重新加载当前内容。
 ```
 
-宽窗同时显示目录与正文，可拖动分隔条。窄窗默认用全宽显示正文，点击「目录」查看条目，点击「正文」或目录中的当前条目可回到原阅读位置。输入关键词后目录显示当前模块及页签的结果。选择一项后可在正文中查看匹配高亮，API 成员结果会定位到对应的 C# 签名。点击「返回」或按 `Alt+←` 可回到上一阅读或搜索位置。
+宽窗的返回、模块、页签与搜索在同一行，拖动分隔条可以调整目录宽度，按 Esc 可取消这次拖动。窗口暂时变窄时，轻点分隔条仍会保留原来的目录宽度。短代码块随正文纵向滚动，较长代码块限制高度，超出宽度时可横向滚动。点击「复制」可获得原始代码。窄窗默认用全宽显示正文，点击「目录」查看条目，点击「正文」或目录中的当前条目可回到原阅读位置。输入关键词后目录显示当前模块及页签的结果。选择一项后可在正文中查看匹配高亮，API 成员结果会定位到对应的 C# 签名。点击「返回」或按 `Alt+←` 可回到上一阅读或搜索位置。
 
 类型声明、成员签名和指南示例显示 C# 语法颜色。可以选取片段或点击「复制」取得原文，搜索命中通过底色标出。
 
@@ -78,7 +78,7 @@ Runtime / Editor 主体的 `autoReferenced` 为 true；具体程序集依赖见[
 
 - 新增模块帮助时，在提供方的 `[InitializeOnLoad]` 静态构造中调用 `HelpRegistry.Register(id, 显示名, Func<HelpModule>)`，注册项会出现在统一帮助的模块下拉中。所属界面的帮助按钮可调用 `HelpWindow.Open(id)`。
 - 内容扩展：`HelpPage` / `HelpBlock` 工厂方法；`XmlPaths` 指定实际编译器 XML；通用 `Documentation` 是显式可选覆盖能力，不要求每个提供方维护一套成员模板。`CollapsedGuideGroups` / `CollapsedApiGroups` 控制初始折叠。
-- 无渲染扩展点：窗口与渲染为固定 IMGUI 实现，相关类型多为 internal。
+- 窗口使用 UI Toolkit。代码示例和签名保留专门的着色与选区绘制。扩展帮助内容时使用注册入口，窗口不提供自定义渲染接口。
 
 **完整示例** 将 `InventoryHelp.cs` 放入 Editor 程序集。编译后在 `YLFramework/帮助` 中选择「背包」。需要生成 API 索引时再配置 `ApiTypes`。
 

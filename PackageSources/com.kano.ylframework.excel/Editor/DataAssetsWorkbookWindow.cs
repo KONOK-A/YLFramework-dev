@@ -1,9 +1,13 @@
 using System;
 using System.IO;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
+using UnityEngine.UIElements;
 using YLFramework.DataAssets;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.DataAssets;
+using static YLFramework.Integrations.Excel.Editor.ExcelWindowUI;
 
 namespace YLFramework.Integrations.Excel.Editor
 {
@@ -12,27 +16,25 @@ namespace YLFramework.Integrations.Excel.Editor
     public sealed class DataAssetsWorkbookWindow : EditorWindow
     {
         private const string SelectedRootMenu = "Assets/YLFramework/编辑数据工作簿";
-        private const float InsetPoints = 8f;
-        private const float RowHeightPoints = 22f;
-        private const float LabelWidthPoints = 58f;
-        private const float GapPoints = 4f;
-        private const float BrowseWidthPoints = 64f;
-        private const float MenuWidthPoints = 30f;
-        private const float ActionWidthPoints = 104f;
-        private const float FooterHeightPoints = 36f;
         private const double PathRefreshIntervalSeconds = 1.0;
 
         [SerializeField] private ScriptableObjectConfigs configRoot;
         [SerializeField] private string workbookPath = string.Empty;
-        private Vector2 _scroll;
         private string _rootIssue;
         private string _pathIssue;
         private string _status;
         private string _exportError;
-        private bool _showExportError;
-        private GUIStyle _footerStyle;
-        private bool _isDarkSkin;
         private double _nextPathRefresh;
+        private YLEditorForm _form;
+        private ObjectField _rootField;
+        private Label _rootMessage;
+        private Label _rootPath;
+        private VisualElement _workbookRow;
+        private TextField _pathField;
+        private Label _pathMessage;
+        private Button _menu;
+        private Button _export;
+        private Button _preview;
 
         /// <summary>打开或复用工作簿面板，并恢复指定配表的本机路径记录。</summary>
         /// <param name="root">要绑定的配表根，传 null 时等待用户选择。</param>
@@ -84,183 +86,135 @@ namespace YLFramework.Integrations.Excel.Editor
             ValidateWorkbookPath();
             if (previousIssue != _pathIssue)
             {
-                Repaint();
+                UpdateForm();
             }
         }
 
-        private void OnGUI()
+        private void CreateGUI()
         {
-            var footer = new Rect(0, position.height - FooterHeightPoints, position.width, FooterHeightPoints);
-            var body = new Rect(InsetPoints, InsetPoints, Mathf.Max(0, position.width - InsetPoints * 2),
-                Mathf.Max(0, footer.y - InsetPoints * 2));
-            using (new GUILayout.AreaScope(body))
-            using (var scroll = new EditorGUILayout.ScrollViewScope(_scroll))
+            _form = null;
+            var root = rootVisualElement;
+            if (!Apply(root))
             {
-                _scroll = scroll.scrollPosition;
-                DrawInputs();
-                if (_exportError != null)
-                {
-                    EditorGUILayout.Space(InsetPoints);
-                    DrawExportError(body.width);
-                }
+                return;
             }
 
-            DrawFooter(footer);
+            _form = new YLEditorForm(root, "从当前配表导出",
+                "先在通用数据配置中保存配表与条目。导出和导入使用同一份配表，路径按配表分别记忆。", "从现有工作簿预览导入");
+            _rootField = new ObjectField("配表")
+            {
+                name = "workbook-root",
+                objectType = typeof(ScriptableObjectConfigs),
+                allowSceneObjects = false,
+                tooltip = "选择 Assets/ 下已保存的通用数据配表"
+            };
+            YLEditorForm.AddField(_form.Fields, _rootField, configRoot, value => SetRoot(value as ScriptableObjectConfigs));
+            _rootMessage = YLEditorForm.AddIssue(_form.Fields, "workbook-root-issue", warning: true);
+            _rootPath = AddLabel(_form.Fields, "workbook-root-path", "", "excel-muted");
+            _rootPath.AddToClassList("excel-cut");
+            _rootPath.style.unityTextOverflowPosition = TextOverflowPosition.Middle;
+            _rootPath.selection.isSelectable = true;
+
+            var output = AddRegion(_form.Fields, "excel-row", "workbook-output");
+            AddLabel(output, null, "另选输出路径。覆盖会替换整个工作簿，包括其他工作表和格式。", "excel-muted")
+                .AddToClassList("workbook-note");
+            _export = AddButton(output, "workbook-export", "导出工作簿…", ExportWorkbook);
+
+            _workbookRow = AddRegion(_form.Preview, "excel-row");
+            _pathField = new TextField { name = "workbook-path" };
+            YLEditorForm.AddField(_workbookRow, _pathField, workbookPath, SetWorkbook);
+            AddButton(_workbookRow, "workbook-browse", "浏览…", Browse).tooltip = "选择现有 .xlsx 工作簿";
+            _menu = AddButton(_workbookRow, "workbook-menu", "•••", ShowPathMenu);
+            _menu.tooltip = "工作簿路径操作";
+            YLEditorMenu.BindTrigger(_menu);
+            var actions = AddRegion(_form.Preview, "excel-row", "workbook-input");
+            _pathMessage = YLEditorForm.AddIssue(actions, "workbook-path-issue", warning: true);
+            _pathMessage.AddToClassList("workbook-note");
+            _preview = AddButton(actions, "workbook-preview", "预览导入", PreviewImport, "yl-primary");
+            YLEditorInteraction.ShowClippedText(_form.Status, _form.Status);
+            RefreshInputs();
         }
 
-        private void DrawInputs()
+        private void UpdateForm()
         {
-            var rootRow = EditorGUILayout.GetControlRect(false, RowHeightPoints);
-            EditorGUI.LabelField(new Rect(rootRow.x, rootRow.y, LabelWidthPoints, RowHeightPoints),
-                new GUIContent("配表", "选择 Assets/ 下已保存的通用数据配表。"));
-            float fieldHeight = EditorGUIUtility.singleLineHeight;
-            var rootField = new Rect(rootRow.x + LabelWidthPoints, rootRow.center.y - fieldHeight / 2,
-                Mathf.Max(0, rootRow.width - LabelWidthPoints), fieldHeight);
-            EditorGUI.BeginChangeCheck();
-            var selected = (ScriptableObjectConfigs)EditorGUI.ObjectField(rootField, configRoot,
-                typeof(ScriptableObjectConfigs), false);
-            if (EditorGUI.EndChangeCheck())
+            if (_form == null)
             {
-                SetRoot(selected);
+                return;
             }
-
-            if (_rootIssue != null)
+            if (_rootField.value != configRoot)
             {
-                DrawFieldMessage(_rootIssue);
+                _rootField.SetValueWithoutNotify(configRoot);
             }
-
-            var row = EditorGUILayout.GetControlRect(false, RowHeightPoints);
-            EditorGUI.LabelField(new Rect(row.x, row.y, LabelWidthPoints, RowHeightPoints),
-                new GUIContent("工作簿", "选择现有 .xlsx 文件。导出时可另选文件。"));
-            var menu = new Rect(row.xMax - MenuWidthPoints, row.y, MenuWidthPoints, RowHeightPoints);
-            var browse = new Rect(menu.xMin - GapPoints - BrowseWidthPoints, row.y, BrowseWidthPoints, RowHeightPoints);
-            var field = new Rect(row.x + LabelWidthPoints, row.center.y - fieldHeight / 2,
-                Mathf.Max(0, browse.xMin - GapPoints - row.x - LabelWidthPoints), fieldHeight);
-            using (new EditorGUI.DisabledScope(_rootIssue != null))
+            _rootPath.text = _rootPath.tooltip = configRoot ? AssetDatabase.GetAssetPath(configRoot) : "";
+            _rootPath.style.display = string.IsNullOrEmpty(_rootPath.text) ? DisplayStyle.None : DisplayStyle.Flex;
+            YLEditorForm.SetIssue(_rootMessage, _rootIssue);
+            _workbookRow.SetEnabled(_rootIssue == null);
+            if (_pathField.value != workbookPath)
             {
-                string path = EditorGUI.TextField(field, workbookPath);
-                if (path != workbookPath)
-                {
-                    SetWorkbook(path);
-                }
-
-                if (Event.current.type == EventType.Repaint && !string.IsNullOrEmpty(workbookPath))
-                {
-                    GUI.Label(field, new GUIContent(string.Empty, workbookPath), GUIStyle.none);
-                }
-
-                if (GUI.Button(browse, new GUIContent("浏览…", "选择现有 .xlsx 工作簿。")))
-                {
-                    path = EditorUtility.OpenFilePanel("选择 Excel 工作簿", string.Empty, "xlsx");
-                    if (!string.IsNullOrEmpty(path))
-                    {
-                        SetWorkbook(path);
-                        GUI.FocusControl(null);
-                    }
-                }
-
-                if (GUI.Button(menu, new GUIContent("⋯", "工作簿路径操作")))
-                {
-                    ShowPathMenu(menu);
-                }
+                _pathField.SetValueWithoutNotify(workbookPath);
             }
-
-            if (_rootIssue == null && _pathIssue != null)
-            {
-                DrawFieldMessage(_pathIssue);
-            }
+            _pathField.tooltip = string.IsNullOrEmpty(workbookPath) ? "选择或输入现有 .xlsx 路径" : workbookPath;
+            bool hasInput = !string.IsNullOrWhiteSpace(workbookPath);
+            _pathMessage.EnableInClassList("yl-warning", hasInput && _pathIssue != null);
+            _pathMessage.EnableInClassList("excel-muted", !hasInput || _pathIssue == null);
+            _pathMessage.text = _rootIssue != null ? "" : _pathIssue ?? "预览不会写入配表。";
+            _export.SetEnabled(_rootIssue == null);
+            _export.tooltip = _rootIssue ?? "另选 .xlsx 输出文件，无需填写下方导入路径。";
+            _preview.SetEnabled(_rootIssue == null && _pathIssue == null);
+            _preview.tooltip = _rootIssue ?? _pathIssue ?? "先检查变更，再确认应用。";
+            _form.Status.text = _status ?? "";
+            _form.Actions.style.display = string.IsNullOrEmpty(_status) ? DisplayStyle.None : DisplayStyle.Flex;
+            _form.SetFailure(_exportError == null ? null : "无法导出工作簿。", _exportError);
         }
 
-        private static void DrawFieldMessage(string message)
+        private void Browse()
         {
-            using var row = new EditorGUILayout.HorizontalScope();
-            GUILayout.Space(LabelWidthPoints + EditorStyles.wordWrappedMiniLabel.margin.left);
-            GUILayout.Label(message, EditorStyles.wordWrappedMiniLabel);
-        }
-
-        private void DrawFooter(Rect footer)
-        {
-            bool isDark = EditorGUIUtility.isProSkin;
-            if (_footerStyle == null || _isDarkSkin != isDark)
+            var root = configRoot;
+            string path = EditorUtility.OpenFilePanel("选择 Excel 工作簿", string.Empty, "xlsx");
+            if (this && configRoot == root && !string.IsNullOrEmpty(path))
             {
-                _isDarkSkin = isDark;
-                _footerStyle = new GUIStyle(EditorStyles.toolbar) { fixedHeight = 0 };
-            }
-
-            GUI.Box(footer, GUIContent.none, _footerStyle);
-            float controlY = footer.center.y - RowHeightPoints / 2;
-            var preview = new Rect(footer.xMax - InsetPoints - ActionWidthPoints, controlY, ActionWidthPoints, RowHeightPoints);
-            var export = new Rect(preview.xMin - GapPoints - ActionWidthPoints, controlY, ActionWidthPoints, RowHeightPoints);
-            if (!string.IsNullOrEmpty(_status))
-            {
-                var status = new Rect(InsetPoints, controlY, Mathf.Max(0, export.xMin - InsetPoints * 2), RowHeightPoints);
-                GUI.Label(status, new GUIContent(_status, _status), EditorStyles.miniLabel);
-            }
-
-            using (new EditorGUI.DisabledScope(_rootIssue != null))
-            {
-                if (GUI.Button(export, new GUIContent("导出工作簿…", "选择 .xlsx 输出文件。覆盖时会替换整个工作簿。")))
-                {
-                    ExportWorkbook();
-                }
-
-                using (new EditorGUI.DisabledScope(_pathIssue != null))
-                {
-                    if (GUI.Button(preview, new GUIContent("预览导入", "先检查变更，再确认应用。")))
-                    {
-                        PreviewImport();
-                    }
-                }
+                SetWorkbook(path);
             }
         }
 
-        private void ShowPathMenu(Rect anchor)
+        private void ShowPathMenu()
         {
-            ValidateInputs();
+            RefreshInputs();
             var root = configRoot;
             string path = workbookPath;
-            var menu = new GenericMenu();
-            var locate = new GUIContent("定位工作簿");
-            if (_pathIssue == null)
+            var menu = new YLEditorMenu();
+            menu.Add("定位工作簿", () =>
             {
-                menu.AddItem(locate, false, () =>
+                if (this && root && configRoot == root && workbookPath == path)
                 {
                     if (File.Exists(path))
                     {
                         EditorUtility.RevealInFinder(path);
                     }
                     RefreshInputs();
-                });
-            }
-            else
-            {
-                menu.AddDisabledItem(locate);
-            }
+                }
+            }, _rootIssue ?? _pathIssue);
 
-            var forget = new GUIContent("清除路径记录");
-            if (_rootIssue == null && DataAssetsWorkbookMemory.TryGetPath(root, out string remembered))
+            bool hasRecord = DataAssetsWorkbookMemory.TryGetPath(root, out string remembered);
+            menu.Add("清除路径记录", () =>
             {
-                menu.AddItem(forget, false, () =>
+                if (!this || configRoot != root || !DataAssetsWorkbookMemory.TryGetPath(root, out string current) ||
+                    current != remembered)
                 {
-                    DataAssetsWorkbookMemory.Forget(root);
-                    if (this && configRoot == root && string.Equals(workbookPath, remembered, StringComparison.Ordinal))
-                    {
-                        SetWorkbook(string.Empty);
-                        Repaint();
-                    }
-                });
-            }
-            else
-            {
-                menu.AddDisabledItem(forget);
-            }
-
-            menu.DropDown(anchor);
+                    return;
+                }
+                DataAssetsWorkbookMemory.Forget(root);
+                if (workbookPath == remembered)
+                {
+                    SetWorkbook(string.Empty);
+                }
+            }, _rootIssue ?? (hasRecord ? null : "此配表没有路径记录"));
+            menu.Open(_menu);
         }
 
         private void PreviewImport()
         {
-            ValidateInputs();
+            RefreshInputs();
             if (_rootIssue != null || _pathIssue != null)
             {
                 return;
@@ -282,14 +236,14 @@ namespace YLFramework.Integrations.Excel.Editor
                 if (this && configRoot == root && workbookPath == path)
                 {
                     _status = "已应用导入变更";
-                    Repaint();
+                    UpdateForm();
                 }
             };
         }
 
         private void ExportWorkbook()
         {
-            ValidateInputs();
+            RefreshInputs();
             if (_rootIssue != null)
             {
                 return;
@@ -297,44 +251,52 @@ namespace YLFramework.Integrations.Excel.Editor
 
             var root = configRoot;
             string path = EditorUtility.SaveFilePanel("导出 Excel 工作簿", string.Empty, root.name, "xlsx");
-            if (string.IsNullOrEmpty(path) || (File.Exists(path) && !EditorUtility.DisplayDialog("覆盖工作簿",
-                    "将覆盖整个工作簿，包括其他工作表和格式。\n\n" + path, "覆盖并导出", "取消")))
+            ExportTo(root, path);
+        }
+
+        private void ExportTo(ScriptableObjectConfigs root, string path)
+        {
+            if (!this || !root || root != configRoot || string.IsNullOrEmpty(path))
             {
                 return;
             }
 
-            _showExportError = false;
             try
             {
-                DataAssetsExcelCommands.Export(root, path);
-                SetWorkbook(path);
-                _status = "已导出工作簿";
+                var output = ExcelOutput.Capture(path, "工作簿目标已变更。请重新选择导出路径。");
+                if (output.ExistedAtCapture && !EditorUtility.DisplayDialog("覆盖工作簿",
+                        "将覆盖整个工作簿，包括其他工作表和格式。\n\n" + path, "覆盖并导出", "取消"))
+                {
+                    return;
+                }
+                if (!this || !root || root != configRoot)
+                {
+                    return;
+                }
+
+                DataAssetsExcelCommands.ExportWorkbook(root, output);
             }
             catch (Exception error) when (error is not ExitGUIException)
             {
-                _status = "导出失败";
-                _exportError = path + "\n\n" + error;
-            }
-        }
-
-        private void DrawExportError(float width)
-        {
-            EditorGUILayout.HelpBox("无法导出工作簿。请展开错误详情。", MessageType.Error);
-            _showExportError = EditorGUILayout.Foldout(_showExportError, "错误详情", true);
-            if (!_showExportError)
-            {
+                if (this && configRoot == root)
+                {
+                    _status = "导出失败";
+                    _exportError = path + "\n\n" + error;
+                    UpdateForm();
+                    if (_form != null)
+                    {
+                        _form.Scroll.scrollOffset = Vector2.zero;
+                    }
+                }
                 return;
             }
 
-            if (GUILayout.Button("复制错误", GUILayout.Width(ActionWidthPoints)))
+            if (this && configRoot == root)
             {
-                EditorGUIUtility.systemCopyBuffer = _exportError;
+                SetWorkbook(path);
+                _status = "已导出工作簿";
+                UpdateForm();
             }
-
-            var style = EditorStyles.wordWrappedLabel;
-            float textWidth = Mathf.Max(1f, width - InsetPoints * 2 - GUI.skin.verticalScrollbar.fixedWidth);
-            float textHeight = style.CalcHeight(new GUIContent(_exportError), textWidth);
-            EditorGUILayout.SelectableLabel(_exportError, style, GUILayout.Height(textHeight));
         }
 
         private void SetWorkbook(string path)
@@ -342,14 +304,13 @@ namespace YLFramework.Integrations.Excel.Editor
             workbookPath = path;
             _status = null;
             _exportError = null;
-            _showExportError = false;
-            ValidateInputs();
+            RefreshInputs();
         }
 
         private void RefreshInputs()
         {
             ValidateInputs();
-            Repaint();
+            UpdateForm();
         }
 
         private void ValidateInputs()
@@ -363,7 +324,7 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             if (string.IsNullOrWhiteSpace(workbookPath))
             {
-                _pathIssue = "选择或输入现有工作簿的路径。";
+                _pathIssue = "选择或输入 .xlsx 路径。";
             }
             else if (!workbookPath.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
             {

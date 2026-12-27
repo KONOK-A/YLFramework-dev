@@ -3,9 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 using Duplicate = YLFramework.Editor.Resource.ResourceBuildAnalysis.Duplicate;
-using Selector = YLFramework.Editor.Resource.ResourceWorkbenchMenu.SelectField<string>;
+using Selector = YLFramework.Editor.Common.YLEditorMenu.SelectField<string>;
 
 namespace YLFramework.Editor.Resource
 {
@@ -96,7 +97,7 @@ namespace YLFramework.Editor.Resource
             var size = _duplicateTable.columns["size"];
             size.makeHeader = () => new Label(size.title) { tooltip = EstimateHelp };
             _duplicateTable.sortColumnDescriptions.Add(new SortColumnDescription("size", SortDirection.Descending));
-            ResourceWorkbenchInteraction.BindColumnLayout(_duplicateTable, width =>
+            YLEditorInteraction.BindColumnLayout(_duplicateTable, width =>
             {
                 _duplicateTable.columns["type"].visible = width >= 476;
                 _duplicateTable.columns["group"].visible = width >= 600;
@@ -125,7 +126,7 @@ namespace YLFramework.Editor.Resource
             _search.SetValueWithoutNotify(saved.Search ?? "");
             _groups.SetValueWithoutNotify(saved.Group ?? _groups.Choices[0]);
             _placeholder.text = duplicates ? "搜索重复资源…" : "搜索资源包或资产…";
-            ResourceWorkbenchInteraction.RefreshSearch(_search, _placeholder);
+            YLEditorSearch.Refresh(_search, _placeholder);
             _bundleTab.EnableInClassList("yl-tab-active", !duplicates);
             _duplicateTab.EnableInClassList("yl-tab-active", duplicates);
             _summary.text = duplicates ? _duplicateSummary : _bundleSummary;

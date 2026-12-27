@@ -8,6 +8,8 @@ using System.Reflection;
 using System.Text;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Excel;
 using YLFramework.Integrations.Excel.Editor;
 
@@ -650,6 +652,204 @@ namespace YLFramework.Tests.Extensions.Data
             }
         }
 
+        [UnityTest]
+        public IEnumerator JsonWindowKeepsTheWorkbookErrorNextToTheInputOnTheCompactPreviewPage()
+        {
+            string workbook = FilePath("compact.xlsx");
+            string output = FilePath("compact.json");
+            WriteWorkbook(workbook, new[] { "Id" }, new[] { "int" }, new object[] { 8 });
+            var window = CreateJsonWindow(workbook, output);
+            try
+            {
+                window.ShowUtility();
+                window.position = new UnityEngine.Rect(48, 60, 360, 240);
+                var root = window.rootVisualElement;
+                for (int frame = 0; frame < 60 && !(root.Q("json-generate")?.worldBound.height > 0); frame++)
+                {
+                    yield return null;
+                }
+                Assert.That(root.Q("json-generate")?.worldBound.height, Is.GreaterThan(0f));
+                var plan = GenerateJsonWindowPreview(window);
+                yield return null;
+                var input = root.Q<TextField>("json-workbook");
+                input.value = output;
+                var error = root.Q<Label>("json-workbook-error");
+                for (int frame = 0; frame < 60 && !(error.worldBound.height > 0); frame++)
+                {
+                    yield return null;
+                }
+                Assert.That(plan.Result, Is.EqualTo(ExcelCommitResult.Cancelled));
+                Assert.That(GetJsonWindowPreview(window), Is.Null);
+                Assert.That(root.Q("json-settings").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                Assert.That(error.text, Does.Contain(".xlsx"));
+                Assert.That(error.worldBound.height, Is.GreaterThan(0f));
+                Assert.That(root.worldBound.Contains(error.worldBound.center), Is.True);
+                var fix = root.Q<Button>("json-fix-input");
+                Assert.That(fix?.worldBound.height, Is.GreaterThan(0f));
+                using (var submit = NavigationSubmitEvent.GetPooled())
+                {
+                    submit.target = fix;
+                    fix.SendEvent(submit);
+                }
+                input.value = workbook;
+                yield return null;
+                Assert.That(root.Q("json-settings").resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(string.IsNullOrEmpty(error.text), Is.True);
+                Assert.That(root.Q("json-generate").enabledInHierarchy, Is.True);
+                var fresh = GenerateJsonWindowPreview(window);
+                Assert.That(fresh, Is.Not.SameAs(plan));
+                Assert.That(root.Q<Button>("json-review").text, Is.EqualTo("核对导出…"));
+                Assert.That(File.Exists(output), Is.False);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator JsonWindowKeepsNarrowPreviewUntilASeparateConfirmationAndExportsUntruncatedText()
+        {
+            string workbook = FilePath("window-long.xlsx");
+            string output = FilePath("window-long.json");
+            string body = "<b>原文</b>" + new string('界', 16400) + "终点";
+            WriteWorkbook(workbook, new[] { "name", "Price", "price" }, new[] { "string", "int", "int" },
+                new object[] { body, 12, 34 });
+            var window = CreateJsonWindow(workbook, output);
+            try
+            {
+                window.ShowUtility();
+                window.position = new UnityEngine.Rect(45, 60, 360, 260);
+                var root = window.rootVisualElement;
+                yield return Ready(() => root.Q<Button>("json-generate")?.worldBound.height > 0);
+                var generate = root.Q<Button>("json-generate");
+                Assert.That(generate.ClassListContains("yl-primary"), Is.True);
+                root.Q<Foldout>("json-options").value = true;
+                root.Q<TextField>("json-prefix").value = "Price";
+                Press("json-generate");
+                yield return Ready(() => root.Q<Button>("json-review")?.worldBound.height > 0);
+                Assert.That(generate.text, Is.EqualTo("重新预览"));
+                Assert.That(generate.ClassListContains("yl-primary"), Is.False);
+                Assert.That(root.Q("json-review").ClassListContains("yl-primary"), Is.True);
+                var plan = GetJsonWindowPreview(window);
+                Assert.That(plan.Errors, Is.Empty);
+                var text = root.Q<Label>("json-content");
+                Assert.That(text.enableRichText, Is.False);
+                Assert.That(text.text, Does.Contain("<b>原文</b>").And.Not.Contain("终点"));
+                Assert.That(root.Q("json-copy-content").enabledInHierarchy, Is.True);
+                Assert.That(root.worldBound.Contains(root.Q("json-review").worldBound.center), Is.True);
+                Press("json-review");
+                yield return Ready(() => root.Q<Button>("json-cancel")?.worldBound.height > 0);
+                Assert.That(generate.enabledSelf, Is.False);
+                Assert.That(root.Q("json-export").ClassListContains("yl-primary"), Is.True);
+                Assert.That(File.Exists(output), Is.False);
+                var cancel = root.Q<Button>("json-cancel");
+                Assert.That(root.Q("json-export").worldBound.xMax, Is.LessThan(cancel.worldBound.xMin));
+                foreach (var type in new[] { UnityEngine.EventType.MouseDown, UnityEngine.EventType.MouseUp })
+                {
+                    window.SendEvent(new UnityEngine.Event
+                    {
+                        type = type,
+                        mousePosition = cancel.worldBound.center,
+                        clickCount = 2,
+                        button = 0
+                    });
+                }
+                yield return null;
+                Assert.That(root.Q("json-confirm-actions").resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(plan.CanCommit, Is.True);
+                Assert.That(File.Exists(output), Is.False);
+                Press("json-cancel");
+                Assert.That(generate.enabledSelf, Is.True);
+                Assert.That(GetJsonWindowPreview(window), Is.SameAs(plan));
+                Assert.That(File.Exists(output), Is.False);
+                Press("json-page-0");
+                Press("json-page-1");
+                Press("json-review");
+                Press("json-export");
+                Assert.That(plan.Result, Is.EqualTo(ExcelCommitResult.Applied));
+                var row = JArray.Parse(File.ReadAllText(output)).Single();
+                Assert.That((string)row["name"], Is.EqualTo(body));
+                Assert.That(row["Price"], Is.Null);
+                Assert.That((int)row["price"], Is.EqualTo(34));
+                Assert.That(root.Q("json-copy-path"), Is.Not.Null);
+                Assert.That(root.Q("json-locate").ClassListContains("yl-primary"), Is.True);
+                Assert.That(generate.ClassListContains("yl-primary"), Is.False);
+
+                void Press(string name)
+                {
+                    var button = root.Q<Button>(name);
+                    Assert.That(button, Is.Not.Null, name);
+                    Assert.That(button.enabledInHierarchy, Is.True, name);
+                    using var submit = NavigationSubmitEvent.GetPooled();
+                    submit.target = button;
+                    button.SendEvent(submit);
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            static IEnumerator Ready(Func<bool> ready)
+            {
+                for (int frame = 0; frame < 60 && !ready(); frame++)
+                {
+                    yield return null;
+                }
+                Assert.That(ready(), Is.True);
+            }
+        }
+
+        [Test]
+        public void JsonWindowProtectsNewlyCreatedLockedAndReadOnlyDestinations()
+        {
+            string workbook = FilePath("window-lock.xlsx");
+            string output = FilePath("window-lock.json");
+            WriteWorkbook(workbook, new[] { "Id" }, new[] { "int" }, new object[] { 8 });
+            var window = CreateJsonWindow(workbook, output);
+            try
+            {
+                var newFile = GenerateJsonWindowPreview(window);
+                InvokeJsonWindow(window, "BeginExportConfirmation");
+                File.WriteAllText(output, "[42]");
+                InvokeJsonWindow(window, "ExportPreview");
+                Assert.That(newFile.Result, Is.EqualTo(ExcelCommitResult.Failed));
+                Assert.That(File.ReadAllText(output), Is.EqualTo("[42]"));
+
+                var overwrite = GenerateJsonWindowPreview(window);
+                InvokeJsonWindow(window, "BeginExportConfirmation");
+                using (File.Open(output, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    InvokeJsonWindow(window, "ExportPreview");
+                }
+                Assert.That(overwrite.Result, Is.EqualTo(ExcelCommitResult.Failed));
+                Assert.That(overwrite.Errors, Is.Not.Empty);
+                Assert.That(File.ReadAllText(output), Is.EqualTo("[42]"));
+
+                var readOnly = GenerateJsonWindowPreview(window);
+                InvokeJsonWindow(window, "BeginExportConfirmation");
+                var attributes = File.GetAttributes(output);
+                try
+                {
+                    File.SetAttributes(output, attributes | FileAttributes.ReadOnly);
+                    InvokeJsonWindow(window, "ExportPreview");
+                    Assert.That(readOnly.Result, Is.EqualTo(ExcelCommitResult.Failed));
+                    Assert.That(readOnly.Errors, Is.Not.Empty);
+                    Assert.That(File.ReadAllText(output), Is.EqualTo("[42]"));
+                }
+                finally
+                {
+                    File.SetAttributes(output, attributes);
+                }
+                Assert.That(Directory.GetFiles(_folder, ".*.tmp.json"), Is.Empty);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+            }
+        }
+
         private static ExcelJsonWindow CreateJsonWindow(string workbook, string destination)
         {
             var window = UnityEngine.ScriptableObject.CreateInstance<ExcelJsonWindow>();
@@ -869,6 +1069,128 @@ namespace YLFramework.Tests.Extensions.Data
                 Assert.That(target[0].Ignored, Is.EqualTo("new user edit"));
             }
         }
+
+        // 只替换原生文件对话框的路径和确认选择，执行与菜单相同的导出路径。
+        internal static void ExportAtPath<T>(string command, IEnumerable<T> rows, string path, Func<string, bool> confirm)
+        {
+            var method = typeof(ExcelAuthoringCommands).GetMethod(command, BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null);
+            var action = (Action<IEnumerable<T>, string, Func<string, bool>>)method.MakeGenericMethod(typeof(T))
+                .CreateDelegate(typeof(Action<IEnumerable<T>, string, Func<string, bool>>));
+            action(rows, path, confirm);
+        }
+
+        [Test]
+        public void InteractiveListExportCapturesBeforeConfirmationAndKeepsDirectExportSemantics()
+        {
+            string path = FilePath("confirmed.xlsx");
+            var rows = Original();
+            const string Command = nameof(ExcelAuthoringCommands.ExportList);
+            ExportAtPath<Row>(Command, null, "", _ => throw new InvalidOperationException());
+            ExportAtPath(Command, rows, path, _ => throw new InvalidOperationException());
+            var first = File.ReadAllBytes(path);
+            Assert.That(first.Length, Is.Positive);
+            ExportAtPath<Row>(Command, null, path, _ => false);
+            CollectionAssert.AreEqual(first, File.ReadAllBytes(path));
+
+            Assert.Throws<InvalidOperationException>(() => ExportAtPath(Command, rows, path, destination =>
+            {
+                File.WriteAllText(destination, "external");
+                return true;
+            }));
+            Assert.That(File.ReadAllText(path), Is.EqualTo("external"));
+            ExportAtPath(Command, rows, path, _ => true);
+            using (var preview = ExcelAuthoring.PreviewList(path, rows))
+            {
+                Assert.That(preview.Errors, Is.Empty);
+                Assert.That(preview.Changes, Is.Empty);
+            }
+
+            ExcelAuthoring.ListToExcel(ChangedRows(), path);
+            using (var preview = ExcelAuthoring.PreviewList(path, rows))
+            {
+                Assert.That(preview.Errors, Is.Empty);
+                Assert.That(preview.Changes, Is.Empty);
+            }
+
+            IEnumerable<Row> ChangedRows()
+            {
+                File.WriteAllText(path, "external");
+                foreach (var row in rows)
+                {
+                    yield return row;
+                }
+            }
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void InteractiveListExportRejectsAChangedTargetDuringEnumeration(bool overwrite, bool deleted)
+        {
+            string path = FilePath("list.xlsx");
+            if (overwrite)
+            {
+                File.WriteAllText(path, "before");
+            }
+            var error = Assert.Throws<InvalidOperationException>(() =>
+                ExportAtPath(nameof(ExcelAuthoringCommands.ExportList), Rows(), path, _ => true));
+            Assert.That(error.Message, Does.Contain("重新选择导出路径"));
+            Assert.That(File.Exists(path), Is.EqualTo(!deleted));
+            if (!deleted)
+            {
+                Assert.That(File.ReadAllText(path), Is.EqualTo("external"));
+            }
+            Assert.That(Directory.GetFiles(_folder, ".*.tmp.xlsx"), Is.Empty);
+
+            IEnumerable<Row> Rows()
+            {
+                if (deleted)
+                {
+                    File.Delete(path);
+                }
+                else
+                {
+                    File.WriteAllText(path, "external");
+                }
+                yield return Original()[0];
+            }
+        }
+
+        internal static object CaptureOutput(string destination)
+        {
+            var output = typeof(ExcelAuthoring).Assembly.GetType(
+                "YLFramework.Integrations.Excel.Editor.ExcelOutput", true);
+            return output.GetMethod("Capture", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { destination, "changed during export" });
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ConfirmedOverwritePreservesExternalEditsMadeDuringStaging(bool isOverwrite)
+        {
+            string destination = FilePath("changed.json");
+            if (isOverwrite)
+            {
+                File.WriteAllText(destination, "[0]");
+            }
+            byte[] external = Encoding.UTF8.GetBytes("[1]");
+            var captured = CaptureOutput(destination);
+            var stage = captured.GetType().GetMethod("Write", BindingFlags.Instance | BindingFlags.NonPublic);
+            Action<string> write = temporary =>
+            {
+                File.WriteAllText(temporary, "[2]");
+                File.WriteAllBytes(destination, external);
+            };
+
+            var error = Assert.Throws<TargetInvocationException>(() =>
+                stage.Invoke(captured, new object[] { write }));
+            Assert.That(error.InnerException, Is.InstanceOf<InvalidOperationException>());
+            Assert.That(error.InnerException.Message, Is.EqualTo("changed during export"));
+            Assert.That(File.ReadAllBytes(destination), Is.EqualTo(external));
+            Assert.That(Directory.GetFiles(_folder, ".*.tmp.json"), Is.Empty);
+        }
+
         [Test]
         public void RestoringAMissingAssetDoesNotOverwriteAFileCreatedDuringStaging()
         {
@@ -891,8 +1213,9 @@ namespace YLFramework.Tests.Extensions.Data
             Assert.That(File.Exists(staged), Is.False);
         }
 
-        [Test]
-        public void WriterExceptionAfterPartialTemporaryOutputKeepsDestinationAndRemovesTemporary()
+        [TestCase(true)]
+        [TestCase(false)]
+        public void WriterExceptionAfterPartialTemporaryOutputKeepsDestinationAndRemovesTemporary(bool isConfirmed)
         {
             string path = FilePath("fault.json");
             File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(path), "original");
@@ -903,7 +1226,20 @@ namespace YLFramework.Tests.Extensions.Data
                 File.WriteAllText(global::YLFramework.Testing.PackageTestPaths.Physical(temporary), "partial");
                 throw new IOException("injected writer failure");
             };
-            var error = Assert.Throws<TargetInvocationException>(() => files.GetMethod("WriteAtomic", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { path, writer }));
+            var error = Assert.Throws<TargetInvocationException>(() =>
+            {
+                if (isConfirmed)
+                {
+                    var captured = CaptureOutput(path);
+                    captured.GetType().GetMethod("Write", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .Invoke(captured, new object[] { writer });
+                }
+                else
+                {
+                    files.GetMethod("WriteAtomic", BindingFlags.Static | BindingFlags.NonPublic)
+                        .Invoke(null, new object[] { path, writer });
+                }
+            });
             Assert.That(error.InnerException, Is.TypeOf<IOException>());
             Assert.That(error.InnerException.Message, Is.EqualTo("injected writer failure"));
             Assert.That(File.ReadAllText(global::YLFramework.Testing.PackageTestPaths.Physical(path)), Is.EqualTo("original"));

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
-using YLFramework.Attributes;
 using YLFramework.Buff;
 using YLFramework.Editor.Buff;
 using YLFramework.Editor.Common;
@@ -14,7 +13,7 @@ using YLFramework.Skill;
 
 namespace YLFramework.Editor.Domain
 {
-    /// <summary>统一领域配表的字段收集、释放和绘制，派生字段沿用 Unity 和业务定义。</summary>
+    /// <summary>统一领域配表的字段收集、归属核对和原生绘制，派生字段沿用 Unity 和业务定义。</summary>
     internal static class DomainInspectorFields
     {
         private static GUIStyle _descriptionStyle;
@@ -33,120 +32,55 @@ namespace YLFramework.Editor.Domain
             return true;
         }
 
-        internal static void ReleaseFields(Dictionary<string, SerializedProperty> fields,
-            List<SerializedProperty> customFields)
+        // 解除登记后资产及其 parent 仍可能存在。详情和菜单提交时以原表中的实际引用为准。
+        internal static bool CanEditEntry(UnityEngine.Object target, ScriptableObject owner)
         {
-            // customFields 只借用 fields 中的属性，按原顺序绘制，不单独释放。
-            foreach (var field in fields.Values)
+            if (!DomainRootInspectorGUI.CanEdit(target) ||
+                (target is EquipmentConfigData && EditorApplication.isPlayingOrWillChangePlaymode))
             {
-                field.Dispose();
+                return false;
             }
-            fields.Clear();
-            customFields.Clear();
+            if (ReferenceEquals(owner, null))
+            {
+                return true;
+            }
+            if (!DomainRootInspectorGUI.CanEdit(owner))
+            {
+                return false;
+            }
+            return (owner, target) switch
+            {
+                (SkillsConfig root, SkillConfigData data) =>
+                    (!data.parent || data.parent == root) && root.skills?.Contains(data) == true,
+                (BuffsConfig root, BuffConfigData data) =>
+                    (!data.parent || data.parent == root) && root.buffs?.Contains(data) == true,
+                (MissionsConfig root, MissionConfigData data) =>
+                    (!data.parent || data.parent == root) && root.missions?.Contains(data) == true,
+                (BuffSystemSettings root, EffectData data) =>
+                    root == BuffSystemSettings.Instance && root.ContainsEffect(data) && EffectAuthoring.CanEditAsset(data),
+                (EquipmentsConfig root, EquipmentConfigData data) => root.Equipments?.Contains(data) == true,
+                _ => false
+            };
         }
 
-        internal static bool DrawSection(ref bool expanded, string title)
+        // 旧定义可能没有 parent。只在提交编辑时补齐，且不改挂已归属其他表的条目。
+        internal static bool EnsureParent(SerializedObject serialized, ScriptableObject owner)
         {
-            EditorGUILayout.Space(6);
-            expanded = EditorGUILayout.BeginFoldoutHeaderGroup(expanded, title);
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            return expanded;
-        }
-
-        // 绘制委托由 Inspector 缓存，当前窗口单独传入，避免每次布局或重绘都捕获窗口。
-        internal static void DrawSection<TWindow>(ref bool expanded, string title, string[] names,
-            Dictionary<string, SerializedProperty> fields, TWindow window, Action<SerializedProperty, TWindow> draw)
-        {
-            if (!DrawSection(ref expanded, title))
+            using var parent = serialized.FindProperty("parent");
+            if (ReferenceEquals(owner, null))
             {
-                return;
+                return parent.objectReferenceValue;
             }
-            foreach (var name in names)
+            if (!CanEditEntry(serialized.targetObject, owner) || serialized.targetObject is EquipmentConfigData)
             {
-                if (fields.TryGetValue(name, out var field))
-                {
-                    draw(field, window);
-                }
+                return false;
             }
-        }
-
-        internal static bool DrawIconHeader(ref bool expanded, string label, string projectName, string iconName)
-        {
-            string address = string.IsNullOrEmpty(iconName) ? "未设置" : $"{projectName}/{iconName}";
-            using var indent = new EditorGUI.IndentLevelScope();
-            expanded = EditorGUILayout.Foldout(expanded, new GUIContent($"{label}    {address}", address), true);
-            return expanded;
-        }
-
-        /// <summary>字段特性优先于内置绘制器。缓存由各 Inspector 持有，切换条目时连同字段一起释放。</summary>
-        internal static CustomPropertyGui GetDrawer(SerializedProperty field,
-            Dictionary<SerializedProperty, CustomPropertyGui> cache, Dictionary<string, CustomPropertyGui> drawers)
-        {
-            if (!cache.TryGetValue(field, out var drawer))
+            if (parent.objectReferenceValue)
             {
-                drawer = field.GetAttribute<CustomPropertyGui>();
-                if (drawer == null)
-                {
-                    drawers.TryGetValue(field.name, out drawer);
-                }
-                cache.Add(field, drawer);
+                return parent.objectReferenceValue == owner;
             }
-            return drawer;
-        }
-
-        // 专用窗口已有分区标题。基础字段用原生控件，派生字段仍尊重业务特性和 Unity 的默认绘制。
-        internal static void DrawEntryField(SerializedProperty property, string label, string scriptTooltip)
-        {
-            if (label == null)
-            {
-                if (property.IsScript())
-                {
-                    using var disabled = new EditorGUI.DisabledScope(true);
-                    EditorGUILayout.PropertyField(property, new GUIContent("配置脚本", scriptTooltip));
-                }
-                else
-                {
-                    Draw(property, true);
-                }
-                return;
-            }
-
-            var rect = EditorGUILayout.GetControlRect();
-            using var scope = new EditorGUI.PropertyScope(rect, new GUIContent(label, property.tooltip), property);
-            EditorGUI.BeginChangeCheck();
-            if (property.propertyType == SerializedPropertyType.String)
-            {
-                string value = EditorGUI.TextField(rect, scope.content, property.stringValue);
-                if (EditorGUI.EndChangeCheck())
-                {
-                    property.stringValue = value;
-                }
-            }
-            else if (property.propertyType == SerializedPropertyType.Float)
-            {
-                float value = EditorGUI.FloatField(rect, scope.content, property.floatValue);
-                if (EditorGUI.EndChangeCheck())
-                {
-                    property.floatValue = value;
-                }
-            }
-            else if (property.propertyType == SerializedPropertyType.Boolean)
-            {
-                bool value = EditorGUI.Toggle(rect, scope.content, property.boolValue);
-                if (EditorGUI.EndChangeCheck())
-                {
-                    property.boolValue = value;
-                }
-            }
-            else
-            {
-                var field = EditorGUI.PrefixLabel(rect, scope.content);
-                int index = EditorGUI.Popup(field, property.enumValueIndex, property.enumDisplayNames);
-                if (EditorGUI.EndChangeCheck())
-                {
-                    property.enumValueIndex = index;
-                }
-            }
+            parent.objectReferenceValue = owner;
+            return true;
         }
 
         /// <summary>配置详情使用同一块可换行的描述输入区，只有实际编辑才写回序列化属性。</summary>
@@ -168,10 +102,9 @@ namespace YLFramework.Editor.Domain
             return true;
         }
 
-        internal static void Draw(SerializedProperty property, bool includeChildren = false)
-        {
-            // 不同配表的派生类型可以复用 mode、type 等名称，按所属类型和完整字段路径匹配。
-            var text = (property.serializedObject.targetObject, property.propertyPath) switch
+        // 不同配表的派生类型可能复用字段名，按所属类型和完整字段路径匹配。
+        internal static string LabelFor(SerializedProperty property) =>
+            (property.serializedObject.targetObject, property.propertyPath) switch
             {
                 (_, "m_Script") => "脚本",
                 (SkillsConfig or BuffsConfig or MissionsConfig or EquipmentsConfig, "displayName") => "显示名称",
@@ -204,6 +137,10 @@ namespace YLFramework.Editor.Domain
                 (BuffSystemSettings, "allEffectDataWithType") => "效果脚本类型分组",
                 _ => null
             };
+
+        internal static void Draw(SerializedProperty property, bool includeChildren = false)
+        {
+            var text = LabelFor(property);
             if (text == null)
             {
                 EditorGUILayout.PropertyField(property, includeChildren);
@@ -280,6 +217,25 @@ namespace YLFramework.Editor.Domain
         }
 
         internal static void AddCreationItems(GenericMenu menu, string prefix, Func<Type> getParent,
+            Type defaultType, Type runtimeBase, Action<Type, (string Guid, string FullName)> create) =>
+            AddCreationItems((label, action) =>
+            {
+                if (action == null)
+                {
+                    menu.AddDisabledItem(new GUIContent(label));
+                }
+                else
+                {
+                    menu.AddItem(new GUIContent(label), false, action.Invoke);
+                }
+            }, prefix, getParent, defaultType, runtimeBase, create);
+
+        internal static void AddCreationItems(YLEditorMenu menu, string prefix, Func<Type> getParent,
+            Type defaultType, Type runtimeBase, Action<Type, (string Guid, string FullName)> create) =>
+            AddCreationItems((label, action) => menu.Add(label, action, action == null ? label : null),
+                prefix, getParent, defaultType, runtimeBase, create);
+
+        private static void AddCreationItems(Action<string, Action> add, string prefix, Func<Type> getParent,
             Type defaultType, Type runtimeBase, Action<Type, (string Guid, string FullName)> create)
         {
             Type parent;
@@ -289,7 +245,7 @@ namespace YLFramework.Editor.Domain
             }
             catch (InvalidOperationException error)
             {
-                menu.AddDisabledItem(new GUIContent(prefix + error.Message));
+                add(prefix + error.Message, null);
                 return;
             }
 
@@ -300,23 +256,23 @@ namespace YLFramework.Editor.Domain
                 foreach (var type in types)
                 {
                     string label = type == defaultType ? "基础配置" : type.FullName;
-                    menu.AddItem(new GUIContent(prefix + label), false, () => Create(type, default));
+                    add(prefix + label, () => Create(type, default));
                 }
                 return;
             }
 
             var only = types[0];
-            menu.AddItem(new GUIContent(prefix + "空白配置"), false, () => Create(only, default));
+            add(prefix + "空白配置", () => Create(only, default));
             foreach (var group in Candidates(runtimeBase))
             {
                 if (group.Count() != 1)
                 {
-                    menu.AddDisabledItem(new GUIContent(prefix + group.Key + "（类型全名重复）"));
+                    add(prefix + group.Key + "（类型全名重复）", null);
                     continue;
                 }
 
                 var choice = (group.First().Guid, group.Key);
-                menu.AddItem(new GUIContent(prefix + group.Key), false, () => Create(only, choice));
+                add(prefix + group.Key, () => Create(only, choice));
             }
 
             void Create(Type type, (string Guid, string FullName) script)
@@ -336,7 +292,7 @@ namespace YLFramework.Editor.Domain
             }
         }
 
-        private static IEnumerable<IGrouping<string, (string Guid, Type Type)>> Candidates(Type baseType) =>
+        internal static IEnumerable<IGrouping<string, (string Guid, Type Type)>> Candidates(Type baseType) =>
             DomainScriptIndex.Scripts.Where(item => DomainTypeRules.CanBind(baseType, item.Type))
                 .GroupBy(item => item.Type.FullName).OrderBy(group => group.Key, StringComparer.Ordinal);
 
@@ -381,29 +337,38 @@ namespace YLFramework.Editor.Domain
 
             void Bind(string guid, string fullName)
             {
-                if (!DomainRootInspectorGUI.CanEdit(target))
-                {
-                    return;
-                }
-                if (!string.IsNullOrEmpty(guid) && !Matches(baseType, guid, fullName))
-                {
-                    return;
-                }
-
-                using var serialized = new SerializedObject(target);
-                using var key = serialized.FindProperty(guidPath);
-                using var type = serialized.FindProperty(namePath);
-                key.stringValue = guid;
-                type.stringValue = fullName;
-                if (serialized.ApplyModifiedProperties())
-                {
-                    AssetDatabase.SaveAssetIfDirty(target);
-                }
-                if (window)
+                if (TryBind(target, namePath, guidPath, baseType, guid, fullName) && window)
                 {
                     window.Repaint();
                 }
             }
+        }
+
+        internal static bool TryBind(UnityEngine.Object target, string namePath, string guidPath, Type baseType,
+            string guid, string fullName, ScriptableObject owner = null)
+        {
+            if (!DomainRootInspectorGUI.CanEdit(target) ||
+                (!string.IsNullOrEmpty(guid) && !Matches(baseType, guid, fullName)))
+            {
+                return false;
+            }
+
+            using var serialized = new SerializedObject(target);
+            using var key = serialized.FindProperty(guidPath);
+            using var type = serialized.FindProperty(namePath);
+            key.stringValue = guid;
+            type.stringValue = fullName;
+            if (!ReferenceEquals(owner, null) && serialized.hasModifiedProperties &&
+                !DomainInspectorFields.EnsureParent(serialized, owner))
+            {
+                return false;
+            }
+            if (!serialized.ApplyModifiedProperties())
+            {
+                return false;
+            }
+            AssetDatabase.SaveAssetIfDirty(target);
+            return true;
         }
     }
 }

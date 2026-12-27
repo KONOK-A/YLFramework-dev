@@ -9,6 +9,7 @@ using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
+using UIToolkit = UnityEngine.UIElements;
 #if UNITY_6000_2_OR_NEWER
 using TreeView = UnityEditor.IMGUI.Controls.TreeView<int>;
 using TreeViewItem = UnityEditor.IMGUI.Controls.TreeViewItem<int>;
@@ -162,6 +163,188 @@ namespace YLFramework.Tests.Extensions.Shared
                     ("dragAndDropPosition", Enum.Parse(positionType, "BetweenItems")));
             });
             return mode;
+        }
+
+        [UnityTest]
+        public IEnumerator ToolkitDropUsesSourceSlotsAndRejectsExpiredTargets()
+        {
+            var asset = Asset("Toolkit");
+            var original = asset.items.ToArray();
+            var host = ScriptableObject.CreateInstance<EntryWindow>();
+            var view = new UnityEngine.UIElements.ListView
+            {
+                fixedItemHeight = 26,
+                selectionType = UnityEngine.UIElements.SelectionType.Multiple,
+                makeItem = () => new UnityEngine.UIElements.Label(),
+                bindItem = (row, index) => ((UnityEngine.UIElements.Label)row).text = index.ToString()
+            };
+
+            bool writable = true;
+            int changes = 0;
+            try
+            {
+                host.ShowUtility();
+                host.position = new Rect(100, 100, 480, 340);
+                host.rootVisualElement.Add(view);
+                view.style.flexGrow = 1;
+                using var entries = new YLFramework.Editor.Common.YLEditorEntries<Object>(view, asset,
+                    () => asset.items, () => writable);
+                entries.Reordered += () => changes++;
+                entries.Refresh();
+                entries.SetSelection(new[] { 1, 3 });
+                entries.Refresh(row => row != original[1]);
+                Assert.That(entries.VisibleSelection, Is.EqualTo(new[] { 3 }));
+                Assert.That(entries.VisibleSlots, Is.EqualTo(new[] { 0, 2, 3, 4 }));
+                entries.Refresh();
+                Assert.That(entries.Selection, Is.EqualTo(new[] { 1, 3 }));
+                for (int i = 0; i < 60 && !(view.GetRootElementForIndex(4)?.worldBound.height > 0); i++)
+                {
+                    yield return null;
+                }
+                Assert.That(view.GetRootElementForIndex(4), Is.Not.Null);
+                var from = view.GetRootElementForIndex(1).worldBound.center;
+                var target = view.GetRootElementForIndex(4).worldBound;
+                var end = new Vector2(target.center.x, target.yMax - 2);
+
+                BeginDrag();
+                writable = false;
+                Mouse(EventType.MouseUp, end);
+                Assert.That(asset.items, Is.EqualTo(original));
+                writable = true;
+                entries.SetSelection(new[] { 1, 3 });
+                BeginDrag();
+                bool clearedCurrentSelection = false;
+                view.selectionChanged += selected =>
+                {
+                    // 详情只接受与当前表一致的选区。旧快照上的清空通知会被丢弃。
+                    if (entries.IsCurrent() && !selected.Any())
+                    {
+                        clearedCurrentSelection = true;
+                    }
+                };
+                asset.items.Reverse();
+                Mouse(EventType.MouseUp, end);
+                Assert.That(clearedCurrentSelection, Is.True);
+                Assert.That(entries.VisibleSelection, Is.Empty);
+                Assert.That(asset.items, Is.EqualTo(original.Reverse()));
+                Assert.That(changes, Is.Zero);
+                asset.items.Reverse();
+                entries.Refresh();
+                entries.SetSelection(new[] { 1, 3 });
+                BeginDrag();
+                Mouse(EventType.MouseUp, end);
+                Assert.That(changes, Is.EqualTo(1));
+                Assert.That(asset.items, Is.EqualTo(new[] { original[0], original[2], original[4], original[1], original[3] }));
+                Assert.That(entries.Selection, Is.EqualTo(new[] { 3, 4 }));
+                Undo.PerformUndo();
+                Assert.That(asset.items, Is.EqualTo(original));
+                string beforeRefresh = string.Join(",", entries.Selection);
+                entries.Refresh();
+                Assert.That(entries.Selection, Is.EqualTo(new[] { 1, 3 }), $"撤销后刷新前选区 {beforeRefresh}，" +
+                    $"同一引用 {ReferenceEquals(original[1], asset.items[1])}/{ReferenceEquals(original[3], asset.items[3])}。");
+                Undo.PerformRedo();
+                entries.Refresh();
+                Assert.That(entries.Selection, Is.EqualTo(new[] { 3, 4 }));
+
+                void BeginDrag()
+                {
+                    Mouse(EventType.MouseDown, from);
+                    Mouse(EventType.MouseDrag, end);
+                }
+
+                void Mouse(EventType type, Vector2 point)
+                {
+                    host.SendEvent(new Event { type = type, mousePosition = point, button = 0, clickCount = 1 });
+                }
+            }
+            finally
+            {
+                host.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator StationaryPointerAtListEdgeScrollsAndRechecksTheCurrentDrop()
+        {
+            var asset = Asset("LongList");
+            var unique = asset.items.ToArray();
+            for (int i = unique.Length; i < 1000; i++)
+            {
+                asset.items.Add(unique[i % unique.Length]);
+            }
+            var original = asset.items.ToArray();
+            var host = ScriptableObject.CreateInstance<EntryWindow>();
+            try
+            {
+                host.ShowUtility();
+                host.position = new Rect(120, 160, 320, 280);
+                var list = new UIToolkit.ListView
+                {
+                    fixedItemHeight = 26,
+                    selectionType = UIToolkit.SelectionType.Multiple,
+                    makeItem = () => new UIToolkit.Label(),
+                    bindItem = (item, i) => ((UIToolkit.Label)item).text = i.ToString()
+                };
+                list.style.flexGrow = 1;
+                host.rootVisualElement.Add(list);
+                bool writable = true;
+                using var entries = new YLFramework.Editor.Common.YLEditorEntries<Object>(list, asset,
+                    () => asset.items, () => writable);
+                int moves = 0;
+                entries.Reordered += () => moves++;
+                entries.Refresh();
+                entries.SetSelection(new[] { 1, 3 });
+                var scroll = UIToolkit.UQueryExtensions.Q<UIToolkit.ScrollView>(list);
+                var line = UIToolkit.UQueryExtensions.Q<UIToolkit.VisualElement>(list, className: "yl-insertion-line");
+                double until = EditorApplication.timeSinceStartup + 3;
+                while (!(list.GetRootElementForIndex(3)?.worldBound.height > 0) &&
+                    EditorApplication.timeSinceStartup < until)
+                {
+                    yield return null;
+                }
+                var viewport = scroll.contentViewport.worldBound;
+                var edge = new Vector2(viewport.center.x, viewport.yMax - 5);
+                var from = list.GetRootElementForIndex(1).worldBound.center;
+                Mouse(EventType.MouseDown, from);
+                Mouse(EventType.MouseDrag, edge);
+                Assert.That(line.style.display.value, Is.EqualTo(UIToolkit.DisplayStyle.Flex));
+                until = EditorApplication.timeSinceStartup + 3;
+                while (scroll.scrollOffset.y < 78 && EditorApplication.timeSinceStartup < until)
+                {
+                    yield return null;
+                }
+                Assert.That(scroll.scrollOffset.y, Is.GreaterThanOrEqualTo(78));
+                Assert.That(moves, Is.Zero);
+
+                writable = false;
+                until = EditorApplication.timeSinceStartup + 2;
+                while (line.style.display.value != UIToolkit.DisplayStyle.None && EditorApplication.timeSinceStartup < until)
+                {
+                    yield return null;
+                }
+                Assert.That(line.style.display.value, Is.EqualTo(UIToolkit.DisplayStyle.None));
+                var stopped = scroll.scrollOffset.y;
+                until = EditorApplication.timeSinceStartup + .14;
+                while (EditorApplication.timeSinceStartup < until)
+                {
+                    yield return null;
+                }
+                Assert.That(scroll.scrollOffset.y, Is.EqualTo(stopped));
+                Mouse(EventType.MouseUp, edge);
+                Assert.That(moves, Is.Zero);
+                Assert.That(asset.items, Is.EqualTo(original));
+
+                void Mouse(EventType type, Vector2 point) =>
+                    host.SendEvent(new Event { type = type, mousePosition = point, button = 0, clickCount = 1 });
+            }
+            finally
+            {
+                host.Close();
+            }
+        }
+
+        private sealed class EntryWindow : EditorWindow
+        {
         }
 
         [UnityTest]

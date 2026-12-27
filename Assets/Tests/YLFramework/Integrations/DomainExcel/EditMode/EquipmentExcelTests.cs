@@ -204,6 +204,31 @@ namespace YLFramework.Domain.Excel.Tests
         }
 
         [Test]
+        public void EquipmentMenuRemembersOnlyACompletedExportAndRejectsDeletionDuringConfirmation()
+        {
+            File.WriteAllText(path, "original");
+            var error = Assert.Throws<InvalidOperationException>(() => DomainExcelAssetTests.ExportFromMenu(root, path, false, _ =>
+            {
+                File.Delete(path);
+                return true;
+            }));
+            Assert.That(error.Message, Does.Contain("重新选择导出路径"));
+            Assert.That(File.Exists(path), Is.False);
+            Assert.That(DomainExcelCommands.GetEquipmentWorkbook(root), Is.Empty);
+
+            File.WriteAllText(path, "external");
+            EditorUtility.SetDirty(root);
+            Assert.Throws<InvalidOperationException>(() => DomainExcelAssetTests.ExportFromMenu(root, path, false, _ => true));
+            Assert.That(File.ReadAllText(path), Is.EqualTo("external"));
+            Assert.That(DomainExcelCommands.GetEquipmentWorkbook(root), Is.Empty);
+            AssetDatabase.SaveAssetIfDirty(root);
+            DomainExcelAssetTests.ExportFromMenu(root, path, false, _ => true);
+            Assert.That(DomainExcelCommands.GetEquipmentWorkbook(root), Is.EqualTo(Path.GetFullPath(path)));
+            using var plan = Preview();
+            Assert.That(plan.Errors, Is.Empty);
+        }
+
+        [Test]
         public void EquipmentSubAssetCannotReplaceAnExistingWorkbook()
         {
             var nested = ScriptableObject.CreateInstance<EquipmentsConfig>();

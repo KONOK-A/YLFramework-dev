@@ -2186,6 +2186,7 @@ if ($mode -eq 'failed') { exit 17 }
                 'Assets/Tests/EditMode/EditCase.cs' = 'class EditCase {}'
                 'Assets/Tests/PlayMode/PlayCase.cs' = 'class PlayCase {}'
                 'Assets/Tests/YLFramework/Infrastructure/Editor/YLTestEntry.cs' = 'class Entry {}'
+                'Assets/Tests/YLFramework/Infrastructure/Editor/TestClipboard.cs' = 'class TestClipboard {}'
                 'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerProcess.cs' = 'class PlayerProcess {}'
                 'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerAcceptance.cs' = 'class PlayerAcceptance {}'
                 'Assets/Tests/YLFramework/Infrastructure/Editor/YLFramework.Tests.Infrastructure.Editor.asmdef' = '{"name":"Fixture.Entry"}'
@@ -2606,6 +2607,7 @@ if ($mode -eq 'failed') { exit 17 }
             $fixture = Invoke-NativePackageFixture -EditorVersion '6000.3.27f1'
             $paths = $fixture.summary.inputIdentity.files.path
             Assert-That ('Assets/Tests/YLFramework/Infrastructure/Editor/PlayerProcess.cs' -cin $paths -and
+                'Assets/Tests/YLFramework/Infrastructure/Editor/TestClipboard.cs' -cin $paths -and
                 'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerAcceptance.cs.meta' -cin $paths -and
                 'Assets/Tests/YLFramework/Infrastructure/Editor.meta' -cnotin $paths) 'Infrastructure sync must preserve existing host-owned folder metadata.'
             $timings = $fixture.summary.timings

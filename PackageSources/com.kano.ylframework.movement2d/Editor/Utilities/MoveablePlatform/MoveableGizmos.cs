@@ -142,10 +142,11 @@ namespace YLFramework.Editor.Platform2D
         private static Component _target;
         private static Action _drawScene;
         private static Action<int> _selectRow;
+        private static (int ViewId, int Control, bool Cancelled) _capture;
 
         static MovementSceneEditing()
         {
-            Selection.selectionChanged += Finish;
+            Selection.selectionChanged += FinishIfInvalid;
             EditorApplication.playModeStateChanged += _ => Finish();
             Undo.undoRedoPerformed += () => Select(-1);
             SceneView.beforeSceneGui += MoveableGizmos.ClearPendingLabel;
@@ -229,10 +230,23 @@ namespace YLFramework.Editor.Platform2D
         {
             if (_owner)
             {
+                if (SelectedIndex != index && _capture.Control != 0)
+                {
+                    _capture.Cancelled = true;
+                }
                 SelectedIndex = index;
                 _selectRow(index);
                 _owner.Repaint();
                 SceneView.RepaintAll();
+            }
+        }
+
+        private static void FinishIfInvalid()
+        {
+            // Undo 可能重发当前选区。编辑对象仍有效时，由撤销回调单独清除行选择。
+            if (_drawScene != null && (!_owner || _owner.target != _target || !CanEdit(_target)))
+            {
+                Finish();
             }
         }
 
@@ -243,12 +257,44 @@ namespace YLFramework.Editor.Platform2D
                 return;
             }
 
+            // 选择变动或 Inspector 停用时可能正在另一个窗口绘制。等原 SceneView 再次处理事件才归还捕获。
+            _capture.Cancelled = true;
             Select(-1);
             SelectedIndex = -1;
             _owner = null;
             _target = null;
             _drawScene = null;
             _selectRow = null;
+        }
+
+        private static bool TryEndHandleCapture(int viewId, int hotControl, bool focused)
+        {
+            if (_capture.ViewId != viewId || _capture.Control == 0)
+            {
+                return false;
+            }
+
+            bool ownsControl = _capture.Control == hotControl;
+            if (ownsControl && focused && !_capture.Cancelled)
+            {
+                return false;
+            }
+
+            // Unity 已经释放或其他工具已接管时，只丢弃记录。
+            _capture = default;
+            return ownsControl;
+        }
+
+        private static void TrackHandleCapture(int viewId, int before, int after)
+        {
+            if (before == 0 && after != 0)
+            {
+                _capture = (viewId, after, false);
+            }
+            else if (viewId == _capture.ViewId && after != _capture.Control)
+            {
+                _capture = default;
+            }
         }
 
         private static void HandleSceneGUI(SceneView view)
@@ -269,14 +315,15 @@ namespace YLFramework.Editor.Platform2D
                 }
             }
 
+            FinishIfInvalid();
+            if (_capture.Control != 0 &&
+                TryEndHandleCapture(view.GetInstanceID(), GUIUtility.hotControl, EditorWindow.focusedWindow == view))
+            {
+                GUIUtility.hotControl = 0;
+                EditorGUIUtility.SetWantsMouseJumping(0);
+            }
             if (_drawScene == null)
             {
-                return;
-            }
-
-            if (!_owner || _owner.target != _target || !CanEdit(_target))
-            {
-                Finish();
                 return;
             }
 
@@ -286,7 +333,12 @@ namespace YLFramework.Editor.Platform2D
                 || eventType == EventType.MouseDown && (sceneEvent.alt || UnityEditor.Tools.viewToolActive);
             if (!isNavigation)
             {
+                int before = GUIUtility.hotControl;
                 _drawScene();
+                if (isMouseButtonEvent && (eventType == EventType.MouseDown || before != 0))
+                {
+                    TrackHandleCapture(view.GetInstanceID(), before, GUIUtility.hotControl);
+                }
                 return;
             }
 

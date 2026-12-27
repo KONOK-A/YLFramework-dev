@@ -1,41 +1,37 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
 using YLFramework.Editor.Common;
 using YLFramework.Editor.Domain;
 using YLFramework.Mission;
 
 namespace YLFramework.Editor.Mission
 {
-    /// <summary>任务配表窗口，在同一配表中分别浏览和编辑任务与参数。</summary>
-    public class ConfigsWindow : SplitWindow
+    /// <summary>任务配表窗口。在同一配表中分别保留任务和参数的搜索、选择及滚动位置。</summary>
+    public partial class ConfigsWindow : SplitWindow
     {
         private const string SelectGuidKey = "YLFramework.MissionSystem.SELECT_GUID_KEY";
-        private static readonly string[] _tabs = { "任务", "参数" };
-        private readonly GameplayWindowGUI _windowGui = new();
 
         [SerializeField] private TreeViewStateGroup treeViewStateGroup = new();
         [SerializeField] private TreeViewStateGroup treeViewStateGroupParam = new();
         [SerializeField] private bool showParameters;
         [SerializeField] private bool showDetails;
 
-        internal MissionListTree MissionListTree;
-        internal ParamListTree ParamListTree;
         internal MissionsConfig CurrentMissionConfig;
-
-        private bool _shouldRefresh = true;
-        private MissionConfigData _mission;
-        private MissionParameter _parameter;
+        private GameplayWindowView _view;
+        private Missions _missions;
         private MissionConfigData _returnMission;
-        private int _selectedCount;
         private int? _pendingMissionId;
         private Vector2 _missionScroll;
         private Vector2 _parameterScroll;
 
-        /// <summary>任务选择切换等待下一次 Layout 时的 GUI 事件数。</summary>
+        /// <summary>保留原有序列化计数。编辑器已改为同步切换任务。</summary>
         public int idChangeCount;
 
-        /// <summary>参数选择切换等待下一次 Layout 时的 GUI 事件数。</summary>
+        /// <summary>保留原有序列化计数。编辑器已改为同步切换参数。</summary>
         public int parameterIdChangeCount;
 
         internal static string SelectGuid
@@ -63,24 +59,101 @@ namespace YLFramework.Editor.Mission
         {
             titleContent = new GUIContent("YL 任务配置", "任务配置窗口");
             minSize = new Vector2(300, 240);
-            _shouldRefresh = true;
+            Undo.undoRedoPerformed += HandleUndo;
+            EditorApplication.playModeStateChanged += OnPlayModeChanged;
+        }
+
+        private void OnDisable()
+        {
+            Undo.undoRedoPerformed -= HandleUndo;
+            EditorApplication.playModeStateChanged -= OnPlayModeChanged;
+            ReleaseView();
+        }
+
+        private void ReleaseView()
+        {
+            _missions?.Dispose();
+            _missions = null;
+            ReleaseParameters();
+            _view = null;
+            idChangeCount = 0;
+            parameterIdChangeCount = 0;
+        }
+
+        private void CreateGUI()
+        {
+            if (GetType() == typeof(ConfigsWindow))
+            {
+                InitializeView();
+            }
+        }
+
+        private void InitializeView()
+        {
+            if (!CurrentMissionConfig)
+            {
+                CurrentMissionConfig = GetCurrentConfig();
+            }
+            BuildView();
+            if (_pendingMissionId is int id && CurrentMissionConfig)
+            {
+                _pendingMissionId = null;
+                SetSelection(id);
+            }
         }
 
         private void OnProjectChange()
         {
-            _shouldRefresh = true;
-            Repaint();
+            if (_view == null)
+            {
+                return;
+            }
+            if (!CurrentMissionConfig)
+            {
+                SetCurrentConfigs(GetCurrentConfig());
+                return;
+            }
+            CurrentMissionConfig.ClearCache();
+            _missions?.Refresh(rebuildFields: false);
+            _boundName = null;
+            RefreshParameters();
+        }
+
+        private void HandleUndo()
+        {
+            if (_view == null || !CurrentMissionConfig)
+            {
+                OnProjectChange();
+                return;
+            }
+            CurrentMissionConfig.ClearCache();
+            _missions?.Refresh(rebuildFields: true);
+            RefreshParameters(restoreSelection: true);
+        }
+
+        private void OnPlayModeChanged(PlayModeStateChange change)
+        {
+            if (CurrentMissionConfig && _parameters != null &&
+                change is PlayModeStateChange.EnteredPlayMode or PlayModeStateChange.EnteredEditMode)
+            {
+                _columns.ShowHeader();
+                _values.RefreshRuntimeValues();
+                RefreshParameters(restoreSelection: true);
+            }
         }
 
         private void OnInspectorUpdate()
         {
-            if (showParameters && EditorApplication.isPlaying)
+            if (!CurrentMissionConfig || _parameters == null)
             {
-                Repaint();
+                return;
+            }
+            _view.UpdateDirtyState(EditorUtility.IsDirty(CurrentMissionConfig));
+            if (EditorApplication.isPlaying)
+            {
+                RefreshRuntimeValues();
             }
         }
-
-        private void OnDisable() => ReleaseTrees();
 
         internal MissionsConfig GetCurrentConfig()
         {
@@ -89,19 +162,20 @@ namespace YLFramework.Editor.Mission
             return selected ? selected : MissionsConfigController.GetAllConfigs().FirstOrDefault();
         }
 
-        internal bool IsEmpty() => !CurrentMissionConfig || !CurrentMissionConfig.missions.Any(mission => mission);
-
-        /// <summary>切换源配表，为任务和参数分别恢复该配表原有的树状态。</summary>
-        /// <param name="missionsConfig">要编辑的源配表。为空时释放两棵列表树。</param>
+        /// <summary>切换源配表，恢复其列表状态。切换前提交正在编辑的字段。</summary>
+        /// <param name="missionsConfig">要编辑的源配表。为空时释放列表。</param>
         public void SetCurrentConfigs(MissionsConfig missionsConfig)
         {
-            ReleaseTrees();
+            if (_view != null && !_view.CommitFields())
+            {
+                return;
+            }
             CurrentMissionConfig = missionsConfig;
             _pendingMissionId = null;
             _returnMission = null;
             showParameters = false;
             showDetails = false;
-            ClearTextFocus();
+            _missionScroll = _parameterScroll = Vector2.zero;
             if (missionsConfig)
             {
                 string guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(missionsConfig));
@@ -109,280 +183,145 @@ namespace YLFramework.Editor.Mission
                 {
                     SelectGuid = guid;
                 }
-
-                int hash = missionsConfig.GetHashCode();
-                MissionListTree = new MissionListTree(treeViewStateGroup.Get(hash), missionsConfig);
-                ParamListTree = new ParamListTree(treeViewStateGroupParam.Get(hash), missionsConfig);
-                MissionListTree.DetailsRequested += ShowDetailPage;
-                ParamListTree.DetailsRequested += ShowDetailPage;
-                MissionListTree.Reload();
-                ParamListTree.Reload();
             }
-
-            _shouldRefresh = false;
-            Repaint();
+            if (_view != null)
+            {
+                BuildView();
+            }
         }
 
-        /// <summary>定位当前配表中的任务，并打开任务详情。</summary>
-        /// <param name="id">当前配表内的任务 ID。任务列表尚未建立时暂存到刷新后再定位。</param>
+        /// <summary>选择当前配表中的唯一任务。尚未建立视图时先暂存。</summary>
+        /// <param name="id">当前配表内的任务 ID。</param>
         public void SetSelection(int id)
         {
-            if (MissionListTree == null)
+            if (_view == null || !CurrentMissionConfig)
             {
                 _pendingMissionId = id;
-                _shouldRefresh = true;
-                Repaint();
                 return;
             }
-            showParameters = false;
-            MissionListTree.SelectAndReveal(new[] { id });
+            if (SwitchPage(false))
+            {
+                _missions.SelectAndReveal(id);
+            }
+        }
+
+        private void BuildView()
+        {
+            ReleaseView();
+            _view = new GameplayWindowView(this, showParameters ? "参数" : "任务", showDetails, value => showDetails = value);
+            var table = CurrentMissionConfig;
+            if (!table)
+            {
+                _view.ShowEmpty("尚未创建任务配表", "新建配表", CreateNew);
+                return;
+            }
+
+            _view.AddTableToolbar(table, MissionsConfigController.GetAllConfigs, TableName, SetCurrentConfigs, CreateNew);
+            var tabs = new VisualElement();
+            tabs.AddToClassList("yl-tab-strip");
+            _view.ListPane.Add(tabs);
+            AddTab("mission-tab", "任务", false);
+            AddTab("parameter-tab", "参数", true);
+            if (showParameters)
+            {
+                BuildParameters(table);
+            }
+            else
+            {
+                _missions = new Missions(this, table);
+                _missions.Restore();
+            }
+
+            void AddTab(string name, string title, bool parameters)
+            {
+                var tab = new VisualElement();
+                tab.AddToClassList("yl-tab-item");
+                tab.EnableInClassList("yl-tab-active", showParameters == parameters);
+                tab.Add(new Button(() => SwitchPage(parameters)) { text = title, name = name });
+                var underline = new VisualElement { pickingMode = PickingMode.Ignore };
+                underline.AddToClassList("yl-tab-underline");
+                tab.Add(underline);
+                tabs.Add(tab);
+            }
+        }
+
+        private bool SwitchPage(bool parameters)
+        {
+            if (!_view.CommitFields())
+            {
+                return false;
+            }
+            if (showParameters != parameters)
+            {
+                if (showParameters)
+                {
+                    _parameterScroll = _view.Details.scrollOffset;
+                    _returnMission = null;
+                }
+                else
+                {
+                    _missionScroll = _view.Details.scrollOffset;
+                }
+                showParameters = parameters;
+                BuildView();
+                var details = _view.Details;
+                details.schedule.Execute(() => details.scrollOffset = parameters ? _parameterScroll : _missionScroll);
+            }
+            return true;
         }
 
         internal void LocateParameter(string name)
         {
-            if (ParamListTree == null || !ParamListTree.TrySelectParameter(name))
+            if (string.IsNullOrEmpty(name) || !CurrentMissionConfig ||
+                CurrentMissionConfig.parameters.Count(item => item?.name == name) != 1)
             {
                 return;
             }
-
-            _returnMission = _mission;
-            showParameters = true;
-            showDetails = true;
-            ExitCurrentGui();
+            _returnMission = _missions?.Current;
+            if (SwitchPage(true))
+            {
+                ShowParameters(new[] { CurrentMissionConfig.parameters.FindIndex(item => item?.name == name) });
+            }
         }
 
         private void ReturnToMission()
         {
-            var mission = _returnMission;
-            _returnMission = null;
-            if (mission && CurrentMissionConfig && CurrentMissionConfig.missions.Contains(mission))
+            if (_returnMission && CanLocate(CurrentMissionConfig, _returnMission, _returnMission.id))
             {
-                SetSelection(mission.id);
-                ExitCurrentGui();
+                SetSelection(_returnMission.id);
             }
-        }
-
-        private void RefreshTrees()
-        {
-            if (!CurrentMissionConfig || MissionListTree == null || ParamListTree == null ||
-                MissionListTree.MissionsConfig != CurrentMissionConfig)
-            {
-                int? pending = _pendingMissionId;
-                SetCurrentConfigs(CurrentMissionConfig ? CurrentMissionConfig : GetCurrentConfig());
-                if (pending.HasValue && MissionListTree != null)
-                {
-                    SetSelection(pending.Value);
-                }
-            }
-            else
-            {
-                CurrentMissionConfig.ClearCache();
-                MissionListTree.Reload();
-                ParamListTree.Reload();
-            }
-
-            _shouldRefresh = false;
-        }
-
-        private void ReleaseTrees()
-        {
-            MissionListTree?.Dispose();
-            ParamListTree?.Dispose();
-            MissionListTree = null;
-            ParamListTree = null;
-            _mission = null;
-            _parameter = null;
-            _selectedCount = 0;
-            _missionScroll = Vector2.zero;
-            _parameterScroll = Vector2.zero;
-            idChangeCount = 0;
-            parameterIdChangeCount = 0;
-            MissionConfigDataInspector.Instance.ReleaseSelection();
-            MissionParameterInspector.ReleaseSelection();
-        }
-
-        private void ShowDetailPage()
-        {
-            showDetails = true;
-            Repaint();
         }
 
         private static string TableName(MissionsConfig table) =>
             string.IsNullOrWhiteSpace(table.displayName) ? table.name : table.displayName;
 
-        /// <summary>在布局阶段刷新配表和运行值，绘制当前任务或参数页。</summary>
+        /// <summary>为外部派生窗口按当前可见分栏转发绘制钩子。</summary>
+        /// <remarks>派生窗口调用基类一次以使用默认布局。整窗自绘时不调用基类，默认控件不会挂载。</remarks>
         protected override void OnGUI()
         {
-            bool layout = Event.current.type == EventType.Layout;
-            if (layout && _shouldRefresh)
+            if (GetType() == typeof(ConfigsWindow))
             {
-                RefreshTrees();
-            }
-
-            if (!CurrentMissionConfig || MissionListTree == null || ParamListTree == null)
-            {
-                GameplayWindowGUI.DrawEmpty(new Rect(0, 0, position.width, position.height),
-                    "尚未创建任务配表", "新建配表", CreateNew);
+                _view?.Split.SyncRatio();
                 return;
             }
 
-            if (layout && showParameters)
+            if (_view == null)
             {
-                ParamListTree.RefreshRuntimeValues();
+                InitializeView();
             }
-
-            UpdateDetail(layout);
-            bool wasShowingDetails = showDetails;
-            _windowGui.DrawTableToolbar(position.width, CurrentMissionConfig, MissionsConfigController.GetAllConfigs,
-                TableName, SetCurrentConfigs, CreateNew);
-            _windowGui.DrawBody(this, ref horizontalSplitPercent, ref showDetails,
-                showParameters ? "参数" : "任务", DrawGuiLeft, DrawGuiRight, Status());
-            if (wasShowingDetails != showDetails)
+            if (CurrentMissionConfig)
             {
-                Repaint();
+                _view.Split.DrawExtensions(DrawGuiLeft, DrawGuiRight);
             }
         }
 
-        /// <summary>切换任务与参数列表，分别保留搜索和选择。</summary>
-        /// <param name="rect">当前列表页的显示范围。</param>
-        protected override void DrawGuiLeft(Rect rect)
-        {
-            int page = GUI.Toolbar(new Rect(rect.x + 8, rect.y + 6, rect.width - 16, 22),
-                showParameters ? 1 : 0, _tabs);
-            if (showParameters != (page == 1))
-            {
-                showParameters = page == 1;
-                ExitCurrentGui();
-            }
+        /// <summary>使用默认任务或参数列表。完全自绘左栏时无需调用基类。</summary>
+        /// <param name="rect">分配的左栏区域。</param>
+        protected override void DrawGuiLeft(Rect rect) => _view?.Split.UseLeft();
 
-            rect.yMin += 26;
-            if (showParameters)
-            {
-                _windowGui.DrawEntries(rect, ParamListTree, "参数", ParamListTree.TotalCount, ParamListTree.ShowCreateMenu,
-                    searchHint: "搜索参数名称或说明", drawHeader: ParamListTree.DrawHeader);
-            }
-            else
-            {
-                _windowGui.DrawEntries(rect, MissionListTree, "任务", MissionListTree.TotalCount,
-                    MissionListTree.ShowCreateMenu, searchHint: "搜索任务名称、ID 或说明");
-            }
-        }
-
-        private string Status()
-        {
-            int total = showParameters ? ParamListTree.TotalCount : MissionListTree.TotalCount;
-            int matches = showParameters ? ParamListTree.MatchCount : MissionListTree.MatchCount;
-            string search = showParameters ? ParamListTree.searchString : MissionListTree.searchString;
-            string count = string.IsNullOrEmpty(search) ? $"共 {total} 项" : $"匹配 {matches} / {total} 项";
-            return $"{count}    ·    已选择 {_selectedCount} 项";
-        }
-
-        private void UpdateDetail(bool layout)
-        {
-            var selection = showParameters ? ParamListTree.VisibleSelection() : MissionListTree.VisibleSelection();
-            MissionConfigData mission = selection.Length == 1 && !showParameters
-                ? CurrentMissionConfig.GetMissionConfigData(selection[0]) : null;
-            MissionParameter parameter = selection.Length == 1 && showParameters
-                ? ParamListTree.GetMissionParameter(selection[0]) : null;
-            if (_mission == mission && ReferenceEquals(_parameter, parameter) && _selectedCount == selection.Length)
-            {
-                return;
-            }
-
-            // 同一帧中输入事件可能先改变选择。等到 Layout 再更换序列化目标，让延迟输入仍提交给原条目。
-            if (!layout)
-            {
-                if (showParameters)
-                {
-                    parameterIdChangeCount++;
-                }
-                else
-                {
-                    idChangeCount++;
-                }
-                Repaint();
-                return;
-            }
-
-            if ((_mission || _parameter != null) && EditorGUIUtility.editingTextField && !_windowGui.SearchHasFocus)
-            {
-                ClearTextFocus();
-            }
-            if (_mission != mission)
-            {
-                MissionConfigDataInspector.Instance.ReleaseSelection();
-                if (_mission && mission)
-                {
-                    _missionScroll = Vector2.zero;
-                }
-            }
-            if (!ReferenceEquals(_parameter, parameter))
-            {
-                MissionParameterInspector.ReleaseSelection();
-                if (_parameter != null && parameter != null)
-                {
-                    _parameterScroll = Vector2.zero;
-                }
-            }
-
-            _mission = mission;
-            _parameter = parameter;
-            _selectedCount = selection.Length;
-            idChangeCount = 0;
-            parameterIdChangeCount = 0;
-        }
-
-        /// <summary>按当前页绘制单个任务或参数的详情。由任务定位参数时提供返回入口。</summary>
-        /// <param name="rect">详情页的绘制范围。</param>
-        protected override void DrawGuiRight(Rect rect)
-        {
-            if (_selectedCount > 1)
-            {
-                GameplayWindowGUI.DrawEmpty(rect, $"已选择 {_selectedCount} 项，请选择单个条目进行编辑");
-            }
-            else if (showParameters && _parameter != null)
-            {
-                _windowGui.DrawDetail(rect, _parameter.name, MissionParameterInspector.GetTypeLabel(_parameter.type),
-                    null, ref _parameterScroll, DrawParameterFields);
-            }
-            else if (!showParameters && _mission)
-            {
-                string title = string.IsNullOrWhiteSpace(_mission.missionName) ? "（未命名任务）" : _mission.missionName;
-                _windowGui.DrawDetail(rect, title, $"ID {_mission.id}", _mission, ref _missionScroll,
-                    () => MissionConfigDataInspector.Instance.OnInspectorGUI(_mission, this, CurrentMissionConfig));
-            }
-            else
-            {
-                GameplayWindowGUI.DrawEmpty(rect, showParameters ? "请选择要编辑的参数" : "请选择要编辑的任务");
-            }
-        }
-
-        private void DrawParameterFields()
-        {
-            if (_returnMission && GUILayout.Button($"返回任务 · {_returnMission.missionName}"))
-            {
-                ReturnToMission();
-            }
-            MissionParameterInspector.OnInspectorGUI(CurrentMissionConfig, _parameter, ParamListTree);
-        }
-
-        private static void ClearTextFocus()
-        {
-            if (Event.current != null)
-            {
-                GUI.FocusControl(null);
-            }
-        }
-
-        private void ExitCurrentGui()
-        {
-            ClearTextFocus();
-            Repaint();
-            if (Event.current != null)
-            {
-                GUIUtility.ExitGUI();
-            }
-        }
+        /// <summary>显示当前页详情。完全自绘右栏时无需调用基类。</summary>
+        /// <param name="rect">分配的右栏区域。</param>
+        protected override void DrawGuiRight(Rect rect) => _view?.Split.UseRight();
 
         private void CreateNew()
         {
@@ -396,7 +335,105 @@ namespace YLFramework.Editor.Mission
                 MissionsConfigController.GetAllConfigs().Select(item => item.startId));
             MissionsConfigController.CreateAsset(table, path);
             SetCurrentConfigs(table);
-            ExitCurrentGui();
+        }
+
+        private sealed class Missions : GameplayEntriesView<MissionConfigData>
+        {
+            private readonly ConfigsWindow _window;
+            private readonly MissionsConfig _table;
+
+            internal Missions(ConfigsWindow window, MissionsConfig table)
+                : base(window._view, table, window.treeViewStateGroup.Get(table.GetHashCode()), "任务")
+            {
+                _window = window;
+                _table = table;
+            }
+
+            protected override IList<MissionConfigData> Rows => _table.missions;
+            protected override string SearchHint => "搜索任务、ID、说明或参数";
+            protected override bool KeepMatchingFilter => true;
+            protected override int Id(MissionConfigData data) => data.id;
+
+            protected override string Title(MissionConfigData data) =>
+                string.IsNullOrWhiteSpace(data.missionName) ? "（未命名任务）" : data.missionName;
+
+            protected override bool Matches(MissionConfigData item)
+            {
+                if (base.Matches(item))
+                {
+                    return true;
+                }
+                string query = View.Search.value;
+                return item && (item.description?.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    item.conditions.Any(condition =>
+                        condition?.paramName?.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0));
+            }
+
+            protected override void BindRow(GameplayEntryRow row, int slot, MissionConfigData data)
+            {
+                var icon = GameplayWindowGUI.GetIcon(data.icon?.projectName, data.icon?.iconName);
+                row.Bind(slot, icon, data.id.ToString(), Title(data), data.description);
+            }
+
+            protected override void BuildFields(DomainFields fields, MissionConfigData data)
+            {
+                var details = View.Details;
+                fields.AddSection(details, "基础信息", nameof(data.missionName), nameof(data.id),
+                    nameof(data.parent), nameof(data.icon), nameof(data.description));
+                var conditions = fields.AddSection(details, "完成条件", nameof(data.resetParamOnCompleted));
+                fields.AddSpecial(conditions, nameof(data.conditions), (parent, property) =>
+                    MissionConditionsView.Add(parent, _window, data, property, () => IsCurrent(data),
+                        version => ReferenceChanged(data, version)));
+                fields.AddSection(details, "任务奖励", nameof(data.rewards));
+                fields.AddSection(details, "脚本绑定", nameof(data.missionTypeClassFullName), "m_Script");
+            }
+
+            protected override void AddCreationItems(YLEditorMenu menu, string prefix)
+            {
+                DomainScriptField.AddCreationItems(menu, prefix, () => _table.GetDataType(),
+                    typeof(MissionConfigData), typeof(MissionBase), (type, script) =>
+                    {
+                        if (CanWrite())
+                        {
+                            SelectAndReveal(MissionsConfigController.Create(type, _table, script));
+                        }
+                    });
+            }
+
+            protected override int[] Copy(MissionConfigData[] targets) => MissionsConfigController.Copy(_table, targets);
+
+            protected override bool Delete(MissionConfigData[] targets, Func<bool> isCurrent) =>
+                MissionAuthoring.ConfirmDelete(_table, targets, EditorUtility.DisplayDialog, isCurrent);
+
+            protected override void AddClipboardItems(YLEditorMenu menu, MissionConfigData[] targets, Func<bool> isCurrent)
+            {
+                string reason = isCurrent() ? null : "请先核对任务和配表状态";
+                if (targets.Length > 0)
+                {
+                    menu.Add("复制", () =>
+                    {
+                        if (isCurrent())
+                        {
+                            MissionAuthoring.CopyToClipboard(targets);
+                        }
+                    }, reason);
+                }
+
+                menu.Add("粘贴", () =>
+                {
+                    if (isCurrent())
+                    {
+                        var ids = MissionAuthoring.Paste(_table);
+                        if (ids.Length == 0)
+                        {
+                            YLEditorFeedback.ShowToast(View.Status, "任务已失效，请重新复制", YLEditorFeedback.FeedbackKind.Warning);
+                            return;
+                        }
+                        SelectAndReveal(ids);
+                    }
+                }, reason ?? (GUIUtility.systemCopyBuffer.StartsWith(MissionAuthoring.MissionCopyFlag,
+                    StringComparison.Ordinal) ? null : "请先复制任务"));
+            }
         }
     }
 }

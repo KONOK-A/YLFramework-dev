@@ -29,28 +29,31 @@ namespace YLFramework.Editor.Buff
             int id = EditorGUI.DelayedIntField(rect, scope.content, serializedProperty.intValue);
             if (EditorGUI.EndChangeCheck())
             {
-                var buff = (BuffConfigData)serializedProperty.serializedObject.targetObject;
-                if (IsIdTaken(id, buff))
-                {
-                    _validationMessage = $"Buff ID {id} 已被占用，请输入其他 ID。";
-                }
-                else
-                {
-                    _validationMessage = null;
-                    serializedProperty.intValue = id;
-                    serializedProperty.serializedObject.ApplyModifiedProperties();
-                    buff.Rename();
-                    if (buff.parent)
-                    {
-                        buff.parent.ClearCache();
-                    }
-                }
+                _validationMessage = SetId(serializedProperty, id);
             }
 
             if (!string.IsNullOrEmpty(_validationMessage))
             {
                 EditorGUILayout.HelpBox(_validationMessage, MessageType.Error);
             }
+        }
+
+        internal static string SetId(SerializedProperty property, int id, ScriptableObject owner = null)
+        {
+            var buff = (BuffConfigData)property.serializedObject.targetObject;
+            if (IsIdTaken(id, buff))
+            {
+                return $"Buff ID {id} 已被占用，请输入其他 ID。";
+            }
+            if (!DomainInspectorFields.EnsureParent(property.serializedObject, owner))
+            {
+                return "所属配表缺失，无法修改 ID。";
+            }
+
+            property.intValue = id;
+            property.serializedObject.ApplyModifiedProperties();
+            buff.Rename();
+            return null;
         }
 
         private static bool IsIdTaken(int id, BuffConfigData current)

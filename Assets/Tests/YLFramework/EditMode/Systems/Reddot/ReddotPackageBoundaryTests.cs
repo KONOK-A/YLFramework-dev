@@ -1,13 +1,13 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections;
-using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
-using UnityEditor.IMGUI.Controls;
 using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.RedDots;
 
 namespace YLFramework.Tests.Extensions.Domain
@@ -34,6 +34,80 @@ namespace YLFramework.Tests.Extensions.Domain
             Assert.That(AssetDatabase.AssetPathToGUID(Root + "Reddot.cs"), Is.EqualTo("3ff4191f5232945449bde5c92a1b497d"));
             Assert.That(AssetDatabase.AssetPathToGUID(Root + "ReddotManager.cs"), Is.EqualTo("13f96a08d4b3e054986887b7cb3422b4"));
             Assert.That(AssetDatabase.AssetPathToGUID("Packages/com.kano.ylframework/Runtime/Systems/Reddot/Reddot.cs"), Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator RestoringWideDiagnosticLayoutKeepsTheDragTargetAtTheActualPaneBoundary()
+        {
+            var type = Type.GetType("YLFramework.RedDots.Editor.ReddotDebugWindow, YLFramework.RedDots.Editor", true);
+            var previous = EditorWindow.focusedWindow;
+            var window = (EditorWindow)ScriptableObject.CreateInstance(type);
+            try
+            {
+                window.ShowUtility();
+                var root = window.rootVisualElement;
+                var split = root.Q<TwoPaneSplitView>("reddot-split");
+                var left = root.Q("reddot-tree-pane");
+                var right = root.Q("reddot-detail-pane");
+                var handle = split.Q(className: "unity-two-pane-split-view__dragline-anchor");
+                var ratio = type.GetField("splitRatio", InstanceMembers);
+                float initial = (float)ratio.GetValue(window);
+                foreach (int width in new[] { 380, 640, 641, 820 })
+                {
+                    window.position = new Rect(64, 80, width, 460);
+                    for (int frame = 0; frame < 40 && !(Mathf.Abs(split.layout.width - width) < 1); frame++)
+                    {
+                        window.Repaint();
+                        yield return null;
+                    }
+                    yield return null;
+                    Assert.That(split.layout.width, Is.EqualTo(width).Within(1));
+                    Assert.That((float)ratio.GetValue(window), Is.EqualTo(initial));
+                }
+
+                float seam = right.worldBound.xMin;
+                Assert.That(seam, Is.EqualTo(left.worldBound.xMax).Within(2));
+                Assert.That(handle.worldBound.center.x, Is.EqualTo(seam).Within(2));
+                var hit = root.panel.Pick(new Vector2(seam, handle.worldBound.center.y));
+                Assert.That(hit == handle || hit != null && handle.Contains(hit), Is.True);
+
+                ratio.SetValue(window, 0.6f);
+                foreach (int width in new[] { 1000, 640, 1000 })
+                {
+                    window.position = new Rect(64, 80, width, 460);
+                    float wanted = width == 640 ? 320 : 600;
+                    for (int frame = 0; frame < 80 && (Mathf.Abs(split.layout.width - width) > 1 ||
+                        Mathf.Abs(left.layout.width - wanted) > 6); frame++)
+                    {
+                        window.Repaint();
+                        yield return null;
+                    }
+                    yield return null;
+                    Assert.That(left.layout.width, Is.InRange(wanted - 6, wanted + 1));
+                    if (width != 640)
+                    {
+                        continue;
+                    }
+                    foreach (int button in new[] { 1, 0 })
+                    {
+                        var point = handle.worldBound.center;
+                        var picked = root.panel.Pick(point);
+                        Assert.That(picked == handle || picked != null && handle.Contains(picked), Is.True);
+                        window.SendEvent(new Event { type = EventType.MouseDown, button = button, mousePosition = point });
+                        window.SendEvent(new Event { type = EventType.MouseUp, button = button, mousePosition = point });
+                        yield return null;
+                        Assert.That((float)ratio.GetValue(window), Is.EqualTo(0.6f));
+                    }
+                }
+            }
+            finally
+            {
+                window.Close();
+                if (previous)
+                {
+                    previous.Focus();
+                }
+            }
         }
 
         [Test]
@@ -122,8 +196,7 @@ namespace YLFramework.Tests.Extensions.Domain
             SetDiagnosticRowExpanded(tree, root + "/", true);
             SetDiagnosticRowExpanded(tree, root + "/Mail/", true);
             var selected = ReadDiagnosticRows(tree).Single(row => row.Path == root + "/Mail/Gift/");
-            tree.GetType().GetMethod("SetSelection", new[] { typeof(IList<int>), typeof(TreeViewSelectionOptions) })
-                .Invoke(tree, new object[] { new[] { selected.Id }, TreeViewSelectionOptions.None });
+            ReadView(tree).SetSelectionByIdWithoutNotify(new[] { selected.Id });
 
             using var earlier = ReddotManager.RegisterSource(root + "/Archive/Message", "earlier", 1);
             gift.SetValue(7);
@@ -140,6 +213,95 @@ namespace YLFramework.Tests.Extensions.Domain
             var paths = ReadDiagnosticRows(tree).Select(row => row.Path).ToArray();
             Assert.That(paths, Does.Contain(selected.Path));
             Assert.That(paths, Does.Not.Contain(root + "/Archive/Message/"));
+        }
+
+        [Test]
+        public void DiagnosticWindowDefersReplacementDuringPressAndClearsSamePathAcrossGenerations()
+        {
+            const string Path = "Mailbox/Event/Gifts";
+            var type = Type.GetType("YLFramework.RedDots.Editor.ReddotDebugWindow, YLFramework.RedDots.Editor", true);
+            var window = (EditorWindow)ScriptableObject.CreateInstance(type);
+            try
+            {
+                ReddotManager.Reset();
+                using var first = ReddotManager.RegisterSource(Path, "mail\\gift\n\t", 3);
+                type.GetMethod("CreateGUI", InstanceMembers).Invoke(window, null);
+                var sample = type.GetMethod("Sample", InstanceMembers);
+                sample.Invoke(window, null);
+                var root = window.rootVisualElement;
+                var tree = type.GetField("_tree", InstanceMembers).GetValue(window);
+                Assert.That(root.Query<TreeView>("reddot-tree").ToList(), Is.EqualTo(new[] { ReadView(tree) }));
+                type.GetMethod("SetFilter", InstanceMembers).Invoke(window, new object[] { "gifts", true });
+                var selected = ReadDiagnosticRows(tree).Single(row => row.Path == Path + "/");
+                ReadView(tree).SetSelectionById(selected.Id);
+                Assert.That(root.Q<Label>("reddot-path").text, Is.EqualTo(Path + "/"));
+                var clock = root.Q<Label>("reddot-time");
+                Assert.That(clock.text, Does.Match(@"^\d\d:\d\d:\d\d$"));
+                Assert.That(root.Q<Label>("reddot-status").text, Does.Not.Contain(clock.text));
+                var aggregate = root.Q<Label>("reddot-aggregate");
+                Assert.That(aggregate.text, Is.EqualTo("3"));
+                var source = root.Q<Label>("reddot-source");
+                Assert.That(source.text, Is.EqualTo(@"mail\\gift\n\t"));
+                Assert.That(source.tooltip, Is.EqualTo("mail\\gift\n\t"));
+                first.SetValue(5);
+                sample.Invoke(window, null);
+                Assert.That(root.Q<Label>("reddot-source"), Is.SameAs(source));
+                Assert.That(root.Q<Label>("reddot-time"), Is.SameAs(clock));
+                Assert.That(root.Q<Label>("reddot-aggregate"), Is.SameAs(aggregate));
+                Assert.That(aggregate.text, Is.EqualTo("5"));
+                Assert.That(ReadDiagnosticSelection(tree), Is.EqualTo(new[] { selected.Id }));
+
+                var press = type.GetField("_isPointerDown", InstanceMembers);
+                press.SetValue(window, true);
+                ReddotManager.Reset();
+                using var next = ReddotManager.RegisterSource(Path, "new source", 1);
+                sample.Invoke(window, null);
+                Assert.That(ReadDiagnosticSelection(tree), Is.EqualTo(new[] { selected.Id }));
+                Assert.That(root.Q<Label>("reddot-source"), Is.SameAs(source));
+                press.SetValue(window, false);
+                type.GetMethod("OnEditorUpdate", InstanceMembers).Invoke(window, null);
+                Assert.That(ReadDiagnosticSelection(tree), Is.Empty);
+                Assert.That(ReadDiagnosticRows(tree).Single(row => row.Path == Path + "/").Id, Is.Not.EqualTo(selected.Id));
+                Assert.That(root.Q<ScrollView>("reddot-details").style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(root.Q<Toggle>("reddot-positive").value, Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+                ReddotManager.Reset();
+            }
+        }
+
+        [Test]
+        public void ChangingOneVisibleNodeHighlightsOnlyThatValueUntilTheRowIsReused()
+        {
+            var name = "值变化-" + Guid.NewGuid().ToString("N");
+            using var left = ReddotManager.RegisterSource(name + "/Mailbox", "mail", 1);
+            using var right = ReddotManager.RegisterSource(name + "/Shop", "shop", 2);
+            object tree = CreateDiagnosticTree();
+            ApplyDiagnosticSnapshot(tree, name, name, false);
+            TreeView view = ReadView(tree);
+            int index = Array.FindIndex(ReadDiagnosticRows(tree), pair => pair.Path == name + "/Mailbox/");
+            Assert.That(index, Is.GreaterThanOrEqualTo(0));
+            var row = view.makeItem();
+            view.bindItem(row, index);
+            var number = row.Q<Label>("reddot-value");
+            Assert.That(number.text, Is.EqualTo("1"));
+            Assert.That(number.ClassListContains("reddot-changed"), Is.False);
+            left.SetValue(4);
+            ApplyDiagnosticSnapshot(tree, name, name, false);
+            Assert.That(number.text, Is.EqualTo("4"));
+            Assert.That(number.ClassListContains("reddot-changed"), Is.True);
+            view.unbindItem(row, index);
+            Assert.That(number.ClassListContains("reddot-changed"), Is.False);
+            view.bindItem(row, index);
+            Assert.That(number.ClassListContains("reddot-changed"), Is.False);
+            row.AddToClassList("yl-reduced-motion");
+            left.SetValue(3);
+            ApplyDiagnosticSnapshot(tree, name, name, false);
+            Assert.That(number.text, Is.EqualTo("3"));
+            Assert.That(number.ClassListContains("reddot-changed"), Is.False);
+            view.unbindItem(row, index);
         }
 
         private static object CreateDiagnosticTree()
@@ -159,27 +321,39 @@ namespace YLFramework.Tests.Extensions.Domain
 
         private static (int Id, string Path)[] ReadDiagnosticRows(object tree)
         {
-            var rows = (IEnumerable)tree.GetType().GetMethod("GetRows", Type.EmptyTypes).Invoke(tree, null);
-            return rows.Cast<object>().Select(row =>
+            var view = ReadView(tree);
+            var nodeType = tree.GetType().GetNestedType("Node", BindingFlags.NonPublic);
+            var itemAt = typeof(TreeView).GetMethods().Single(method =>
+                method.Name == "GetItemDataForIndex" && method.IsGenericMethodDefinition).MakeGenericMethod(nodeType);
+            var dataProperty = nodeType.GetProperty("Data", InstanceMembers);
+            return Enumerable.Range(0, view.viewController.GetItemsCount()).Select(index =>
             {
-                var type = row.GetType();
-                var data = (ReddotDiagnosticNode)type.GetProperty("Data", InstanceMembers).GetValue(row);
-                return ((int)type.GetProperty("id").GetValue(row), data.Path);
+                var row = itemAt.Invoke(view, new object[] { index });
+                var data = (ReddotDiagnosticNode)dataProperty.GetValue(row);
+                return (view.GetIdForIndex(index), data.Path);
             }).ToArray();
         }
 
         private static void SetDiagnosticRowExpanded(object tree, string path, bool isExpanded)
         {
             var row = ReadDiagnosticRows(tree).Single(item => item.Path == path);
-            tree.GetType().GetMethod("SetExpanded", new[] { typeof(int), typeof(bool) })
-                .Invoke(tree, new object[] { row.Id, isExpanded });
+            if (isExpanded)
+            {
+                ReadView(tree).ExpandItem(row.Id);
+            }
+            else
+            {
+                ReadView(tree).CollapseItem(row.Id);
+            }
         }
 
         private static int ReadMatchCount(object tree) =>
             (int)tree.GetType().GetProperty("MatchCount", InstanceMembers).GetValue(tree);
 
-        private static IList<int> ReadDiagnosticSelection(object tree) =>
-            (IList<int>)tree.GetType().GetMethod("GetSelection", Type.EmptyTypes).Invoke(tree, null);
+        private static TreeView ReadView(object tree) =>
+            (TreeView)tree.GetType().GetProperty("View", InstanceMembers).GetValue(tree);
+
+        private static int[] ReadDiagnosticSelection(object tree) => ReadView(tree).selectedIds.ToArray();
     }
 }
 #endif

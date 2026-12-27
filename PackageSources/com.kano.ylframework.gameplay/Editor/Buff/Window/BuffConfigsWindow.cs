@@ -1,6 +1,9 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
 using YLFramework.Editor.Common;
 using YLFramework.Editor.Domain;
 using YLFramework.Buff;
@@ -15,17 +18,14 @@ namespace YLFramework.Editor.Buff
         [SerializeField] private TreeViewStateGroup treeViewStateGroup = new TreeViewStateGroup();
         [SerializeField] private bool showDetails;
 
-        internal BuffListTree BuffListTree;
+
         internal BuffsConfig CurrentBuffConfig;
 
-        private readonly GameplayWindowGUI _gui = new();
-        private Vector2 _rightScrollPosition;
-        private BuffConfigData _detail;
-        private int _selectedCount;
+        private GameplayWindowView _view;
+        private Entries _entries;
         private int? _pendingSelection;
-        private bool _isRefreshPending = true;
 
-        /// <summary>选择变化后等待 Layout 切换详情的事件数，完成绑定或释放列表时归零。</summary>
+        /// <summary>保留已有序列化计数。切换选择时同步绑定详情，不再等待下一轮布局。</summary>
         public int idChangeCount;
 
         internal static string SelectGuid
@@ -54,33 +54,60 @@ namespace YLFramework.Editor.Buff
         {
             titleContent = new GUIContent("YL Buff 配置", "Buff 配置窗口");
             minSize = new Vector2(300, 240);
-            _isRefreshPending = true;
-        }
-
-        private void OnProjectChange()
-        {
-            _isRefreshPending = true;
-            Repaint();
+            Undo.undoRedoPerformed += HandleUndo;
         }
 
         private void OnDisable()
         {
-            ReleaseTree();
+            Undo.undoRedoPerformed -= HandleUndo;
+            _entries?.Dispose();
+            _entries = null;
+            _view = null;
         }
 
-        private void ReleaseTree()
+        private void CreateGUI()
         {
-            if (BuffListTree != null)
+            if (GetType() == typeof(BuffConfigsWindow))
             {
-                BuffListTree.DetailsRequested -= ShowDetails;
-                BuffListTree.Dispose();
-                BuffListTree = null;
-                BuffConfigDataInspector.Instance.ReleaseSelection();
+                InitializeView();
             }
-            _detail = null;
-            _selectedCount = 0;
-            idChangeCount = 0;
-            _rightScrollPosition = Vector2.zero;
+        }
+
+        private void InitializeView()
+        {
+            if (!CurrentBuffConfig)
+            {
+                CurrentBuffConfig = GetCurrentConfig();
+            }
+            BuildView();
+        }
+
+        private void OnProjectChange()
+        {
+            if (_view == null)
+            {
+                return;
+            }
+            if (!CurrentBuffConfig)
+            {
+                SetCurrentConfigs(GetCurrentConfig());
+            }
+            else
+            {
+                _entries?.RefreshProject();
+            }
+        }
+
+        private void HandleUndo()
+        {
+            if (CurrentBuffConfig)
+            {
+                _entries?.Refresh(rebuildFields: true);
+            }
+            else
+            {
+                OnProjectChange();
+            }
         }
 
         internal BuffsConfig GetCurrentConfig()
@@ -90,18 +117,18 @@ namespace YLFramework.Editor.Buff
             return saved ? saved : BuffsConfigController.GetAllConfigs().FirstOrDefault();
         }
 
-        /// <summary>按配表恢复各自的树状态，清除旧详情和输入焦点。</summary>
+
+        /// <summary>切换配表，按表恢复搜索、选区与滚动位置。</summary>
         /// <param name="item">目标 Buff 配表。传入空引用时释放当前列表。</param>
         public void SetCurrentConfigs(BuffsConfig item)
         {
-            ReleaseTree();
+            if (_view != null && !_view.CommitFields())
+            {
+                return;
+            }
             CurrentBuffConfig = item;
             _pendingSelection = null;
             showDetails = false;
-            if (Event.current != null)
-            {
-                GUI.FocusControl(null);
-            }
             if (item)
             {
                 string guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(item));
@@ -109,145 +136,81 @@ namespace YLFramework.Editor.Buff
                 {
                     SelectGuid = guid;
                 }
-                var state = treeViewStateGroup.Get(item.GetHashCode());
-                BuffListTree = new BuffListTree(state, item);
-                BuffListTree.DetailsRequested += ShowDetails;
-                BuffListTree.Reload();
             }
-            _isRefreshPending = false;
-            Repaint();
+            if (_view != null)
+            {
+                BuildView();
+            }
         }
 
-        private void RefreshTree()
+        private void BuildView()
         {
-            if (!CurrentBuffConfig || BuffListTree == null || BuffListTree.BuffsConfig != CurrentBuffConfig)
+            _entries?.Dispose();
+            _entries = null;
+            idChangeCount = 0;
+            _view = new GameplayWindowView(this, "Buff", showDetails, value => showDetails = value);
+            var table = CurrentBuffConfig;
+            if (!table)
             {
-                int? pending = _pendingSelection;
-                SetCurrentConfigs(CurrentBuffConfig ? CurrentBuffConfig : GetCurrentConfig());
-                if (pending.HasValue && BuffListTree != null)
-                {
-                    SetSelection(pending.Value);
-                }
+                _view.ShowEmpty("尚未创建 Buff 配表", "新建配表", CreateNew);
+                return;
             }
-            else
+
+            _view.AddTableToolbar(table, BuffsConfigController.GetAllConfigs, TableName, SetCurrentConfigs, CreateNew);
+            _entries = new Entries(_view, table, treeViewStateGroup);
+            _entries.Restore();
+            if (_pendingSelection is int id)
             {
-                BuffListTree.Reload();
+                _pendingSelection = null;
+                SetSelection(id);
             }
-            _isRefreshPending = false;
         }
 
-        /// <summary>清除搜索并定位指定的 Buff。列表尚未创建时暂存选择。</summary>
+        /// <summary>清除搜索并定位到唯一的 Buff 条目。视图尚未创建时暂存选择。</summary>
         /// <param name="id">当前配表中的 Buff ID。</param>
         public void SetSelection(int id)
         {
-            if (BuffListTree == null)
+            if (_entries == null)
             {
                 _pendingSelection = id;
-                _isRefreshPending = true;
-                Repaint();
                 return;
             }
-            BuffListTree.SelectAndReveal(new[] { id });
-        }
-
-        private void ShowDetails()
-        {
-            showDetails = true;
-            Repaint();
+            if (_view.CommitFields())
+            {
+                _entries.SelectAndReveal(id);
+            }
         }
 
         private static string TableName(BuffsConfig table) =>
             string.IsNullOrWhiteSpace(table.displayName) ? table.name : table.displayName;
 
-        /// <summary>在布局阶段刷新列表和详情，绘制当前 Buff 配表的工具栏与编辑区域。</summary>
+        /// <summary>同步分栏比例，仅为派生窗口调度可见栏的扩展绘制。</summary>
+        /// <remarks>派生窗口调用基类一次以使用默认布局。整窗自绘时不调用基类，默认控件不会挂载。</remarks>
         protected override void OnGUI()
         {
-            if (Event.current.type == EventType.Layout && _isRefreshPending)
+            if (GetType() == typeof(BuffConfigsWindow))
             {
-                RefreshTree();
-            }
-
-            float width = position.width;
-            if (!CurrentBuffConfig || BuffListTree == null)
-            {
-                GameplayWindowGUI.DrawEmpty(new Rect(0, 0, width, position.height), "尚未创建 Buff 配表", "新建配表", CreateNew);
+                _view?.Split.SyncRatio();
                 return;
             }
 
-            UpdateDetail();
-            _gui.DrawTableToolbar(width, CurrentBuffConfig, BuffsConfigController.GetAllConfigs, TableName,
-                SetCurrentConfigs, CreateNew);
-            _gui.DrawBody(this, ref horizontalSplitPercent, ref showDetails, "Buff ", DrawGuiLeft, DrawGuiRight,
-                GetStatus());
+            if (_view == null)
+            {
+                InitializeView();
+            }
+            if (_entries != null)
+            {
+                _view.Split.DrawExtensions(DrawGuiLeft, DrawGuiRight);
+            }
         }
 
-        /// <summary>绘制 Buff 列表、搜索框和创建菜单。</summary>
+        /// <summary>让左侧显示默认列表。派生类完全接管该栏时无需调用基类。</summary>
         /// <param name="rect">分配给列表的窗口区域。</param>
-        protected override void DrawGuiLeft(Rect rect)
-        {
-            _gui.DrawEntries(rect, BuffListTree, "Buff", BuffListTree.TotalCount,
-                BuffListTree.ShowCreateMenu, searchHint: "搜索 Buff 名称或 ID");
-        }
+        protected override void DrawGuiLeft(Rect rect) => _view?.Split.UseLeft();
 
-        private void UpdateDetail()
-        {
-            int count = 0;
-            int id = 0;
-            foreach (var selected in BuffListTree.VisibleSelection())
-            {
-                id = selected;
-                count++;
-            }
-
-            var data = count == 1 ? CurrentBuffConfig.GetBuffData(id) : null;
-            if (_detail == data && _selectedCount == count)
-            {
-                return;
-            }
-            if (Event.current.type != EventType.Layout)
-            {
-                idChangeCount++;
-                Repaint();
-                return;
-            }
-            if (_detail && EditorGUIUtility.editingTextField && !_gui.SearchHasFocus)
-            {
-                GUI.FocusControl(null);
-            }
-            _detail = data;
-            _selectedCount = count;
-            idChangeCount = 0;
-            _rightScrollPosition = Vector2.zero;
-            BuffConfigDataInspector.Instance.ReleaseSelection();
-        }
-
-        /// <summary>显示唯一可见选中项的 Buff 详情，多选或无选择时显示提示。</summary>
+        /// <summary>让右侧显示默认详情。派生类完全接管该栏时无需调用基类。</summary>
         /// <param name="rect">分配给详情的窗口区域。</param>
-        protected override void DrawGuiRight(Rect rect)
-        {
-            if (!_detail)
-            {
-                string text = _selectedCount > 1
-                    ? $"已选择 {_selectedCount} 项Buff，请选择单个条目进行编辑"
-                    : "请选择要编辑的Buff";
-                GameplayWindowGUI.DrawEmpty(rect, text);
-                return;
-            }
-
-            string title = string.IsNullOrWhiteSpace(_detail.buffName) ? "（未命名 Buff）" : _detail.buffName;
-            _gui.DrawDetail(rect, title, $"ID {_detail.id}", _detail, ref _rightScrollPosition,
-                () => BuffConfigDataInspector.Instance.OnInspectorGUI(this, _detail.id));
-        }
-
-        private string GetStatus()
-        {
-            string count = string.IsNullOrEmpty(BuffListTree.searchString)
-                ? $"共 {BuffListTree.TotalCount} 项"
-                : $"匹配 {BuffListTree.MatchCount} / {BuffListTree.TotalCount} 项";
-            int missing = CurrentBuffConfig.buffs.Count - BuffListTree.TotalCount;
-            string warning = missing > 0 ? $"    ·    {missing} 项引用失效，请检查配表" : string.Empty;
-            return $"{count}    ·    已选择 {_selectedCount} 项{warning}";
-        }
+        protected override void DrawGuiRight(Rect rect) => _view?.Split.UseRight();
 
         private void CreateNew()
         {
@@ -261,10 +224,59 @@ namespace YLFramework.Editor.Buff
                 BuffsConfigController.GetAllConfigs().Select(item => item.startId));
             BuffsConfigController.CreateAsset(table, path);
             SetCurrentConfigs(table);
-            if (Event.current != null)
+        }
+
+        private sealed class Entries : GameplayEntriesView<BuffConfigData>
+        {
+            private readonly BuffsConfig _table;
+
+            internal Entries(GameplayWindowView view, BuffsConfig table, TreeViewStateGroup states)
+                : base(view, table, states.Get(table.GetHashCode()), "Buff")
             {
-                GUIUtility.ExitGUI();
+                _table = table;
             }
+
+            protected override IList<BuffConfigData> Rows => _table.buffs;
+
+            protected override int Id(BuffConfigData data) => data.id;
+
+            protected override string Title(BuffConfigData data) =>
+                string.IsNullOrWhiteSpace(data.buffName) ? "（未命名 Buff）" : data.buffName;
+
+            protected override void BindRow(GameplayEntryRow row, int slot, BuffConfigData data)
+            {
+                var icon = GameplayWindowGUI.GetIcon(data.icon?.projectName, data.icon?.iconName);
+                row.Bind(slot, icon, data.id.ToString(), Title(data), data.description);
+            }
+
+            protected override void BuildFields(DomainFields fields, BuffConfigData data)
+            {
+                var details = View.Details;
+                fields.AddSection(details, "基础信息", nameof(data.buffName), nameof(data.id),
+                    nameof(data.parent), nameof(data.icon), nameof(data.description));
+                fields.AddSection(details, "Buff 参数", nameof(data.duration), nameof(data.mode));
+                fields.AddSpecial(details, nameof(data.effects), (parent, _) =>
+                    RefreshReferences = BuffEffectsView.Add(parent, _table, data, () => IsCurrent(data),
+                        version => ReferenceChanged(data, version)));
+                fields.AddSection(details, "脚本绑定", nameof(data.buffClassFullName), "m_Script");
+            }
+
+            protected override void AddCreationItems(YLEditorMenu menu, string prefix)
+            {
+                DomainScriptField.AddCreationItems(menu, prefix, () => _table.GetDataType(),
+                    typeof(BuffConfigData), typeof(BuffBase), (type, script) =>
+                    {
+                        if (CanWrite())
+                        {
+                            SelectAndReveal(BuffsConfigController.Create(type, _table, script));
+                        }
+                    });
+            }
+
+            protected override int[] Copy(BuffConfigData[] targets) => BuffsConfigController.Copy(_table, targets);
+
+            protected override bool Delete(BuffConfigData[] targets, Func<bool> isCurrent) =>
+                BuffAuthoring.ConfirmDelete(_table, targets, EditorUtility.DisplayDialog, isCurrent);
         }
     }
 }

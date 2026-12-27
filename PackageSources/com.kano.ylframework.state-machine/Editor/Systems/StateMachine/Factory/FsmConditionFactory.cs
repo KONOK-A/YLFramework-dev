@@ -10,7 +10,9 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="controller">拥有条件的配置。</param>
         /// <param name="condition">待修改条件。</param>
         /// <param name="value">新的目标值。</param>
-        public static void SetTargetValue(RuntimeFsmController controller, FsmConditionData condition, float value)
+        /// <param name="refreshDetails">由详情行自身提交时传入 false，保留该行控件和焦点。</param>
+        public static void SetTargetValue(RuntimeFsmController controller, FsmConditionData condition,
+            float value, bool refreshDetails = true)
         {
             if (condition.targetValue == value)
             {
@@ -20,13 +22,16 @@ namespace YLFramework.Editor.StateMachine
             UnityEditor.Undo.RecordObject(controller, "修改状态机条件值");
             condition.targetValue = value;
             controller.Save();
+            FsmEditorWindow.RefreshConditionBinding(condition, refreshDetails);
         }
 
         /// <summary>记录配置 Undo 并修改比较方式，变化后标脏。</summary>
         /// <param name="controller">拥有条件的配置。</param>
         /// <param name="condition">待修改条件。</param>
         /// <param name="value">新的比较关系。</param>
-        public static void SetComparison(RuntimeFsmController controller, FsmConditionData condition, CompareType value)
+        /// <param name="refreshDetails">由详情行自身提交时传入 false，保留该行控件和焦点。</param>
+        public static void SetComparison(RuntimeFsmController controller, FsmConditionData condition,
+            CompareType value, bool refreshDetails = true)
         {
             if (condition.compareType == value)
             {
@@ -36,6 +41,44 @@ namespace YLFramework.Editor.StateMachine
             UnityEditor.Undo.RecordObject(controller, "修改状态机条件比较方式");
             condition.compareType = value;
             controller.Save();
+            FsmEditorWindow.RefreshConditionBinding(condition, refreshDetails);
+        }
+
+        internal static void BindParameter(FsmConditionData condition, FsmParameterData parameter)
+        {
+            condition.parameterName = parameter.name;
+            condition.compareType = parameter.parameterType is ParameterType.Bool or ParameterType.Trigger
+                ? CompareType.Equal : CompareType.Greater;
+            if (parameter.parameterType == ParameterType.Trigger)
+            {
+                condition.targetValue = 1;
+            }
+            else if (parameter.parameterType == ParameterType.Bool)
+            {
+                // 保留已有真值，避免沿用无法与布尔值匹配的数值目标。
+                condition.targetValue = condition.targetValue == 1 ? 1 : 0;
+            }
+            FsmEditorWindow.RefreshConditionBinding(condition);
+        }
+
+        internal static void AddSelected(RuntimeFsmController controller, FsmTransitionData transition,
+            GroupCondition group, FsmParameterData parameter, bool newGroup)
+        {
+            var condition = new FsmConditionData();
+            BindParameter(condition, parameter);
+            if (newGroup)
+            {
+                // 首个条件随新组一次挂接，取消选择不产生空组，撤销也只需一次。
+                AppendGroup(controller, transition, new GroupCondition { conditions = { condition } });
+            }
+            else if (group != null)
+            {
+                AppendCondition(controller, group, condition);
+            }
+            else
+            {
+                AppendCondition(controller, transition, condition);
+            }
         }
 
         /// <summary>向过渡追加一个空的 OR 条件组，记录 Undo 并标脏。</summary>
@@ -44,11 +87,16 @@ namespace YLFramework.Editor.StateMachine
         /// <returns>新追加的条件组。</returns>
         public static GroupCondition AddGroup(RuntimeFsmController controller, FsmTransitionData transition)
         {
-            UnityEditor.Undo.RecordObject(controller, "添加状态机条件组");
             var group = new GroupCondition();
+            AppendGroup(controller, transition, group);
+            return group;
+        }
+
+        private static void AppendGroup(RuntimeFsmController controller, FsmTransitionData transition, GroupCondition group)
+        {
+            UnityEditor.Undo.RecordObject(controller, "添加状态机条件组");
             transition.groupConditions.Add(group);
             controller.Save();
-            return group;
         }
 
         /// <summary>从过渡移除指定附加条件组，记录 Undo 并标脏。</summary>
@@ -67,8 +115,14 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="group">接收条件的附加组。</param>
         public static void AddGroupCondition(RuntimeFsmController controller, GroupCondition group)
         {
+            AppendCondition(controller, group, CreateCondition(controller));
+        }
+
+        private static void AppendCondition(RuntimeFsmController controller, GroupCondition group,
+            FsmConditionData condition)
+        {
             UnityEditor.Undo.RecordObject(controller, "向状态机条件组添加条件");
-            group.conditions.Add(CreateCondition(controller));
+            group.conditions.Add(condition);
             controller.Save();
         }
 
@@ -93,43 +147,13 @@ namespace YLFramework.Editor.StateMachine
         /// <returns>目标值为零的新条件；没有参数时名称为空，需继续配置后才能通过验证。</returns>
         public static FsmConditionData CreateCondition(RuntimeFsmController controller)
         {
-            FsmConditionData condition = new FsmConditionData();
-
-            string parameterName = string.Empty;
-
-            FsmParameterData parameter = null;
-
-            if (controller.parameters.Count > 0)
+            var parameter = controller.parameters.Count > 0 ? controller.parameters[0] : null;
+            // 原生 Inspector 的默认条件沿用历史目标 0，显式选择参数时才使用 Trigger == 1。
+            return new FsmConditionData
             {
-                parameter = controller.parameters[0];
-                parameterName = parameter.name;
-            }
-
-            if (parameter != null)
-            {
-                switch (parameter.parameterType)
-                {
-                    case ParameterType.Float:
-                        condition.compareType = CompareType.Greater;
-                        break;
-                    case ParameterType.Int:
-                        condition.compareType = CompareType.Greater;
-                        break;
-                    case ParameterType.Bool:
-                        condition.compareType = CompareType.Equal;
-                        break;
-
-                }
-            }
-            else
-            {
-                condition.compareType = CompareType.Greater;
-            }
-
-
-            condition.targetValue = 0;
-            condition.parameterName = parameterName;
-            return condition;
+                parameterName = parameter?.name ?? string.Empty,
+                compareType = parameter?.parameterType == ParameterType.Bool ? CompareType.Equal : CompareType.Greater
+            };
         }
 
         /// <summary>向过渡基础组追加默认条件，记录 Undo 并立即保存配置资产。</summary>
@@ -137,10 +161,15 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="transition">接收基础条件的过渡。</param>
         public static void CreateCondition(RuntimeFsmController controller, FsmTransitionData transition)
         {
+            AppendCondition(controller, transition, CreateCondition(controller));
+        }
+
+        private static void AppendCondition(RuntimeFsmController controller, FsmTransitionData transition,
+            FsmConditionData condition)
+        {
             UnityEditor.Undo.RecordObject(controller, "创建状态机条件");
-            FsmConditionData condition = CreateCondition(controller);
             transition.conditions.Add(condition);
-            UnityEditor.EditorUtility.SetDirty(controller);
+            StateMachineEditorTools.MarkDirty(controller);
             UnityEditor.AssetDatabase.SaveAssetIfDirty(controller);
         }
 
@@ -157,9 +186,7 @@ namespace YLFramework.Editor.StateMachine
 
             UnityEditor.Undo.RecordObject(controller, "删除状态机条件");
             transition.conditions.RemoveAt(index);
-
-
-            UnityEditor.EditorUtility.SetDirty(controller);
+            StateMachineEditorTools.MarkDirty(controller);
             UnityEditor.AssetDatabase.SaveAssetIfDirty(controller);
         }
 

@@ -33,11 +33,7 @@ namespace YLFramework.Editor.StateMachine
                     string.IsNullOrEmpty(guid) ? "请在项目窗口选择源配置资产。" : null);
                 if (GUILayout.Button(open, GUILayout.Height(24f)))
                 {
-                    // 只在显式打开时刷新绑定，避免 Inspector 重绘时给仅供查看的资产写入新的类型名。
-                    controller.RefreshStateScripts();
-                    Context.Instance.RuntimeFsmControllerGuid = guid;
-                    Context.Instance.FsmControllerInstanceId = 0;
-                    EditorWindow.GetWindow<FsmEditorWindow>().Show();
+                    FsmEditorWindow.OpenConfiguration(controller);
                 }
             }
 
@@ -65,6 +61,11 @@ namespace YLFramework.Editor.StateMachine
             if (GUILayout.Button("复制错误", GUILayout.Height(22f)))
             {
                 EditorGUIUtility.systemCopyBuffer = error;
+                var owner = EditorWindow.focusedWindow;
+                if (owner)
+                {
+                    owner.ShowNotification(new GUIContent("已复制错误"), 1);
+                }
             }
         }
     }

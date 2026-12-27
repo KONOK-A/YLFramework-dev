@@ -4,12 +4,15 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Equipment;
 using YLFramework.Equipment;
 using YLFramework.Resource;
 using Object = UnityEngine.Object;
@@ -125,6 +128,7 @@ namespace YLFramework.Tests.Extensions.Equipment
                     RemoveRound();
                     _round = new Round();
                     yield return EnterRound(_round);
+                    yield return CheckReadOnlyWindow(_round);
                     Assert.That(_round.System, Is.Not.SameAs(previous));
                     yield return new ExitPlayMode();
                     Assert.That(DomainToken, Is.EqualTo(token), "Exit must not manufacture a different managed-domain fixture.");
@@ -144,6 +148,38 @@ namespace YLFramework.Tests.Extensions.Equipment
             {
                 EditorSettings.enterPlayModeOptions = _reloadOptions;
                 EditorSettings.enterPlayModeOptionsEnabled = _wasReloadEnabled;
+            }
+        }
+
+        private static IEnumerator CheckReadOnlyWindow(Round state)
+        {
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                window.SetCurrentConfigs(state.Root);
+                window.ShowUtility();
+                yield return null;
+                var ui = window.rootVisualElement;
+                var search = ui.Q<ToolbarSearchField>("gameplay-search");
+                search.value = "无匹配";
+                Assert.That(ui.Q<ListView>("gameplay-entries").itemsSource, Has.Count.EqualTo(0));
+                var clear = ui.Q("gameplay-list-empty").Q<Button>();
+                Assert.That(clear.enabledInHierarchy, Is.True);
+                search.value = "";
+                window.SetSelection(state.Row.id);
+                Assert.That(ui.Q<ListView>("gameplay-entries").selectedIndex, Is.Zero);
+                Assert.That(ui.Q<Button>("gameplay-create").enabledInHierarchy, Is.False);
+                var name = ui.Q<TextField>("domain-equipmentName");
+                Assert.That(name.enabledInHierarchy, Is.False);
+                string original = state.Row.equipmentName;
+                name.value = "运行期间不可写入";
+                Assert.That(state.Row.equipmentName, Is.EqualTo(original));
+                ConfigsWindow.RemoveSlots(state.Root, new[] { 0 });
+                Assert.That(state.Root.Equipments.Single(), Is.SameAs(state.Row));
+            }
+            finally
+            {
+                window.Close();
             }
         }
 

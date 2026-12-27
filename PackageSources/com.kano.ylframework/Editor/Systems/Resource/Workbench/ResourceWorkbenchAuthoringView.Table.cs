@@ -3,6 +3,7 @@ using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchFocus;
 
 namespace YLFramework.Editor.Resource
@@ -108,7 +109,7 @@ namespace YLFramework.Editor.Resource
                     var cell = Styled(new VisualElement { name = "workbench-cell-group" }, "yl-entry-cell");
                     var caption = Styled(LiteralLabel(""), "yl-entry-cell-text");
                     cell.Add(caption);
-                    ResourceWorkbenchInteraction.ShowClippedText(cell, caption);
+                    YLEditorInteraction.ShowClippedText(cell, caption);
                     return cell;
                 },
                 bindCell = (cell, index) =>
@@ -175,7 +176,7 @@ namespace YLFramework.Editor.Resource
             cell.Add(Styled(new Image { pickingMode = PickingMode.Ignore }, "yl-entry-icon"));
             var caption = Styled(LiteralLabel(""), "yl-entry-cell-text");
             cell.Add(caption);
-            ResourceWorkbenchInteraction.ShowClippedText(cell, caption);
+            YLEditorInteraction.ShowClippedText(cell, caption);
             return cell;
         }
 

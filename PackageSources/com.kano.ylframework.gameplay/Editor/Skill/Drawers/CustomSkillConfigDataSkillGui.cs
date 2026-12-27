@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
@@ -117,15 +118,9 @@ namespace YLFramework.Editor.Skill
             var root = _root;
             var window = EditorWindow.focusedWindow;
             var menu = new GenericMenu();
-            var usedIds = new HashSet<int>(owner.simultaneousSkillIds);
             bool hasCandidate = false;
-            foreach (var skill in root.skills)
+            foreach (var skill in Choices(root, owner))
             {
-                if (!skill || skill == owner || !usedIds.Add(skill.id))
-                {
-                    continue;
-                }
-
                 hasCandidate = true;
                 menu.AddItem(new GUIContent(GetChoiceLabel(skill).Replace("/", "／")), false,
                     () =>
@@ -143,13 +138,27 @@ namespace YLFramework.Editor.Skill
             menu.DropDown(rect);
         }
 
+        internal static IEnumerable<SkillConfigData> Choices(SkillsConfig root, SkillConfigData owner)
+        {
+            var used = new HashSet<int>(owner.simultaneousSkillIds) { owner.id };
+            var candidates = root.skills.Where(skill => skill);
+            foreach (var group in candidates.GroupBy(skill => skill.id))
+            {
+                // 重复 ID 在运行时不可解析，不能用列表中的第一个对象猜测关联目标。
+                var skill = group.First();
+                if (group.Count() == 1 && (!skill.parent || skill.parent == root) && used.Add(group.Key))
+                {
+                    yield return skill;
+                }
+            }
+        }
+
         internal static bool ApplyChoice(SkillsConfig root, SkillConfigData owner, SkillConfigData skill, int index,
             int? originalId)
         {
             // 菜单可能在一次 GUI 绘制结束后提交，重新验证引用和原始行，避免使用已经释放的游标。
             if (!root || !owner || !skill || owner == skill || (owner.parent && owner.parent != root) ||
-                root.skills == null || !root.skills.Contains(owner) || !root.skills.Contains(skill) ||
-                owner.simultaneousSkillIds.Contains(skill.id))
+                root.skills == null || !root.skills.Contains(owner) || !Choices(root, owner).Contains(skill))
             {
                 return false;
             }
@@ -175,7 +184,7 @@ namespace YLFramework.Editor.Skill
             return serialized.ApplyModifiedProperties();
         }
 
-        private static string GetChoiceLabel(SkillConfigData skill) =>
+        internal static string GetChoiceLabel(SkillConfigData skill) =>
             $"{(string.IsNullOrWhiteSpace(skill.skillName) ? skill.name : skill.skillName)} · ID {skill.id}";
     }
 }

@@ -23,8 +23,6 @@ namespace YLFramework.Editor.DataAssets
         public Action<ScriptableObjectData> Selected;
         /// <summary>执行菜单命令并刷新后或拖动重排后通知窗口，取消或处理错误后也可能触发，不表示已保存。</summary>
         public Action Changed;
-        internal Action OpenDetails;
-        internal Action SearchUpdated;
 
         /// <summary>绑定根的实时列表并建立表头和行快照；使用方结束时须释放树的继承订阅。</summary>
         /// <param name="owner">列表及其 Undo 数据的所属根。</param>
@@ -76,14 +74,6 @@ namespace YLFramework.Editor.DataAssets
             return base.BuildRows(root);
         }
 
-        /// <summary>先交由基类更新搜索，再通知窗口重新核对选择。</summary>
-        /// <param name="newSearch">新的筛选文本，空串表示取消搜索。</param>
-        protected override void SearchChanged(string newSearch)
-        {
-            base.SearchChanged(newSearch);
-            SearchUpdated?.Invoke();
-        }
-
         /// <summary>按树行 ID 读取最近一次构建的引用快照。</summary>
         /// <param name="rowId">从 1 开始的槽位编号，与业务 ID 和筛选后的显示序号无关。</param>
         /// <returns>该槽位的原引用，越界返回 null，已销毁引用按 Unity 判空。</returns>
@@ -98,36 +88,6 @@ namespace YLFramework.Editor.DataAssets
             }
             var visibleRows = new HashSet<int>(GetRows().Select(row => row.id));
             return selection.Where(visibleRows.Contains).ToArray();
-        }
-
-        internal bool TrySelectSlot(int row, ScriptableObjectData expected)
-        {
-            var rows = _owner.configs;
-            if (rows == null || row < 0 || row >= rows.Count || row >= _rows.Length ||
-                !ReferenceEquals(rows[row], expected) || !ReferenceEquals(_rows[row], expected))
-            {
-                return false;
-            }
-            SetSelection(new[] { row + 1 }, TreeViewSelectionOptions.FireSelectionChanged | TreeViewSelectionOptions.RevealAndFrame);
-            return true;
-        }
-
-        internal void FitColumns(float width, bool canSort)
-        {
-            var header = multiColumnHeader.state;
-            header.columns[1].canSort = canSort;
-            header.columns[2].canSort = canSort;
-            var name = header.columns[2];
-            // 预留滚动条槽位，列表滚动与分栏拖动都沿用同一个名称列宽。
-            float reserved = Mathf.Max(GUI.skin.verticalScrollbar.fixedWidth, 14) + 2;
-            foreach (int index in header.visibleColumns)
-            {
-                if (index != 2)
-                {
-                    reserved += header.columns[index].width;
-                }
-            }
-            name.width = Mathf.Max(name.minWidth, Mathf.Floor(width - reserved));
         }
 
         /// <summary>重建树后按真实对象引用恢复选择，避免列表重排将选择转移到其他条目。</summary>
@@ -178,12 +138,11 @@ namespace YLFramework.Editor.DataAssets
             Selected?.Invoke(selectedIds.Count == 1 ? GetData(selectedIds[0]) : null);
         }
 
-        /// <summary>先单选双击的行，再请求窗口显示详情。</summary>
+        /// <summary>单选双击的行。</summary>
         /// <param name="id">双击的树行 ID。</param>
         protected override void DoubleClickedItem(int id)
         {
             SetSelection(new[] { id }, TreeViewSelectionOptions.FireSelectionChanged);
-            OpenDetails?.Invoke();
         }
 
         /// <summary>绘制可见的图标、业务 ID 和名称列，缺失引用仍占用一行。</summary>
@@ -241,8 +200,6 @@ namespace YLFramework.Editor.DataAssets
                 SetSelection(new[] { id }, TreeViewSelectionOptions.FireSelectionChanged);
             }
 
-            var selected = GetVisibleSelection().OrderBy(rowId => rowId)
-                .Select(rowId => (slotIndex: rowId - 1, data: GetData(rowId))).ToArray();
             var menu = new GenericMenu();
             if (!ScriptableObjectConfigsController.CanEditRoot(_owner))
             {
@@ -250,51 +207,26 @@ namespace YLFramework.Editor.DataAssets
                 menu.ShowAsContext();
                 return;
             }
-            menu.AddItem(new GUIContent("解除引用（可撤销）"), false, () => Run(() =>
+            var slots = GetVisibleSelection().Select(rowId => rowId - 1).ToArray();
+            if (slots.Any(slot => _owner.configs == null || slot >= _owner.configs.Count ||
+                !ReferenceEquals(_owner.configs[slot], GetData(slot + 1))))
             {
-                // 从后往前移除，使剩余待删项仍可按菜单打开时的槽位和引用校验。
-                foreach (var item in selected.Reverse())
-                {
-                    ScriptableObjectConfigsController.RemoveReference(_owner, item.slotIndex, item.data);
-                }
-            }));
-            if (selected.All(item => item.data))
+                RefreshKeepingSelection();
+                return;
+            }
+            var selected = new DataAssetSelection(_owner, slots);
+            menu.AddItem(new GUIContent("解除引用（可撤销）"), false, () => Run(selected.Unlink));
+            if (selected.HasData)
             {
                 menu.AddItem(new GUIContent("创建副本"), false, () =>
                 {
                     var copies = new List<ScriptableObjectData>();
-                    Run(() =>
-                    {
-                        foreach (var item in selected)
-                        {
-                            copies.Add(ScriptableObjectConfigsController.CopyData(_owner, item.data));
-                        }
-                    }, () => copies);
+                    Run(() => selected.CopyTo(copies), () => copies);
                 });
                 var deleteLabel = new GUIContent("删除条目资产…");
-                if (selected.All(item => ScriptableObjectConfigsController.IsOwned(_owner, item.data)))
+                if (selected.CanDelete)
                 {
-                    menu.AddItem(deleteLabel, false, () => Run(() =>
-                    {
-                        if (selected.Any(item => !ScriptableObjectConfigsController.IsOwned(_owner, item.data)))
-                        {
-                            throw new InvalidOperationException("所选条目已变更。请重新选择要删除的自有条目。");
-                        }
-
-                        if (!EditorUtility.DisplayDialog("删除条目资产",
-                            "删除所选条目的资产？独立资产文件删除后无法撤销。", "删除", "取消"))
-                        {
-                            return;
-                        }
-
-                        foreach (var item in selected)
-                        {
-                            if (item.data)
-                            {
-                                ScriptableObjectConfigsController.DeleteData(_owner, item.data, confirmed: true);
-                            }
-                        }
-                    }));
+                    menu.AddItem(deleteLabel, false, () => Run(selected.Delete));
                 }
                 else
                 {
@@ -312,13 +244,6 @@ namespace YLFramework.Editor.DataAssets
             var menu = new GenericMenu();
             AddCreateItems(menu);
             menu.ShowAsContext();
-        }
-
-        internal void ShowCreateMenu(Rect anchor)
-        {
-            var menu = new GenericMenu();
-            AddCreateItems(menu, string.Empty);
-            menu.DropDown(anchor);
         }
 
         /// <summary>按可用条目类型填充创建命令，绑定失效时用禁用菜单项显示原因。</summary>

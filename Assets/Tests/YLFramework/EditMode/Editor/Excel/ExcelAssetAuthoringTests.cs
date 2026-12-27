@@ -1,11 +1,15 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Excel;
 using YLFramework.Integrations.Excel.Editor;
 using AssetRow = YLFramework.Tests.Extensions.Data.ExcelAssetRowFixture;
@@ -97,6 +101,30 @@ namespace YLFramework.Tests.Extensions.Data
                 Object.DestroyImmediate(added);
             }
             return path;
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void InteractiveAssetExportPreservesAnExternallyChangedTarget(bool overwrite)
+        {
+            string path = Path.Combine(_diskFolder, "assets.xlsx");
+            if (overwrite)
+            {
+                File.WriteAllText(path, "before");
+            }
+            var assets = OwnerBytes();
+            var error = Assert.Throws<InvalidOperationException>(() => ExcelAuthoringTests.ExportAtPath(
+                nameof(ExcelAuthoringCommands.ExportScriptableObjects), Rows(), path, _ => true));
+            Assert.That(error.Message, Does.Contain("重新选择导出路径"));
+            Assert.That(File.ReadAllText(path), Is.EqualTo("external"));
+            Assert.That(Directory.GetFiles(_diskFolder, ".*.tmp.xlsx"), Is.Empty);
+            CollectionAssert.AreEqual(assets, OwnerBytes());
+
+            IEnumerable<AssetRow> Rows()
+            {
+                File.WriteAllText(path, "external");
+                yield return _owner.rows[0];
+            }
         }
 
         [TestCase(false)]
@@ -337,8 +365,250 @@ namespace YLFramework.Tests.Extensions.Data
             Assert.That(Resources.FindObjectsOfTypeAll<AssetRow>().Length, Is.EqualTo(originalCount));
         }
 
-        [Test]
-        public void PreviewReportsAppliedOnceEvenWhenStagingCleanupFails()
+        [UnityTest]
+        public IEnumerator FilteringAPreviewStillAppliesHiddenDeletesOnlyToItsOwnTarget()
+        {
+            var path = WriteNewWorkbook();
+            using var first = Preview(path);
+            using var other = Preview(path);
+            var window = ExcelAuthoringCommands.ShowPreview(first);
+            window.titleContent = new GUIContent(WindowTitle);
+            var second = ExcelAuthoringCommands.ShowPreview(other);
+            second.titleContent = new GUIContent(WindowTitle);
+            try
+            {
+                second.Close();
+                Assert.That(other.Result, Is.EqualTo(ExcelCommitResult.Cancelled));
+                Assert.That(first.CanCommit, Is.True);
+                window.position = new Rect(52, 66, 840, 470);
+                window.Focus();
+                var controls = window.rootVisualElement;
+                yield return WaitForPreview(controls);
+                var filter = controls.Q<Button>("preview-filter-2");
+                using (var submit = NavigationSubmitEvent.GetPooled())
+                {
+                    submit.target = filter;
+                    filter.SendEvent(submit);
+                }
+                controls.Q<ToolbarSearchField>("preview-search").value = "1";
+                Assert.That(controls.Q<ListView>("preview-list").itemsSource.Count, Is.EqualTo(1));
+                Assert.That(controls.Q<Label>("preview-summary").text, Does.Contain("删除 1"));
+                Assert.That(controls.Q<Label>("preview-before").text, Does.Contain("old"));
+                Assert.That(controls.Q<Label>("preview-after").text, Does.Contain("updated"));
+                Assert.That(_owner.rows.Select(row => row.Id), Is.EqualTo(new[] { 1, 9 }));
+
+                int notifications = 0;
+                window.Applied += () => notifications++;
+                typeof(ExcelPreviewWindow).GetMethod("ApplyPlan", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(window, null);
+                Assert.That(first.Result, Is.EqualTo(ExcelCommitResult.Applied));
+                Assert.That(notifications, Is.EqualTo(1));
+                Assert.That(_owner.rows.Select(row => row.Id), Is.EqualTo(new[] { 1, 2 }));
+                Assert.That(_owner.rows[0].Text, Is.EqualTo("updated"));
+                Assert.That(EditorUtility.IsDirty(_owner), Is.False);
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                if (second)
+                {
+                    second.Close();
+                }
+            }
+        }
+
+        private static IEnumerator WaitForPreview(VisualElement root)
+        {
+            for (int i = 0; i < 60 && !(root.Q<Button>("preview-apply")?.worldBound.height > 0); i++)
+            {
+                yield return null;
+            }
+            Assert.That(root.Q<Button>("preview-apply")?.worldBound.height, Is.GreaterThan(0f));
+        }
+
+        [UnityTest]
+        public IEnumerator PreviewSearchKeepsSourceIndicesAndOnlyUsesReliableTopLevelNames()
+        {
+            var before = new Dictionary<string, string>
+            {
+                ["herb"] = "Item:{\"Name\":\"银月草\",\"Price\":20}",
+                ["map"] = "Item:{\"Name\":\"旧地图\"}",
+                ["star"] = "Item:{\"Power\":1E+30,\"Name\":\"恒星\"}",
+                ["shell"] = "Item:{\"name\":\"贝壳\"}"
+            };
+            var after = new Dictionary<string, string>
+            {
+                ["herb"] = "Item:{\"Name\":\"银月草\",\"Price\":35}",
+                ["map"] = "Item:{\"Name\":\"海港地图\"}",
+                ["star"] = "Item:{\"Power\":2E+30,\"Name\":\"超新星\"}",
+                ["other"] = "Item:{\"Name\":\"银月草\",\"Tags\":[1,2]}",
+                ["row:3"] = "Item:{\"Name\":\"" + new string('长', 16000) + "Moon\"}",
+                ["duplicate"] = "Item:{\"Name\":\"歧义\",\"Name\":\"歧义\"}",
+                ["mixed"] = "Item:{\"Name\":\"歧义\",\"name\":\"歧义\"}",
+                ["nested"] = "Item:{\"Meta\":{\"Name\":\"歧义\"}}",
+                ["broken"] = "Item:{\"Name\":\"歧义\"}{}",
+                ["Assets/Data/items.json"] = "歧义"
+            };
+            using var plan = new ExcelImportPlan();
+            typeof(ExcelImportPlan).GetMethod("Diff", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(plan, new object[] { before, after });
+            var window = ExcelAuthoringCommands.ShowPreview(plan);
+            window.titleContent = new GUIContent(WindowTitle);
+            try
+            {
+                window.position = new Rect(52, 65, 840, 470);
+                var root = window.rootVisualElement;
+                yield return WaitForPreview(root);
+                var search = root.Q<ToolbarSearchField>("preview-search");
+                var list = root.Q<ListView>("preview-list");
+                Assert.That(search, Is.Not.Null);
+                void Find(string query, string key)
+                {
+                    search.value = query;
+                    Assert.That(list.itemsSource.Count, Is.EqualTo(1), query);
+                    Assert.That(root.Q<Label>("preview-heading").text, Does.EndWith(key), query);
+                }
+
+                Find(" HERB ", "herb");
+                search.value = "银月";
+                Assert.That(list.itemsSource.Count, Is.EqualTo(2));
+                Assert.That(root.Q<Label>("preview-before").text, Is.EqualTo(before["herb"]));
+                Assert.That(root.Q<Label>("preview-after").text, Is.EqualTo(after["herb"]));
+                Find("other", "other");
+                search.value = "银月";
+                Assert.That(root.Q<Label>("preview-heading").text, Does.EndWith("other"));
+                Find("旧地图", "map");
+                Find("海港", "map");
+                Find("贝壳", "shell");
+                Find("恒星", "star");
+                Find("超新星", "star");
+                Assert.That(root.Q("preview-differences"), Is.Null);
+                Assert.That(root.Q("preview-fallback"), Is.Not.Null);
+                Assert.That(root.Q<Label>("preview-after").text, Is.EqualTo(after["star"]));
+                Find("moON", "row:3");
+                Find("ROW:3", "row:3");
+                Find("data/items", "Assets/Data/items.json");
+                search.value = "歧义";
+                Assert.That(list.itemsSource, Is.Empty);
+                Assert.That(root.Q("preview-heading"), Is.Null);
+                Assert.That(root.Q("preview-after"), Is.Null);
+                Find("broken", "broken");
+                search.value = "";
+                Assert.That(list.itemsSource.Count, Is.EqualTo(plan.Changes.Count));
+                Assert.That(root.Q<Label>("preview-heading").text, Does.EndWith("broken"));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ChangeSummaryHighlightsOnlyUnambiguousFieldsAndAlwaysRetainsOriginalSnapshots()
+        {
+            const string From = "Item:{\"Name\":\"银月草\",\"Price\":20,\"Code\":9007199254740993,\"Note\":null," +
+                "\"Gone\":null,\"Stamp\":\"2023-05-06T11:45:00Z\",\"Ref\":\"a:b\"}";
+            const string To = "Item:{\"Name\":\"银月草\",\"Price\":35,\"Code\":\"9007199254740993\",\"Note\":\"\"," +
+                "\"New\":null,\"Stamp\":\"2023-05-06T11:45:00Z\",\"Ref\":\"a:b\\\"\"}";
+            var before = new Dictionary<string, string>
+            {
+                ["herb"] = From,
+                ["class"] = From,
+                ["changedNested"] = "Items.First:{\"Meta\":{\"Price\":1}}",
+                ["order"] = "Item:{\"x\":1,\"y\":2}",
+                ["duplicate"] = From,
+                ["nested"] = From,
+                ["rounding"] = From,
+                ["large"] = From,
+                ["broken"] = From
+            };
+            var after = new Dictionary<string, string>
+            {
+                ["herb"] = To,
+                ["class"] = "Other:{\"Price\":35}",
+                ["changedNested"] = "Items.Second:{\"Meta\":{\"Price\":1}}",
+                ["order"] = "Item:{\"y\":2,\"x\":1}",
+                ["duplicate"] = "Item:{\"Price\":1,\"Price\":35}",
+                ["nested"] = "Item:{\"Meta\":{\"Price\":35}}",
+                ["rounding"] = "Item:{\"Price\":1.000000000000000000000000000000001}",
+                ["large"] = "Item:{\"Note\":\"" + new string('草', 16000) + "\"}",
+                ["broken"] = "Item:{"
+            };
+            using var plan = new ExcelImportPlan();
+            typeof(ExcelImportPlan).GetMethod("Diff", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(plan, new object[] { before, after });
+            var window = ExcelAuthoringCommands.ShowPreview(plan);
+            window.titleContent = new GUIContent(WindowTitle);
+            try
+            {
+                window.position = new Rect(52, 65, 840, 470);
+                var root = window.rootVisualElement;
+                yield return WaitForPreview(root);
+                var list = root.Q<ListView>("preview-list");
+                Assert.That(list.itemsSource.Count, Is.EqualTo(before.Count));
+                for (int row = 0; row < plan.Changes.Count; row++)
+                {
+                    list.SetSelection(row);
+                    var change = plan.Changes[row];
+                    var diff = root.Q("preview-differences");
+                    if (change.Key == "herb")
+                    {
+                        Assert.That(diff, Is.Not.Null);
+                        var cells = diff.Query<Label>().ToList().Select(label => label.text).ToList();
+                        CollectionAssert.AreEqual(new[]
+                        {
+                            "字段", "修改前", "修改后",
+                            "Price", "20", "35",
+                            "Code", "9007199254740993", "\"9007199254740993\"",
+                            "Note", "null", "\"\"",
+                            "Gone", "null", "（缺失）",
+                            "Ref", "\"a:b\"", "\"a:b\\\"\"",
+                            "New", "（缺失）", "null"
+                        }, cells);
+                        Assert.That(cells, Does.Not.Contain("Name").And.Not.Contain("Stamp"));
+                        var original = root.Q<Foldout>("preview-original");
+                        Assert.That(original.value, Is.False);
+                        original.value = true;
+                    }
+                    else
+                    {
+                        Assert.That(diff, Is.Null, change.Key);
+                        string reason = change.Key switch
+                        {
+                            "class" or "changedNested" => "条目类型已变更，原引用可能失效",
+                            "duplicate" => "字段名重复",
+                            "nested" => "嵌套",
+                            "rounding" => "精度",
+                            "large" => "过长",
+                            "broken" => "完整",
+                            "order" => "顺序",
+                            _ => throw new InvalidOperationException(change.Key)
+                        };
+                        Assert.That(root.Q<Label>("preview-fallback")?.text, Does.Contain(reason), change.Key);
+                        Assert.That(change.Kind, Is.EqualTo(ExcelChangeKind.Update));
+                    }
+
+                    Assert.That(root.Q<Label>("preview-before").text, Is.EqualTo(change.Before));
+                    Assert.That(root.Q<Button>("preview-after-copy").enabledInHierarchy, Is.True);
+                    if (change.Key != "large")
+                    {
+                        Assert.That(root.Q<Label>("preview-after").text, Is.EqualTo(change.After));
+                    }
+                    Assert.That(change.After, Is.EqualTo(after[change.Key]));
+                }
+                Assert.That(plan.Result, Is.EqualTo(ExcelCommitResult.Pending));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator PreviewReportsAppliedOnceEvenWhenStagingCleanupFails()
         {
             using var plan = new ExcelImportPlan();
             const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -347,10 +617,11 @@ namespace YLFramework.Tests.Extensions.Data
             Action release = () => throw new IOException("Fixture cleanup failure");
             plan.GetType().GetMethod("Prepare", PrivateInstance).Invoke(plan, new object[] { apply, release });
             var windowType = typeof(ExcelPreviewWindow);
-            var window = ScriptableObject.CreateInstance<ExcelPreviewWindow>();
+            var window = ExcelAuthoringCommands.ShowPreview(plan);
+            window.titleContent = new GUIContent(WindowTitle);
             try
             {
-                windowType.GetMethod("SetPlan", PrivateInstance).Invoke(window, new object[] { plan });
+                yield return WaitForPreview(window.rootVisualElement);
                 int notifications = 0;
                 window.Applied += () => notifications++;
                 var applyPlan = windowType.GetMethod("ApplyPlan", PrivateInstance);
@@ -361,10 +632,17 @@ namespace YLFramework.Tests.Extensions.Data
                 Assert.That(window, Is.Not.Null);
                 Assert.That(windowType.GetField("_applyError", PrivateInstance).GetValue(window),
                     Does.Contain("Fixture cleanup failure"));
+                var root = window.rootVisualElement;
+                Assert.That(root.Q<Label>("preview-status").text, Is.EqualTo("已应用，暂存清理失败"));
+                Assert.That(root.Q<Button>("preview-apply").enabledInHierarchy, Is.False);
+                Assert.That(root.Q<Label>("preview-raw").text, Does.Contain("Fixture cleanup failure"));
             }
             finally
             {
-                Object.DestroyImmediate(window);
+                if (window)
+                {
+                    window.Close();
+                }
             }
         }
         private string UseStandaloneRows()

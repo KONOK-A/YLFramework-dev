@@ -47,6 +47,7 @@ namespace YLFramework.Integrations.Excel.Editor
                             staged.Add(row);
                         }
                     });
+                plan.PreviewNameField = nameof(ScriptableObjectData.configName);
                 if (plan.CanCommit && staged.Count > 0)
                 {
                     plan.AddValidation(() =>
@@ -75,15 +76,18 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <exception cref="InvalidOperationException">根无效、类型绑定失效、条目校验不通过或条目归属不符。</exception>
         /// <exception cref="FormatException">输出扩展名不符或引用无法按要求导出。</exception>
         /// <exception cref="System.IO.DirectoryNotFoundException">输出目录不存在。</exception>
-        public static void Export(ScriptableObjectConfigs root, string path)
+        public static void Export(ScriptableObjectConfigs root, string path) =>
+            ExportWorkbook(root, new ExcelOutput(path));
+
+        internal static void ExportWorkbook(ScriptableObjectConfigs root, ExcelOutput output)
         {
             var type = RequireValidRoot(root);
             var references = References;
             var copies = new List<ScriptableObjectData>();
             try
             {
-                ExcelAuthoring.ScriptableObjectToExcel(root.configs.Select(Prepare), path, dataType: type);
-                DataAssetsWorkbookMemory.Remember(root, path);
+                ExcelAuthoring.ExportScriptableObjects(root.configs.Select(Prepare), output, dataType: type);
+                DataAssetsWorkbookMemory.Remember(root, output.Path);
             }
             finally
             {

@@ -1,406 +1,211 @@
-using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using UnityEditor;
-using UnityEngine;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Help
 {
     public sealed partial class HelpWindow
     {
-        /// <summary>绘制当前类型的局部搜索与分类，将筛选后的同名成员归为重载组。</summary>
-        private void DrawMemberBrowser(HelpApiType type)
+        private void AddMemberBrowser(HelpApiType type)
         {
-            DrawText("成员", _sectionTitle);
-            var row = GUILayoutUtility.GetRect(_readingWidth, HelpHeaderLayout.ControlHeightPoints,
-                GUILayout.Width(_readingWidth));
-            var clear = new Rect(row.xMax - HelpHeaderLayout.ClearWidthPoints, row.y,
-                HelpHeaderLayout.ClearWidthPoints, row.height);
-            row.xMax = clear.xMin - HelpHeaderLayout.GapPoints;
-            // Unity 搜索框的背景会向左偏移 1 pt，在滚动区内补偿该偏移。
-            row.x += 1f;
-            string query = DrawSearch(row, clear, MemberSearchControl, memberSearch, _memberSearchHint);
-            if (query != memberSearch)
-            {
-                // 过滤只改变可见行；已展开的成员详情按稳定键保留，重新可见时继续展开。
-                memberSearch = query;
-                Repaint();
-                GUIUtility.ExitGUI();
-            }
-
-            GUILayout.Space(6);
-            var groups = _memberGroups.Where(group => type.Entries.Any(entry => entry.Group == group)).ToArray();
-            DrawCategoryChips(type, groups);
+            AddText(_reader, "成员", "help-heading");
             if (type.Entries.Length == 0)
             {
-                DrawText("没有额外声明的成员；可从类型声明和相关接口了解其契约。", _body);
+                AddText(_reader, "没有额外声明的成员。可从类型声明和相关接口了解其契约。");
                 return;
             }
-            var entries = FilteredMembers(type);
+
+            var field = YLEditorSearch.Add(_reader, MemberSearchControl, _memberSearchHint.text, memberSearch);
+            field.tooltip = _memberSearchHint.tooltip;
+            var categories = AddElement(_reader, "help-categories");
+            var rows = AddElement(_reader, "help-entries");
+            AddCategory("", "全部", type.Entries.Length);
+            foreach (var group in _memberGroups)
+            {
+                int count = type.Entries.Count(entry => entry.Group == group);
+                if (count > 0)
+                {
+                    AddCategory(group, group, count);
+                }
+            }
+            // 搜索框与分类按钮保留在原位，只重建成员行，避免连续输入时焦点丢失。
+            field.RegisterValueChangedCallback(evt =>
+            {
+                memberSearch = evt.newValue;
+                AddMemberRows(rows, type);
+            });
+            AddMemberRows(rows, type);
+
+            void AddCategory(string category, string label, int count)
+            {
+                var button = AddButton(categories, "help-category-" + category, label + "  " + count, () =>
+                {
+                    if (category == apiCategory)
+                    {
+                        return;
+                    }
+                    apiCategory = category;
+                    foreach (var item in categories.Children())
+                    {
+                        item.EnableInClassList("help-current", item.name == "help-category-" + apiCategory);
+                    }
+                    AddMemberRows(rows, type);
+                });
+                button.EnableInClassList("help-current", category == apiCategory);
+            }
+        }
+
+        private void AddMemberRows(VisualElement rows, HelpApiType type)
+        {
+            rows.Clear();
+            _memberTarget = null;
+            var entries = HelpResultFilter.Members(type, apiCategory, memberSearch);
             if (entries.Length == 0)
             {
-                DrawText("没有匹配的成员。清空搜索或切换分类可恢复全部成员。", _body, false);
+                AddText(rows, "没有匹配的成员。清空搜索或切换分类可恢复全部成员。");
                 return;
             }
+
+            Foldout current = null;
             foreach (var overloads in entries.GroupBy(entry => entry.Name))
             {
                 var items = overloads.ToArray();
-                if (items.Length > 1)
+                if (items.Length == 1)
                 {
-                    DrawOverloadGroup(type, overloads.Key, items);
+                    AddMemberRow(rows, type, items[0]);
+                    continue;
                 }
-                else
+                var key = type.Id + "\n#" + overloads.Key;
+                var name = HelpMemberPresentation.DisplayName(type, items[0]);
+                var group = new Foldout { text = $"{name}  ·  {items.Length} 个重载" };
+                group.AddToClassList("help-overloads");
+                group.Q<Label>().enableRichText = false;
+                group.SetValueWithoutNotify(_overloadKey == key);
+                if (group.value)
                 {
-                    DrawMemberRow(type, items[0], 0f);
+                    current = group;
+                }
+                group.RegisterValueChangedCallback(evt =>
+                {
+                    if (evt.target != group)
+                    {
+                        return;
+                    }
+                    if (evt.newValue)
+                    {
+                        current?.SetValueWithoutNotify(false);
+                        current = group;
+                        _overloadKey = key;
+                    }
+                    else
+                    {
+                        current = null;
+                        _overloadKey = null;
+                    }
+                });
+                rows.Add(group);
+                foreach (var entry in items)
+                {
+                    AddMemberRow(group, type, entry);
                 }
             }
         }
 
-        /// <summary>先按类别筛选，再按匹配程度排序。空查询和同分成员沿用索引顺序。</summary>
-        private HelpApiMember[] FilteredMembers(HelpApiType type)
-        {
-            var filterKey = type.Id + "\n" + memberSearch + "\n" + apiCategory;
-            if (_memberFilterKey == filterKey)
-            {
-                return _memberFiltered;
-            }
-
-            _memberFilterKey = filterKey;
-            _memberFiltered = HelpResultFilter.Members(type, apiCategory, memberSearch);
-            return _memberFiltered;
-        }
-
-        /// <summary>仅为当前类型具有的成员类别显示筛选按钮和数量。</summary>
-        private void DrawCategoryChips(HelpApiType type, string[] groups)
-        {
-            var labels = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>("", "全部  " + type.Entries.Length) };
-            foreach (var group in groups)
-            {
-                labels.Add(new KeyValuePair<string, string>(group, group + "  " + type.Entries.Count(entry => entry.Group == group)));
-            }
-
-            const float Gap = 6f;
-            var sizes = labels.Select(label => _chip.CalcSize(new GUIContent(label.Value))).ToArray();
-            var chipHeight = Mathf.Max(22f, _chip.lineHeight + 6);
-            var rows = 1;
-            var used = 0f;
-            foreach (var size in sizes)
-            {
-                var chipWidth = size.x + 16;
-                if (used > 0 && used + Gap + chipWidth > _readingWidth)
-                {
-                    rows++;
-                    used = 0;
-                }
-                used += (used > 0 ? Gap : 0) + chipWidth;
-            }
-            var total = rows * chipHeight + (rows - 1) * Gap;
-            var area = GUILayoutUtility.GetRect(_readingWidth, total, GUILayout.Width(_readingWidth));
-            var x = area.x;
-            var y = area.y;
-            used = 0;
-            for (var index = 0; index < labels.Count; index++)
-            {
-                var chipWidth = sizes[index].x + 16;
-                if (used > 0 && used + Gap + chipWidth > _readingWidth)
-                {
-                    y += chipHeight + Gap;
-                    x = area.x;
-                    used = 0;
-                }
-                var rect = new Rect(x, y, chipWidth, chipHeight);
-                var current = (labels[index].Key ?? "") == (apiCategory ?? "");
-                if (current)
-                {
-                    EditorGUI.DrawRect(rect, _palette.ChipSelectedBg);
-                }
-                else if (rect.Contains(Event.current.mousePosition))
-                {
-                    EditorGUI.DrawRect(rect, _palette.ChipHoverBg);
-                }
-                else
-                {
-                    EditorGUI.DrawRect(rect, _palette.ChipBg);
-                }
-
-                HelpDraw.Outline(rect, _palette.ChipBorder);
-                if (GUI.Button(rect, new GUIContent(labels[index].Value, "只显示该分类的成员"), current ? _chipSelected : _chip) && !current)
-                {
-                    apiCategory = labels[index].Key ?? "";
-                    Repaint();
-                    GUIUtility.ExitGUI();
-                }
-                x += chipWidth + Gap;
-                used += (used > 0 ? Gap : 0) + chipWidth;
-            }
-            GUILayout.Space(10);
-        }
-
-        /// <summary>绘制可展开的成员行。详情按类型和完整签名分别保存，避免同名重载共用展开状态。</summary>
-        private void DrawMemberRow(HelpApiType type, HelpApiMember entry, float indent)
+        private void AddMemberRow(VisualElement parent, HelpApiType type, HelpApiMember entry)
         {
             var key = type.Id + "\n" + entry.Signature;
-            var expanded = _detailExpanded.Contains(key);
-            var blockWidth = Mathf.Max(120f, _readingWidth - indent);
-            var style = expanded ? _memberBoxExpanded : _hoverBlockKey == key ? _memberBoxHover : _memberBox;
-            var inner = Mathf.Max(60f, blockWidth - style.padding.horizontal);
+            var row = AddElement(parent, "help-member");
+            if (_revealMemberKey == key)
+            {
+                _memberTarget = row;
+            }
+            var header = AddButton(row, "help-member-toggle", "");
+            header.tooltip = entry.Signature;
+            header.AddToClassList("help-member-header");
+            var heading = AddElement(header, "help-member-heading");
+            heading.pickingMode = PickingMode.Ignore;
+            var marker = new Label { pickingMode = PickingMode.Ignore };
+            heading.Add(marker);
             var display = HelpMemberPresentation.DisplayName(type, entry);
             var brief = HelpMemberPresentation.DescribeBrief(entry.Member, _shortNamespaces);
-            var badges = HelpMemberPresentation.MemberBadges(type, entry, search);
-            var nameHeight = Mathf.Max(18f, _memberName.lineHeight);
-            var summaryHeight = Mathf.Max(16f, _memberSummary.lineHeight);
-            GUILayout.BeginVertical(style, GUILayout.Width(blockWidth));
-            var header = GUILayoutUtility.GetRect(inner, nameHeight + summaryHeight + 2, GUILayout.Width(inner));
-            if (_revealMemberKey == key && Event.current.type == EventType.Repaint)
+            AddText(heading, display + brief, "help-member-name", selectable: false);
+            foreach (var badge in HelpMemberPresentation.MemberBadges(type, entry, search))
             {
-                // 从搜索结果跳转：把目标成员滚到阅读区顶部附近，只做一次。
-                _readerScroll = new Vector2(_readerScroll.x, Mathf.Max(0f, header.y - 10f));
-                _revealMemberKey = null;
-                Repaint();
+                AddText(heading, badge, "help-badge", selectable: false);
             }
-            if (GUI.Button(header, new GUIContent("", entry.Signature), GUIStyle.none))
+            var summary = string.IsNullOrWhiteSpace(entry.Help.Summary) ? "未提供摘要说明。" : entry.Help.Summary;
+            AddText(header, summary, "help-member-summary", selectable: false);
+            var details = AddElement(row, "help-member-details");
+            header.clicked += () =>
             {
-                // 多个成员详情可同时展开；再次点击同一成员只收起它自己。
-                if (expanded)
-                {
-                    _detailExpanded.Remove(key);
-                }
-                else
+                if (!_detailExpanded.Remove(key))
                 {
                     _detailExpanded.Add(key);
                 }
+                UpdateDetail();
+            };
+            UpdateDetail();
 
-                Repaint();
-                GUIUtility.ExitGUI();
-            }
-            var badgesWidth = DrawBadges(header, header.y, badges);
-            var lineWidth = Mathf.Max(40f, header.width - badgesWidth);
-            var nameWidth = Mathf.Min(_memberName.CalcSize(new GUIContent(display)).x, lineWidth);
-            GUI.Label(new Rect(header.x, header.y, nameWidth, nameHeight), new GUIContent(display, entry.Signature), _memberName);
-            if (!string.IsNullOrEmpty(brief) && lineWidth > nameWidth + 10)
+            void UpdateDetail()
             {
-                GUI.Label(new Rect(header.x + nameWidth, header.y, lineWidth - nameWidth, nameHeight),
-                    new GUIContent(brief, entry.Signature), _memberBrief);
-            }
-
-            var summary = string.IsNullOrWhiteSpace(entry.Help.Summary) ? "未提供摘要说明。" : entry.Help.Summary;
-            GUI.Label(new Rect(header.x, header.y + nameHeight, inner, summaryHeight), new GUIContent(summary, summary), _memberSummary);
-            if (expanded)
-            {
-                GUILayout.Space(6);
-                var divider = GUILayoutUtility.GetRect(inner, 1, GUILayout.Width(inner));
-                EditorGUI.DrawRect(new Rect(divider.x + 2, divider.y, Mathf.Max(0, divider.width - 4), 1), _palette.MemberDivider);
-                GUILayout.Space(8);
-                GUILayout.BeginHorizontal();
-                GUILayout.Space(4);
-                GUILayout.BeginVertical(_memberDetailBox, GUILayout.Width(inner - 8));
-                DrawMemberDetail(type, entry, Mathf.Max(60f, inner - 8 - _memberDetailBox.padding.horizontal));
-                GUILayout.EndVertical();
-                GUILayout.Space(4);
-                GUILayout.EndHorizontal();
-            }
-            GUILayout.EndVertical();
-            if (Event.current.type == EventType.Repaint)
-            {
-                var block = GUILayoutUtility.GetLastRect();
-                var hovered = block.Contains(Event.current.mousePosition);
-                if (hovered && _hoverBlockKey != key)
+                bool expanded = _detailExpanded.Contains(key);
+                row.EnableInClassList("help-expanded", expanded);
+                marker.text = expanded ? "▾" : "▸";
+                details.style.display = expanded ? DisplayStyle.Flex : DisplayStyle.None;
+                if (expanded && details.childCount == 0)
                 {
-                    _hoverBlockKey = key;
-                    Repaint();
+                    AddMemberDetail(details, entry);
                 }
-                else if (!hovered && _hoverBlockKey == key)
-                {
-                    _hoverBlockKey = null;
-                    Repaint();
-                }
-            }
-            GUILayout.Space(6);
-        }
-
-        /// <summary>按成员名折叠同名重载。每次只展开一个重载组，组内成员可分别展开。</summary>
-        private void DrawOverloadGroup(HelpApiType type, string name, HelpApiMember[] items)
-        {
-            var key = type.Id + "\n#" + name;
-            var open = _overloadKey == key;
-            var style = open ? _memberBoxExpanded : _hoverBlockKey == key ? _memberBoxHover : _memberBox;
-            var inner = Mathf.Max(60f, _readingWidth - style.padding.horizontal);
-            var display = name == ".ctor" ? type.Name : name;
-            GUILayout.BeginVertical(style, GUILayout.Width(_readingWidth));
-            var row = GUILayoutUtility.GetRect(inner, Mathf.Max(26f, _detailFoldout.lineHeight + 4), GUILayout.Width(inner));
-            var label = new GUIContent(display + "  ·  " + items.Length + " 个重载", "展开选择具体的重载");
-            var next = EditorGUI.Foldout(row, open, label, true, _detailFoldout);
-            if (next != open)
-            {
-                _overloadKey = next ? key : null;
-                Repaint();
-                GUIUtility.ExitGUI();
-            }
-            GUILayout.EndVertical();
-            if (Event.current.type == EventType.Repaint)
-            {
-                var block = GUILayoutUtility.GetLastRect();
-                var hovered = block.Contains(Event.current.mousePosition);
-                if (hovered && _hoverBlockKey != key)
-                {
-                    _hoverBlockKey = key;
-                    Repaint();
-                }
-                else if (!hovered && _hoverBlockKey == key)
-                {
-                    _hoverBlockKey = null;
-                    Repaint();
-                }
-            }
-            GUILayout.Space(6);
-            if (!open)
-            {
-                return;
-            }
-
-            foreach (var item in items)
-            {
-                DrawMemberRow(type, item, 16f);
             }
         }
 
-        /// <summary>展示可复制声明及实际提供的参数、返回值和备注；缺失说明只提示缺失。</summary>
-        private void DrawMemberDetail(HelpApiType type, HelpApiMember entry, float inner)
+        private void AddMemberDetail(VisualElement parent, HelpApiMember entry)
         {
             var help = entry.Help;
-            var head = GUILayoutUtility.GetRect(inner, Mathf.Max(20f, _small.lineHeight), GUILayout.Width(inner));
-            GUI.Label(new Rect(head.x, head.y, Mathf.Max(0, head.width - 60), head.height), "C# 签名", _small);
-            var copyKey = type.Id + "\n" + entry.Signature + ":copy";
-            var copyLabel = IsCopyFeedbackVisible(copyKey) ? "已复制" : "复制";
-            if (GUI.Button(new Rect(head.xMax - 52, head.y, 52, Mathf.Max(20f, head.height)), copyLabel, _button))
+            AddSignature(parent, entry.Signature);
+            if (help.TypeParameters.Length > 0)
             {
-                CopyToClipboard(entry.Signature, copyKey, "已复制签名");
-            }
-            var codeInner = Mathf.Max(40f, inner - 18);
-            var signatureHeight = Mathf.Max(_codeWrap.lineHeight, _codeWrap.CalcHeight(new GUIContent(entry.Signature), codeInner));
-            var codeArea = GUILayoutUtility.GetRect(inner, signatureHeight + 18, GUILayout.Width(inner));
-            EditorGUI.DrawRect(codeArea, _palette.CodeBg);
-            HelpDraw.Outline(codeArea, _palette.CodeBorder);
-            DrawCodeText(new Rect(codeArea.x + 9, codeArea.y + 9, codeInner, signatureHeight), entry.Signature);
-            GUILayout.Space(4);
-            // 摘要行已经在成员块顶部显示同一段 XML summary，这里不再重复渲染。
-            var hasContent = false;
-            if (help.TypeParameters.Length != 0)
-            {
-                DrawTextAt("类型参数", _detailHeading, inner, false);
+                AddText(parent, "类型参数", "help-subheading");
                 foreach (var parameter in help.TypeParameters)
                 {
-                    DrawParameterRow(inner, parameter.Name, "", parameter.Description);
+                    AddParameter(parent, parameter.Name, "", parameter.Description);
                 }
-
-                hasContent = true;
             }
-            if (help.Parameters.Length != 0)
+            if (help.Parameters.Length > 0)
             {
-                DrawTextAt("参数", _detailHeading, inner, false);
+                AddText(parent, "参数", "help-subheading");
                 foreach (var parameter in help.Parameters)
                 {
-                    DrawParameterRow(inner, parameter.Name, HelpMemberPresentation.ParameterType(entry.Member, parameter.Name, _shortNamespaces), parameter.Description);
+                    var type = HelpMemberPresentation.ParameterType(entry.Member, parameter.Name, _shortNamespaces);
+                    AddParameter(parent, parameter.Name, type, parameter.Description);
                 }
-
-                hasContent = true;
             }
             if (!string.IsNullOrWhiteSpace(help.Returns))
             {
-                DrawTextAt(entry.Member is PropertyInfo ? "属性值" : "返回值", _detailHeading, inner, false);
-                DrawTextAt(help.Returns, _body, inner);
-                hasContent = true;
+                AddText(parent, entry.Member is PropertyInfo ? "属性值" : "返回值", "help-subheading");
+                AddText(parent, help.Returns);
             }
             if (!string.IsNullOrWhiteSpace(help.Remarks))
             {
-                DrawTextAt("备注与注意事项", _detailHeading, inner, false);
-                DrawTextAt(help.Remarks, _body, inner);
-                hasContent = true;
+                AddText(parent, "备注与注意事项", "help-subheading");
+                AddText(parent, help.Remarks);
             }
-            if (!hasContent)
+            if (help.TypeParameters.Length == 0 && help.Parameters.Length == 0 &&
+                string.IsNullOrWhiteSpace(help.Returns) && string.IsNullOrWhiteSpace(help.Remarks))
             {
-                DrawTextAt("未提供参数、返回值或备注说明。", _small, inner, false);
+                AddText(parent, "未提供参数、返回值或备注说明。", "help-small");
             }
         }
 
-        /// <summary>名称 / 类型 / 说明的对齐布局；窄窗口改为上下排列。</summary>
-        private void DrawParameterRow(float width, string name, string type, string description)
+        private void AddParameter(VisualElement parent, string name, string type, string description)
         {
-            if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(description))
-            {
-                return;
-            }
-
-            const float Gap = 10f;
-            bool hasType = !string.IsNullOrWhiteSpace(type);
-            if (width < 340f)
-            {
-                if (hasType)
-                {
-                    var label = name + "  " + type;
-                    DrawCodeText(GetTextRect(label, _codeWrap, width), label);
-                }
-                else
-                {
-                    DrawTextAt(name, _codeWrap, width);
-                }
-                if (!string.IsNullOrWhiteSpace(description))
-                {
-                    DrawTextAt(description, _body, Mathf.Max(40, width - 14));
-                }
-
-                GUILayout.Space(3);
-                return;
-            }
-            var nameWidth = Mathf.Clamp(width * 0.22f, 60f, 150f);
-            var typeWidth = hasType ? Mathf.Clamp(width * 0.30f, 80f, 220f) : 0f;
-            var descriptionOffset = nameWidth + Gap + (hasType ? typeWidth + Gap : 0f);
-            var descriptionWidth = Mathf.Max(40f, width - descriptionOffset);
-            var nameHeight = Mathf.Max(_codeWrap.lineHeight, _codeWrap.CalcHeight(new GUIContent(name ?? ""), nameWidth));
-            var typeHeight = hasType ? Mathf.Max(_codeWrap.lineHeight, _codeWrap.CalcHeight(new GUIContent(type), typeWidth)) : 0f;
-            var descriptionHeight = Mathf.Max(_body.lineHeight, _body.CalcHeight(new GUIContent(description ?? ""), descriptionWidth));
-            var height = Mathf.Max(nameHeight, Mathf.Max(typeHeight, descriptionHeight));
-            var row = GUILayoutUtility.GetRect(width, height, GUILayout.Width(width));
-            if (!string.IsNullOrWhiteSpace(name))
-            {
-                DrawSelectable(new Rect(row.x, row.y, nameWidth, height), name, _codeWrap);
-            }
-
-            if (hasType)
-            {
-                DrawCodeText(new Rect(row.x + nameWidth + Gap, row.y, typeWidth, height), type);
-            }
-
-            if (!string.IsNullOrWhiteSpace(description))
-            {
-                DrawSelectable(new Rect(row.x + descriptionOffset, row.y, descriptionWidth, height), description, _body);
-            }
-
-            GUILayout.Space(2);
-        }
-
-        /// <summary>从成员标题行右侧排布标签并返回占用宽度，供名称区域避让。</summary>
-        private float DrawBadges(Rect row, float y, string[] badges)
-        {
-            if (badges.Length == 0)
-            {
-                return 0;
-            }
-
-            var height = Mathf.Max(16f, _badge.lineHeight + 3);
-            var total = 0f;
-            var x = row.xMax;
-            foreach (var badge in badges)
-            {
-                var width = _badge.CalcSize(new GUIContent(badge)).x + 12;
-                x -= width;
-                var rect = new Rect(x, y, width, height);
-                EditorGUI.DrawRect(rect, _palette.BadgeBg);
-                GUI.Label(rect, new GUIContent(badge, badge), _badge);
-                x -= 5;
-                total += width + 5;
-            }
-            return total;
+            var row = AddElement(parent, "help-parameter");
+            AddText(row, name, "help-parameter-name");
+            AddText(row, type, "help-parameter-type");
+            AddText(row, description, "help-parameter-text");
+            row.RegisterCallback<GeometryChangedEvent>(evt =>
+                row.EnableInClassList("help-stacked", evt.newRect.width < 340));
         }
     }
 }

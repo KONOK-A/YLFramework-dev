@@ -404,9 +404,9 @@
       "category": "YL.Module.Reddot",
       "assemblies": [],
       "nativeLayout": "Framework",
-      "graphics": false,
+      "graphics": true,
       "excludedCategories": [],
-      "description": "Whole path segments, independent sources, rollback notifications and real UGUI subscription lifetime.",
+      "description": "Whole path segments, independent sources, rollback notifications, UGUI lifetime and Editor diagnostic layout.",
       "suites": [
         "Quick",
         "Daily"

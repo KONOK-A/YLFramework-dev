@@ -7,6 +7,7 @@ using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Resource
 {
@@ -114,7 +115,7 @@ namespace YLFramework.Editor.Resource
             var valueLabel = new Label(value) { enableRichText = false };
             valueLabel.AddToClassList("yl-kpi-value");
             card.Add(valueLabel);
-            ResourceWorkbenchInteraction.ShowClippedText(card, valueLabel);
+            YLEditorInteraction.ShowClippedText(card, valueLabel);
             if (activate != null)
             {
                 captionLabel.pickingMode = PickingMode.Ignore;

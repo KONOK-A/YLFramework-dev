@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
-using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Help
 {
@@ -22,129 +24,18 @@ namespace YLFramework.Editor.Help
             internal bool IsDirectoryVisible;
             internal string[] Collapsed;
             internal string[] SearchCollapsed;
+            internal string[] Details;
+            internal string[] Sections;
+            internal string[] Summaries;
+            internal KeyValuePair<string, Vector2>[] CodeScroll;
             internal Vector2 Reader;
             internal Vector2 Nav;
-        }
-
-        /// <summary>绘制模块选择、返回和全局搜索入口；条件变化时终止旧布局事件以待重绘。</summary>
-        private void DrawHeader(HelpHeaderLayout layout)
-        {
-            EditorGUI.DrawRect(new Rect(0, 0, position.width, layout.BodyY), _palette.HeaderBg);
-            HelpDraw.Rule(new Rect(0, layout.BodyY - 1, position.width, 1), _palette.HeaderRule);
-            using (new EditorGUI.DisabledScope(_history.Count == 0))
-            {
-                if (GUI.Button(layout.Back, new GUIContent("返回", "返回上一阅读位置（Alt+左箭头）"), _button))
-                {
-                    GoBack();
-                }
-            }
-
-            using (new EditorGUI.DisabledScope(_registrations.Length == 0))
-            {
-                var selected = Array.FindIndex(_registrations, module => module.Id == (_failedRegistration?.Id ?? moduleId));
-                var next = EditorGUI.Popup(layout.Module, selected,
-                    _registrations.Select(module => module.DisplayName).ToArray(), _popup);
-                if (next >= 0 && next != selected)
-                {
-                    SelectModule(_registrations[next].Id);
-                    GUIUtility.ExitGUI();
-                }
-            }
-
-            if (layout.IsCompact &&
-                GUI.Button(layout.PaneToggle, _isDirectoryVisible ? _showReader : _showDirectory, _button))
-            {
-                SetDirectoryVisible(!_isDirectoryVisible);
-            }
-
-            DrawTabs(layout);
-            string query = DrawSearch(layout.Search, layout.Clear, SearchControl, search, _searchHints[tab]);
-            if (query != search)
-            {
-                search = query;
-                _searchCollapsed.Clear();
-                _navScroll = _readerScroll = Vector2.zero;
-                _filterKey = null;
-                _revealInNav = true;
-                if (layout.IsCompact && !string.IsNullOrWhiteSpace(query))
-                {
-                    _isDirectoryVisible = true;
-                }
-
-                _highlights.Clear();
-                // 搜索框保持焦点，下一次布局再绘制更新后的结果。
-                Repaint();
-                GUIUtility.ExitGUI();
-            }
-        }
-
-        private string DrawSearch(Rect field, Rect clear, string controlName, string value, GUIContent hint)
-        {
-            GUI.SetNextControlName(controlName);
-            string query = GUI.TextField(field, value, _searchField);
-            if (Event.current.type == EventType.Repaint)
-            {
-                if (string.IsNullOrEmpty(value) && GUI.GetNameOfFocusedControl() != controlName)
-                {
-                    GUI.Label(field, hint, _searchPlaceholder);
-                }
-                else
-                {
-                    GUI.Label(field, new GUIContent("", hint.tooltip), GUIStyle.none);
-                }
-            }
-
-            using var disabled = new EditorGUI.DisabledScope(string.IsNullOrEmpty(value));
-            if (GUI.Button(clear, _clearSearch, _button))
-            {
-                EditorGUI.FocusTextInControl(controlName);
-                return "";
-            }
-
-            return query;
-        }
-
-        /// <summary>绘制指南、API 与关于页签，通过统一导航记录切换前的位置。</summary>
-        private void DrawTabs(HelpHeaderLayout layout)
-        {
-            EditorGUI.DrawRect(layout.Tabs, _palette.TabBarBg);
-            for (var index = 1; index < _tabs.Length; index++)
-            {
-                var edge = layout.Tab(index);
-                EditorGUI.DrawRect(new Rect(edge.x, edge.y + 7, 1, edge.height - 14), _palette.HeaderRule);
-            }
-            for (var index = 0; index < _tabs.Length; index++)
-            {
-                var rect = layout.Tab(index);
-                var current = index == tab;
-                var inner = new Rect(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2);
-                if (current)
-                {
-                    EditorGUI.DrawRect(inner, _palette.TabSelectedBg);
-                    EditorGUI.DrawRect(new Rect(inner.x, inner.yMax - 2, inner.width, 2), _palette.TabAccent);
-                }
-                else if (rect.Contains(Event.current.mousePosition))
-                {
-                    EditorGUI.DrawRect(inner, _palette.TabHoverBg);
-                }
-
-                if (GUI.Button(rect, _tabs[index], current ? _tabCurrent : _tabButton) && !current)
-                {
-                    var selectedId = index switch
-                    {
-                        GuideTab => guideId,
-                        ApiTab => apiId,
-                        _ => aboutId
-                    };
-                    NavigateTo(index, selectedId, clearSearch: false, isDirectoryVisible: _isDirectoryVisible);
-                }
-            }
         }
 
         /// <summary>按过滤键更新页面、类型与成员结果，并修正已被过滤掉的当前选中项。</summary>
         private void UpdateResults()
         {
-            // 只在模块、页签或搜索词变化时重建过滤结果，避免每次 OnGUI 都扫描全部条目。
+            // 只在模块、页签或搜索词变化时重建过滤结果，复用已有窗口的结果。
             var key = moduleId + "\n" + tab + "\n" + search;
             if (_filterKey == key)
             {
@@ -193,226 +84,144 @@ namespace YLFramework.Editor.Help
             }
         }
 
-        /// <summary>按当前页签分组展示过滤结果，搜索 API 时追加可跳转的成员行。</summary>
-        private void DrawNavigation(Rect rect)
+        private void BuildDirectory()
         {
-            if (rect.width < 24 || rect.height < 24)
-            {
-                return;
-            }
-
-            _navViewportHeight = Mathf.Max(1, rect.height - 10);
-            EditorGUI.DrawRect(rect, _palette.NavBg);
-            GUILayout.BeginArea(new Rect(rect.x + 4, rect.y + 5, rect.width - 8, rect.height - 10));
-            _navScroll = EditorGUILayout.BeginScrollView(_navScroll,
-                alwaysShowHorizontal: false, alwaysShowVertical: false,
-                horizontalScrollbar: GUIStyle.none, verticalScrollbar: GUI.skin.verticalScrollbar,
-                background: GUIStyle.none);
+            bool searching = !string.IsNullOrWhiteSpace(search);
             var count = tab switch
             {
                 GuideTab => _visibleTopics.Length,
                 ApiTab => _visibleTypes.Length,
                 _ => _visibleAbout.Length
             };
-            var searching = !string.IsNullOrWhiteSpace(search);
-            var memberCount = 0;
-            if (searching && tab == ApiTab)
+            var memberCount = tab == ApiTab && searching ? _visibleMembers.Values.Sum(items => items.Length) : 0;
+            if (searching)
             {
-                foreach (var pair in _visibleMembers)
-                {
-                    memberCount += pair.Value.Length;
-                }
+                string label = memberCount > 0 ? $"类型 {count} · 成员 {memberCount}" : $"{count} 项结果";
+                var summary = new Label(label);
+                summary.AddToClassList("yl-pane-title");
+                _directory.Add(summary);
             }
-
-            GUILayout.Label(!searching ? $"{count} 项" :
-                memberCount > 0 ? $"类型 {count} · 成员 {memberCount}" : $"{count} 项结果", _small);
-            GUILayout.Space(2);
-            HelpDraw.Rule(GUILayoutUtility.GetRect(0, 1, GUILayout.ExpandWidth(true)), _palette.NavRule);
-            GUILayout.Space(5);
+            if (count == 0)
+            {
+                AddEmpty(_directory);
+                return;
+            }
+            if (searching && tab == GuideTab && count == 1)
+            {
+                var page = _visibleTopics[0];
+                AddPage(_directory, page.Id, page.Title, page.Summary, page.Id == guideId);
+                return;
+            }
             if (tab == GuideTab)
             {
-                foreach (var group in _visibleTopics.Select(topic => topic.Group).Distinct())
+                foreach (var group in _visibleTopics.GroupBy(page => page.Group))
                 {
-                    var topics = _visibleTopics.Where(topic => topic.Group == group).ToArray();
-                    if (topics.Length == 0 || !DrawGroup("guide:" + group, group, topics.Length, _navGroup))
+                    var section = AddGroup("guide:", group.Key, group.Count());
+                    foreach (var page in group)
                     {
-                        continue;
-                    }
-
-                    var stripe = 0;
-                    foreach (var topic in topics)
-                    {
-                        DrawNavItem(topic.Id, topic.Title, topic.Summary, guideId, stripe++);
+                        AddPage(section, page.Id, page.Title, page.Summary, page.Id == guideId);
                     }
                 }
             }
             else if (tab == ApiTab)
             {
-                foreach (var group in _visibleTypes.Select(type => type.Group).Distinct())
+                foreach (var group in _visibleTypes.GroupBy(type => type.Group))
                 {
-                    var types = _visibleTypes.Where(type => type.Group == group).ToArray();
-                    if (!DrawGroup("api:" + group, group, types.Length, _navGroup))
+                    var section = AddGroup("api:", group.Key, group.Count());
+                    foreach (var type in group)
                     {
-                        continue;
-                    }
-
-                    var stripe = 0;
-                    foreach (var type in types)
-                    {
-                        DrawNavItem(type.Id, type.Name, type.Summary, apiId, stripe++);
+                        AddPage(section, type.Id, type.Name, type.Summary, type.Id == apiId);
                         if (!searching || !_visibleMembers.TryGetValue(type.Id, out var members))
                         {
                             continue;
                         }
-
                         foreach (var member in members)
                         {
-                            var memberType = type;
-                            var memberEntry = member;
-                            DrawNavItem(type.Id + "::" + member.Signature, member.NavigationLabel, member.Signature, "", stripe++,
-                                14f, () => JumpToMember(memberType, memberEntry));
+                            var row = AddNavItem(section, member.NavigationLabel, member.Signature,
+                                () => JumpToMember(type, member));
+                            row.AddToClassList("help-member-result");
                         }
                     }
                 }
             }
             else
             {
-                var stripe = 0;
                 foreach (var page in _visibleAbout)
                 {
-                    DrawNavItem(page.Id, page.Title, page.Summary, aboutId, stripe++);
+                    AddPage(_directory, page.Id, page.Title, page.Summary, page.Id == aboutId);
                 }
             }
-            if (count == 0)
-            {
-                GUILayout.Label("没有匹配内容。可减少关键词或清空搜索。", _body);
-            }
-
-            EditorGUILayout.EndScrollView();
-            GUILayout.EndArea();
         }
 
-        /// <summary>绘制目录或 API 分组标题，维护当前搜索上下文下的折叠状态并返回是否展开。</summary>
-        private bool DrawGroup(string key, string title, int count, GUIStyle style)
+        private Foldout AddGroup(string prefix, string title, int count)
         {
-            // 搜索期间使用独立的折叠集合：搜索结果中的展开/折叠不会覆盖用户手动设置的组状态。
-            var searching = !string.IsNullOrWhiteSpace(search);
-            var open = searching ? !_searchCollapsed.Contains(key) : !collapsedGroups.Contains(key);
-            GUILayout.Space(style == _apiGroup ? 14 : 6);
-            var rect = GUILayoutUtility.GetRect(0, Mathf.Max(28, style.lineHeight + 6), GUILayout.ExpandWidth(true));
-            if (style == _navGroup)
+            // 搜索结果中的折叠不覆盖未搜索时的手动设置。
+            string key = prefix + title;
+            ICollection<string> collapsed = string.IsNullOrWhiteSpace(search) ? collapsedGroups : _searchCollapsed;
+            var group = new Foldout { text = $"{title}  {count}" };
+            group.Q<Label>().enableRichText = false;
+            group.SetValueWithoutNotify(!collapsed.Contains(key));
+            group.RegisterValueChangedCallback(evt =>
             {
-                EditorGUI.DrawRect(rect, _palette.NavGroupBg);
-            }
-
-            var label = new GUIContent(title + "  " + count, title);
-            if (style == _apiGroup)
-            {
-                DrawHighlight(EditorGUI.IndentedRect(rect), label.text, style);
-            }
-
-            var next = EditorGUI.Foldout(rect, open, label, true, style);
-            if (style == _navGroup)
-            {
-                HelpDraw.Rule(new Rect(rect.x, rect.yMax - 1, rect.width, 1), _palette.NavGroupRule);
-            }
-            else
-            {
-                HelpDraw.Rule(new Rect(rect.x, rect.yMax - 1, rect.width, 1), _palette.Separator);
-            }
-
-            if (next != open)
-            {
-                if (searching)
+                if (evt.target != group)
                 {
-                    if (next)
-                    {
-                        _searchCollapsed.Remove(key);
-                    }
-                    else
-                    {
-                        _searchCollapsed.Add(key);
-                    }
+                    return;
+                }
+                if (evt.newValue)
+                {
+                    collapsed.Remove(key);
                 }
                 else
                 {
-                    if (next)
-                    {
-                        collapsedGroups.Remove(key);
-                    }
-                    else
-                    {
-                        collapsedGroups.Add(key);
-                    }
+                    collapsed.Add(key);
                 }
-                Repaint();
-                GUIUtility.ExitGUI();
-            }
-            return open;
+            });
+            _directory.Add(group);
+            return group;
         }
 
-        /// <summary>绘制可点击目录行，处理选中定位；自定义点击用于成员跳转，否则导航到页面或类型。</summary>
-        private void DrawNavItem(string id, string title, string summary, string selected, int stripe,
-            float indent = 0f, Action click = null)
+        private void AddPage(VisualElement parent, string id, string title, string summary, bool selected)
         {
-            var rect = GUILayoutUtility.GetRect(0, 29, GUILayout.ExpandWidth(true));
-            var current = id == selected;
-            _palette.DrawStripe(rect, stripe);
-            if (current)
+            var row = AddNavItem(parent, string.IsNullOrWhiteSpace(title) ? id : title, summary, () =>
             {
-                EditorGUI.DrawRect(rect, _palette.NavSelected);
-            }
-            else if (rect.Contains(Event.current.mousePosition))
-            {
-                EditorGUI.DrawRect(rect, _palette.NavHover);
-            }
-
-            if (current)
-            {
-                EditorGUI.DrawRect(new Rect(rect.x, rect.y + 3, 3, rect.height - 6), _palette.NavSelectedAccent);
-            }
-            // 导航后把选中项滚入可视区域，只做一次；之后的滚动完全交给用户。
-            if (current && _revealInNav && Event.current.type == EventType.Repaint)
-            {
-                if (rect.y < _navScroll.y)
-                {
-                    _navScroll.y = rect.y;
-                }
-                else if (rect.yMax > _navScroll.y + _navViewportHeight)
-                {
-                    _navScroll.y = rect.yMax - _navViewportHeight;
-                }
-
-                _revealInNav = false;
-                Repaint();
-            }
-            var tooltip = string.IsNullOrWhiteSpace(summary) ? title : title + "\n" + summary;
-            if (GUI.Button(rect, new GUIContent("", tooltip), GUIStyle.none))
-            {
-                if (click != null)
-                {
-                    click();
-                }
-                else if (!current)
+                if (!selected)
                 {
                     Navigate(tab, id, clearSearch: false);
+                    return;
                 }
-                else if (position.width < HelpHeaderLayout.CompactWidthPoints)
+                if (!_isCompact)
                 {
-                    // 搜索可能已选中首条结果，打开正文时仍要保存搜索目录的位置。
-                    if (!string.IsNullOrWhiteSpace(search))
-                    {
-                        SaveNavigation();
-                    }
-
-                    SetDirectoryVisible(false);
+                    return;
                 }
+                // 搜索会自动选中第一项，点开它也要能返回原搜索目录。
+                if (!string.IsNullOrWhiteSpace(search))
+                {
+                    SaveNavigation();
+                    _back.SetEnabled(true);
+                }
+                else
+                {
+                    CaptureScroll();
+                }
+                _isDirectoryVisible = false;
+                UpdatePanes();
+                RestoreAfterLayout();
+            });
+            row.name = "help-page-" + id;
+            if (selected)
+            {
+                row.AddToClassList("help-current");
+                _navTarget = row;
             }
+        }
 
-            var textRect = new Rect(rect.x + indent, rect.y, Mathf.Max(0, rect.width - indent), rect.height);
-            var style = current ? _selectedNav : _nav;
-            DrawHighlight(textRect, title, style);
-            GUI.Label(textRect, new GUIContent(title, tooltip), style);
+        private Button AddNavItem(VisualElement parent, string title, string summary, Action clicked)
+        {
+            var row = AddButton(parent, "help-result", "", clicked);
+            row.AddToClassList("help-result");
+            row.tooltip = string.IsNullOrWhiteSpace(summary) || title == summary ? null : summary;
+            AddText(row, title, "help-caption", selectable: false);
+            return row;
         }
 
         /// <summary>从搜索结果跳到具体成员：切换类型、展开该成员并滚动到它的信息块。</summary>
@@ -437,50 +246,13 @@ namespace YLFramework.Editor.Help
             RefreshView();
         }
 
-        /// <summary>以 hotControl 持有一次分隔条拖动，在正文宽度约束内更新侧栏宽度。</summary>
-        private void DrawSplitter(Rect rect, float windowWidth)
-        {
-            var hovered = rect.Contains(Event.current.mousePosition);
-            EditorGUI.DrawRect(new Rect(rect.x + 2, rect.y, 1, rect.height), hovered ? _palette.TabAccent : _palette.Separator);
-            EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeHorizontal);
-            var id = GUIUtility.GetControlID("ProjectHelpSplitter".GetHashCode(), FocusType.Passive);
-            var evt = Event.current;
-            if (evt.type == EventType.MouseDown && evt.button == 0 && rect.Contains(evt.mousePosition))
-            {
-                _splitterHotControl = GUIUtility.hotControl = id;
-                _splitterGrabOffsetPoints = evt.mousePosition.x - rect.x;
-                evt.Use();
-            }
-            else if (_splitterHotControl == id && GUIUtility.hotControl == id && evt.type == EventType.MouseDrag)
-            {
-                sidebarWidth = ClampSidebar(evt.mousePosition.x - _splitterGrabOffsetPoints, windowWidth);
-                evt.Use();
-                Repaint();
-                GUIUtility.ExitGUI();
-            }
-            else if (_splitterHotControl == id && (evt.type == EventType.MouseUp || evt.type == EventType.Ignore))
-            {
-                ReleaseSplitter();
-                evt.Use();
-            }
-        }
-
-        private void ReleaseSplitter()
-        {
-            if (_splitterHotControl != 0 && GUIUtility.hotControl == _splitterHotControl)
-            {
-                GUIUtility.hotControl = 0;
-            }
-
-            _splitterHotControl = 0;
-        }
-
         /// <summary>记录当前位置后切换页签或条目，可按链接语义清除全局搜索并回到正文顶部。</summary>
         private void Navigate(int tab, string id, bool clearSearch) =>
             NavigateTo(tab, id, clearSearch, isDirectoryVisible: false);
 
         private void SaveNavigation()
         {
+            CaptureScroll();
             _history.Push(new Navigation
             {
                 Tab = this.tab,
@@ -496,7 +268,11 @@ namespace YLFramework.Editor.Help
                 Nav = _navScroll,
                 Reader = _readerScroll,
                 Collapsed = collapsedGroups.ToArray(),
-                SearchCollapsed = _searchCollapsed.ToArray()
+                SearchCollapsed = _searchCollapsed.ToArray(),
+                Details = _detailExpanded.ToArray(),
+                Sections = _apiSections.ToArray(),
+                Summaries = _apiSummaryExpanded.ToArray(),
+                CodeScroll = _codeScroll.ToArray()
             });
         }
 
@@ -556,6 +332,17 @@ namespace YLFramework.Editor.Help
             collapsedGroups = previous.Collapsed.ToList();
             _searchCollapsed.Clear();
             _searchCollapsed.UnionWith(previous.SearchCollapsed);
+            _detailExpanded.Clear();
+            _detailExpanded.UnionWith(previous.Details);
+            _apiSections.Clear();
+            _apiSections.UnionWith(previous.Sections);
+            _apiSummaryExpanded.Clear();
+            _apiSummaryExpanded.UnionWith(previous.Summaries);
+            _codeScroll.Clear();
+            foreach (var pair in previous.CodeScroll)
+            {
+                _codeScroll.Add(pair.Key, pair.Value);
+            }
             // 滚动位置随历史一起还原，不再自动滚动到选中项。
             _revealInNav = false;
             _revealMemberKey = null;
@@ -563,17 +350,107 @@ namespace YLFramework.Editor.Help
             RefreshView();
         }
 
-        private void SetDirectoryVisible(bool visible)
-        {
-            _isDirectoryVisible = visible;
-            RefreshView();
-        }
-
         private void RefreshView()
         {
-            GUI.FocusControl(null);
-            Repaint();
-            GUIUtility.ExitGUI();
+            UpdateResults();
+            UpdatePanes();
+            _back.SetEnabled(_history.Count > 0);
+            for (int i = 0; i < _tabItems.Length; i++)
+            {
+                _tabItems[i].EnableInClassList("yl-tab-active", tab == i);
+                _tabItems[i].SetEnabled(_module != null);
+            }
+            _search.SetEnabled(_module != null);
+            _search.SetValueWithoutNotify(search);
+            _placeholder.text = _searchHints[tab].text;
+            _search.tooltip = _searchHints[tab].tooltip;
+            YLEditorSearch.Refresh(_search, _placeholder);
+            YLEditorFeedback.DismissToast(rootVisualElement);
+            _directory.Clear();
+            _reader.Clear();
+            _navTarget = _memberTarget = null;
+            _codeViews.Clear();
+            if (_failedRegistration != null)
+            {
+                AddText(_reader, _loadError, "help-error");
+                AddButton(_reader, "help-retry", "重试", () => SelectModule(_failedRegistration.Id));
+                RestoreAfterLayout();
+                return;
+            }
+            if (_module != null)
+            {
+                BuildDirectory();
+            }
+            BuildReader();
+            RestoreAfterLayout();
+        }
+
+        private void CaptureScroll()
+        {
+            if (_view == null || _restore != null)
+            {
+                return;
+            }
+            if (_collapsedPane != 0)
+            {
+                _navScroll = _directory.scrollOffset;
+            }
+            if (_collapsedPane != 1)
+            {
+                _readerScroll = _reader.scrollOffset;
+                foreach (var pair in _codeViews)
+                {
+                    // 新建代码块默认停在原点。滚回原点时也要清掉上次偏移，避免带入后续快照。
+                    var offset = pair.Value.scrollOffset;
+                    if (offset == Vector2.zero)
+                    {
+                        _codeScroll.Remove(pair.Key);
+                    }
+                    else
+                    {
+                        _codeScroll[pair.Key] = offset;
+                    }
+                }
+            }
+        }
+
+        private void RestoreAfterLayout()
+        {
+            // 连续搜索、切页或改变停靠宽度时，仅最新一次布局可以恢复滚动。
+            _restore?.Pause();
+            // 首次调度仍可能早于新正文布局。等签名完成按宽度换行，再读取滚动范围与成员坐标。
+            _restore = _view.schedule.Execute(() => _restore = _view.schedule.Execute(Restore));
+
+            void Restore()
+            {
+                _restore = null;
+                if (_collapsedPane != 0)
+                {
+                    _directory.scrollOffset = _navScroll;
+                    if (_revealInNav && _navTarget != null)
+                    {
+                        _directory.ScrollTo(_navTarget);
+                    }
+                    _revealInNav = false;
+                }
+                if (_collapsedPane != 1)
+                {
+                    _reader.scrollOffset = _readerScroll;
+                    if (_memberTarget != null && _revealMemberKey != null)
+                    {
+                        var top = _memberTarget.worldBound.yMin - _reader.contentContainer.worldBound.yMin;
+                        _reader.scrollOffset = new Vector2(0, Mathf.Max(0, top - 10f));
+                        _revealMemberKey = null;
+                    }
+                    foreach (var pair in _codeViews)
+                    {
+                        if (_codeScroll.TryGetValue(pair.Key, out var offset))
+                        {
+                            pair.Value.scrollOffset = offset;
+                        }
+                    }
+                }
+            }
         }
 
         /// <summary>在当前普通或搜索折叠集合中展开选中条目所在的目录组。</summary>

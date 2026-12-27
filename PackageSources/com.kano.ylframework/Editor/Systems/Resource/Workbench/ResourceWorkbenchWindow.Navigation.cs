@@ -4,6 +4,7 @@ using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Resource
 {
@@ -17,7 +18,7 @@ namespace YLFramework.Editor.Resource
             _searchWrapper.tooltip = "按资源地址、路径、标签或 GUID 搜索";
             _searchPlaceholder = _searchWrapper.Q<Label>("workbench-search-placeholder");
             _search = _searchWrapper.Q<ToolbarSearchField>("workbench-search");
-            ResourceWorkbenchInteraction.BindSearchFocus(_search, _searchPlaceholder);
+            YLEditorSearch.Bind(_search, _searchPlaceholder);
             _search.RegisterValueChangedCallback(evt =>
             {
                 if (_authoringSession != null)
@@ -29,7 +30,7 @@ namespace YLFramework.Editor.Resource
             });
         }
 
-        private void UpdateSearchPlaceholder() => ResourceWorkbenchInteraction.RefreshSearch(_search, _searchPlaceholder);
+        private void UpdateSearchPlaceholder() => YLEditorSearch.Refresh(_search, _searchPlaceholder);
 
         private void OnShellResize(GeometryChangedEvent evt)
         {
@@ -157,7 +158,7 @@ namespace YLFramework.Editor.Resource
         {
             header.AddToClassList("yl-tab-key-target");
             header.focusable = true;
-            ResourceWorkbenchInteraction.BindPress(header);
+            YLEditorInteraction.BindPress(header);
             header.RegisterCallback<FocusInEvent>(_ =>
             {
                 SetTabStop(page);
@@ -277,7 +278,7 @@ namespace YLFramework.Editor.Resource
 
             var owner = settings;
             var snapshot = ResourceActiveProfiles.Read(owner, checkFile: true);
-            var menu = new ResourceWorkbenchMenu();
+            var menu = new YLEditorMenu();
             if (snapshot.ReadOnlyReason != null)
             {
                 menu.Add(snapshot.ReadOnlyReason, null, disabledReason: snapshot.ReadOnlyReason);

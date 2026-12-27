@@ -1,13 +1,12 @@
 using System;
 using System.Runtime.CompilerServices;
-using UnityEditor;
-using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
-namespace YLFramework.Editor.Resource
+namespace YLFramework.Editor.Common
 {
-    internal static class ResourceWorkbenchInteraction
+    /// <summary>在各自面板内处理输入方式、焦点、按压与虚拟列表的视觉反馈。</summary>
+    internal static class YLEditorInteraction
     {
         private const string InputScope = "yl-input-scope";
         private const string Keyboard = "yl-focus-keyboard";
@@ -16,7 +15,6 @@ namespace YLFramework.Editor.Resource
         private const string Pressed = "yl-is-pressed";
         private const string PressTarget = "yl-press-target";
         private const string CollectionFocus = "yl-collection-focused";
-        private const string ToastName = "workbench-copy-feedback";
         private static readonly ConditionalWeakTable<VisualElement, Entrance> _entrances = new();
 
         // 悬停时按最新布局补全文字。选项说明与全文一起显示，缩写已有全文时直接使用该提示。
@@ -25,12 +23,35 @@ namespace YLFramework.Editor.Resource
             caption.displayTooltipWhenElided = false;
             owner.RegisterCallback<TooltipEvent>(evt =>
             {
-                var hint = owner.tooltip;
-                if ((tooltipIncludesFullText && !string.IsNullOrEmpty(hint)) || !IsClipped(caption))
+                // 可折叠行内的独立按钮需要自己的操作提示，不能被长标题抢走。
+                if (evt.target is Button action && action != owner && !string.IsNullOrEmpty(action.tooltip))
                 {
                     return;
                 }
-                evt.tooltip = string.IsNullOrEmpty(hint) ? caption.text : caption.text + "\n" + hint;
+
+                var hint = owner.tooltip;
+                // 复用行可能把完整值同时用作标题和提示。完整可见时不弹，截断时只补一遍。
+                if (!string.IsNullOrEmpty(hint) && hint == caption.text)
+                {
+                    bool clipped = IsClipped(caption);
+#if !UNITY_6000_0_OR_NEWER
+                    // Unity 2022 会在不可取消的默认动作中再次读取目标的 tooltip。仅去掉重复的原生提示，
+                    // 标题仍由 caption 持有，变窄时可重新测量并显示。
+                    if (!clipped && evt.target == owner)
+                    {
+                        owner.tooltip = string.Empty;
+                    }
+#endif
+                    evt.tooltip = clipped ? hint : string.Empty;
+                }
+                else
+                {
+                    if ((tooltipIncludesFullText && !string.IsNullOrEmpty(hint)) || !IsClipped(caption))
+                    {
+                        return;
+                    }
+                    evt.tooltip = string.IsNullOrEmpty(hint) ? caption.text : caption.text + "\n" + hint;
+                }
                 evt.rect = owner.worldBound;
                 evt.StopImmediatePropagation();
             }, TrickleDown.TrickleDown);
@@ -96,9 +117,15 @@ namespace YLFramework.Editor.Resource
         internal static void BindPopup(VisualElement popup, VisualElement anchor)
         {
             // 弹出菜单挂在面板根下，无法从锚点继承输入状态。先同步一次，随后在菜单内切换输入方式时一并更新原窗口。
+            InheritInput(popup, anchor);
+            BindInput(popup, FindInputScope(anchor) ?? popup);
+        }
+
+        // 独立 PopupWindow 已有自己的输入监听器，只需继承开启时的输入方式和动效偏好。
+        internal static void InheritInput(VisualElement popup, VisualElement anchor)
+        {
             SetInput(popup, IsKeyboard(anchor), IsPointer(anchor));
             popup.EnableInClassList(Reduced, IsReduced(anchor));
-            BindInput(popup, FindInputScope(anchor) ?? popup);
         }
 
         private static void BindInput(VisualElement scope, VisualElement owner)
@@ -146,11 +173,14 @@ namespace YLFramework.Editor.Resource
             }, TrickleDown.TrickleDown);
             scope.RegisterCallback<NavigationMoveEvent>(_ => Update(true), TrickleDown.TrickleDown);
             scope.RegisterCallback<NavigationSubmitEvent>(_ => Update(true), TrickleDown.TrickleDown);
-            scope.RegisterCallback<NavigationCancelEvent>(_ => Update(true), TrickleDown.TrickleDown);
+            scope.RegisterCallback<NavigationCancelEvent>(_ => CancelPress(), TrickleDown.TrickleDown);
             scope.RegisterCallback<KeyDownEvent>(evt =>
             {
                 switch (evt.keyCode)
                 {
+                    case KeyCode.Escape:
+                        CancelPress();
+                        break;
                     case KeyCode.Tab:
                     case KeyCode.LeftArrow:
                     case KeyCode.RightArrow:
@@ -160,7 +190,6 @@ namespace YLFramework.Editor.Resource
                     case KeyCode.F10:
                     case KeyCode.Menu:
                     case KeyCode.Delete:
-                    case KeyCode.Escape:
                     case KeyCode.Return:
                     case KeyCode.KeypadEnter:
                         Update(true);
@@ -216,6 +245,12 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
+            void CancelPress()
+            {
+                ClearPress();
+                Update(true);
+            }
+
             void ClearPress()
             {
                 if (pressed == null)
@@ -259,35 +294,7 @@ namespace YLFramework.Editor.Resource
             viewport.RegisterCallback<GeometryChangedEvent>(_ => update.ExecuteLater(0));
         }
 
-        internal static void BindSearchFocus(ToolbarSearchField search, Label placeholder = null)
-        {
-            // 分组菜单会拦截内部的 FocusOutEvent。捕获搜索框子控件实际取得或失去焦点的事件。
-            search.RegisterCallback<FocusEvent>(_ => SetSearchFocus(search, placeholder, true), TrickleDown.TrickleDown);
-            search.RegisterCallback<BlurEvent>(evt => SetSearchFocus(search, placeholder,
-                ResourceWorkbenchFocus.IsInside(search, evt.relatedTarget as VisualElement)), TrickleDown.TrickleDown);
-            if (placeholder != null)
-            {
-                placeholder.pickingMode = PickingMode.Ignore;
-                search.RegisterValueChangedCallback(_ => RefreshSearch(search, placeholder));
-                RefreshSearch(search, placeholder);
-            }
-        }
-
-        internal static void RefreshSearch(ToolbarSearchField search, Label placeholder) =>
-            SetSearchFocus(search, placeholder,
-                ResourceWorkbenchFocus.IsInside(search, search.focusController?.focusedElement as VisualElement));
-
-        private static void SetSearchFocus(ToolbarSearchField search, Label placeholder, bool isFocused)
-        {
-            search.parent.EnableInClassList("yl-search-wrapper--focused", isFocused);
-            if (placeholder != null)
-            {
-                placeholder.style.display = !isFocused && string.IsNullOrEmpty(search.value)
-                    ? DisplayStyle.Flex : DisplayStyle.None;
-            }
-        }
-
-        internal static void RevealSelectedItem(ListView list)
+        internal static void RevealSelectedItem(BaseListView list)
         {
             int index = list.selectedIndex;
             if (index < 0)
@@ -332,6 +339,45 @@ namespace YLFramework.Editor.Resource
                     list.RemoveFromClassList(CollectionFocus);
                 }
             });
+        }
+
+        // Unity 2022 可能将抬起事件发给捕获指针的列表。两次都从实际指针位置找行，
+        // 并在列表自身处理右键前保留已有多选。虚拟行换绑后不沿用上次按压。
+        internal static void BindRowMenu(BaseVerticalCollectionView list,
+            Func<VisualElement, (int Slot, int Binding)> resolve, Action<int, Vector2> show)
+        {
+            (VisualElement Element, int Slot, int Binding)? pressed = null;
+            list.RegisterCallback<PointerDownEvent>(evt =>
+            {
+                if (evt.button == 1)
+                {
+                    pressed = Hit(evt);
+                    evt.StopImmediatePropagation();
+                }
+            }, TrickleDown.TrickleDown);
+            list.RegisterCallback<PointerUpEvent>(evt =>
+            {
+                if (evt.button != 1)
+                {
+                    return;
+                }
+                var original = pressed;
+                pressed = null;
+                evt.StopImmediatePropagation();
+                if (original is { } down && down == Hit(evt))
+                {
+                    show(down.Slot, evt.position);
+                }
+            }, TrickleDown.TrickleDown);
+            list.RegisterCallback<PointerCancelEvent>(_ => pressed = null);
+            list.RegisterCallback<DetachFromPanelEvent>(_ => pressed = null);
+
+            (VisualElement, int, int) Hit(IPointerEvent evt)
+            {
+                var hit = list.panel.Pick(evt.position) ?? (evt as EventBase)?.target as VisualElement;
+                var (slot, binding) = resolve(hit);
+                return (hit, slot, binding);
+            }
         }
 
         internal static void BindPress(VisualElement target) => target.AddToClassList(PressTarget);
@@ -405,96 +451,6 @@ namespace YLFramework.Editor.Resource
                 _pending = null;
                 _element.RemoveFromClassList(initialClass);
                 _initialClass = null;
-            }
-        }
-
-        internal static void CopyToClipboard(VisualElement origin, string text, string confirmation)
-        {
-            EditorGUIUtility.systemCopyBuffer = text;
-            ShowToast(origin, confirmation);
-        }
-
-        internal static void ShowToast(VisualElement origin, string message)
-        {
-            var host = origin;
-            for (var current = origin; current != null; current = current.hierarchy.parent)
-            {
-                if (current.ClassListContains("yl-shell"))
-                {
-                    host = current;
-                    break;
-                }
-                // 独立使用的诊断视图也拥有自己的提示，不把元素挂到 Editor 的公共面板上。
-                if (current.ClassListContains("yl-diagnostics") || current.name == "workbench-snapshot" ||
-                    current.ClassListContains("yl-authoring") || current.name == "workbench-delivery-receipt")
-                {
-                    host = current;
-                }
-            }
-            var label = host.Q<Label>(ToastName);
-            if (label?.userData is not CopyToast toast)
-            {
-                toast = new CopyToast(host);
-            }
-            toast.Show(message);
-        }
-
-        internal static void DismissToast(VisualElement host)
-        {
-            if (host?.Q<Label>(ToastName)?.userData is CopyToast toast)
-            {
-                toast.Hide();
-            }
-        }
-
-        private sealed class CopyToast
-        {
-            private const string Leaving = "yl-toast-leaving";
-            private const int HoldMilliseconds = 2000;
-            private const int FadeMilliseconds = 90;
-            private readonly Label _label;
-            private readonly IVisualElementScheduledItem _leave;
-            private readonly IVisualElementScheduledItem _hide;
-
-            internal CopyToast(VisualElement host)
-            {
-                _label = new Label { name = ToastName, enableRichText = false, pickingMode = PickingMode.Ignore, userData = this };
-                _label.AddToClassList("yl-copy-feedback");
-                _label.style.position = Position.Absolute;
-                _leave = _label.schedule.Execute(Leave);
-                _hide = _label.schedule.Execute(Hide);
-                _leave.Pause();
-                _hide.Pause();
-                _label.RegisterCallback<DetachFromPanelEvent>(_ => Hide());
-                host.Add(_label);
-            }
-
-            internal void Show(string message)
-            {
-                _hide.Pause();
-                _label.RemoveFromClassList(Leaving);
-                _label.text = message;
-                _label.style.display = DisplayStyle.Flex;
-                _leave.ExecuteLater(HoldMilliseconds);
-            }
-
-            private void Leave()
-            {
-                if (IsReduced(_label))
-                {
-                    Hide();
-                    return;
-                }
-                _label.AddToClassList(Leaving);
-                _hide.ExecuteLater(FadeMilliseconds);
-            }
-
-            internal void Hide()
-            {
-                _leave.Pause();
-                _hide.Pause();
-                _label.style.display = DisplayStyle.None;
-                _label.RemoveFromClassList(Leaving);
             }
         }
     }

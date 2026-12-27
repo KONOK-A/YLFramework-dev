@@ -18,6 +18,9 @@ namespace YLFramework.Editor.Mission
         private static bool _showConfiguration = true;
         private static bool _showCustom;
 
+        internal static string GetLimitLabel(MissionParamType type) =>
+            type == MissionParamType.Bool ? "仅允许从假变为真" : "仅允许增大值";
+
         internal static string GetTypeLabel(MissionParamType type) => type switch
         {
             MissionParamType.Float => nameof(MissionParamType.Float),
@@ -30,6 +33,7 @@ namespace YLFramework.Editor.Mission
         /// <param name="missionsConfig">当前参数所属的源配表。</param>
         /// <param name="missionParameter">选中的参数定义。为空或不在表中时不绘制。</param>
         /// <param name="paramListTree">同一配表的参数树，用于查询运行值并处理改名和搜索刷新。</param>
+        /// <remarks>若改名会恢复其他任务条件的缺失引用，本入口不写入，请在「任务配置」的「参数」页确认。</remarks>
         public static void OnInspectorGUI(MissionsConfig missionsConfig, MissionParameter missionParameter, ParamListTree paramListTree)
         {
             if (!missionsConfig || missionParameter == null)
@@ -56,6 +60,10 @@ namespace YLFramework.Editor.Mission
             using var parameter = parameters.GetArrayElementAtIndex(index);
             if (Application.isPlaying)
             {
+                if (Event.current.type == EventType.Layout)
+                {
+                    paramListTree.RefreshRuntimeValues();
+                }
                 string value = paramListTree.GetRuntimeValue(missionParameter) ?? "当前运行配表中未登记此参数";
                 EditorGUILayout.LabelField("运行值", value);
             }
@@ -83,13 +91,20 @@ namespace YLFramework.Editor.Mission
                 {
                     var input = EditorGUI.PrefixLabel(typeRect, scope.content);
                     int value = EditorGUI.Popup(input, type.enumValueIndex, names);
-                    if (value != type.enumValueIndex)
+                    if (value != type.enumValueIndex && DomainRootInspectorGUI.CanEdit(missionsConfig))
                     {
-                        type.enumValueIndex = value;
+                        var nextType = System.Enum.Parse<MissionParamType>(type.enumNames[value]);
+                        var review = new MissionParameters.ParameterChange(
+                            missionsConfig, missionParameter, index, nextType);
+                        if ((review.Impact == null || EditorUtility.DisplayDialog(
+                                "修改参数类型", review.Impact, "仅改类型", "取消")) && review.IsCurrent())
+                        {
+                            type.enumValueIndex = value;
+                        }
                     }
                 }
                 DrawToggle(onlyInProgress, "仅在任务执行中设置");
-                DrawToggle(onlyLarger, "仅允许增大值");
+                DrawToggle(onlyLarger, GetLimitLabel((MissionParamType)type.intValue));
                 if (updateSearch)
                 {
                     _serializedObject.ApplyModifiedProperties();

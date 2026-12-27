@@ -7,6 +7,7 @@ using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 using AddressRule = YLFramework.Editor.Resource.ResourceEntryCollector.AddressRule;
 using Object = UnityEngine.Object;
@@ -66,7 +67,7 @@ namespace YLFramework.Editor.Resource
         private ListView _addressList;
         private ListView _labelList;
         private TextField _newLabel;
-        private ResourceWorkbenchMenu.SelectField<string> _addressMode;
+        private YLEditorMenu.SelectField<string> _addressMode;
         private TextField _pattern;
         private TextField _replacement;
         private TextField _focusedTextField;
@@ -182,7 +183,7 @@ namespace YLFramework.Editor.Resource
                 bindItem = BindPreviewRow,
                 unbindItem = (element, _) => ((PreviewRow)element).Bind("")
             }, "yl-modal-selection-list");
-            ResourceWorkbenchInteraction.BindCollection(_previewList);
+            YLEditorInteraction.BindCollection(_previewList);
             _previewList.style.minHeight = 0;
             _previewList.style.flexShrink = 0;
             _previewList.style.display = DisplayStyle.None;
@@ -430,11 +431,8 @@ namespace YLFramework.Editor.Resource
 
             var index = Array.FindIndex(groups, item => item.Asset == target);
             _targetGroup = index >= 0 ? groups[index].Asset : null;
-            var selector = new ResourceWorkbenchMenu.SelectField<string>("目标分组", names, names[index + 1],
-                name => name, searchGroups: true)
-            {
-                name = "workbench-edit-target-group"
-            };
+            var selector = ResourceWorkbenchMenu.CreateGroupField("目标分组", names, names[index + 1]);
+            selector.name = "workbench-edit-target-group";
             selector.RegisterValueChangedCallback(_ =>
             {
                 _targetGroup = selector.Index > 0 ? groups[selector.Index - 1].Asset : null;
@@ -477,7 +475,7 @@ namespace YLFramework.Editor.Resource
 
         private void BuildAddAddressSelector(VisualElement root)
         {
-            _addAddressRule = new ResourceWorkbenchMenu.SelectField<AddressRule>("新条目地址",
+            _addAddressRule = new YLEditorMenu.SelectField<AddressRule>("新条目地址",
                 _addAddressModes, AddressRule.FullPath, rule => rule switch
                 {
                     AddressRule.FullPath => "完整资产路径",
@@ -541,7 +539,7 @@ namespace YLFramework.Editor.Resource
             _addressList.style.height = Mathf.Min(_guids.Length * 30 + 4, 154);
             _addressList.style.flexShrink = 0;
 
-            _addressMode = new ResourceWorkbenchMenu.SelectField<string>("修改方式",
+            _addressMode = new YLEditorMenu.SelectField<string>("修改方式",
                 new List<string> { "逐项编辑", "添加前缀", "替换文字", "简化为文件名" },
                 "逐项编辑", name => name)
             {
@@ -1683,8 +1681,8 @@ namespace YLFramework.Editor.Resource
             {
                 AddToClassList("yl-change-preview");
                 style.height = height;
-                ResourceWorkbenchInteraction.ShowClippedText(_path, _path, tooltipIncludesFullText: true);
-                ResourceWorkbenchInteraction.ShowClippedText(_change, _change);
+                YLEditorInteraction.ShowClippedText(_path, _path, tooltipIncludesFullText: true);
+                YLEditorInteraction.ShowClippedText(_change, _change);
                 Add(_path);
                 Add(_change);
             }
@@ -1773,10 +1771,10 @@ namespace YLFramework.Editor.Resource
                 Add(Styled(_icon, "yl-entry-icon"));
                 _caption.name = "workbench-source-name";
                 Add(Styled(_caption, "yl-form-label"));
-                ResourceWorkbenchInteraction.ShowClippedText(_caption, _caption, tooltipIncludesFullText: true);
+                YLEditorInteraction.ShowClippedText(_caption, _caption, tooltipIncludesFullText: true);
                 _folder.name = "workbench-source-folder";
                 Add(Styled(_folder, "yl-form-label", "yl-source-folder", "yl-muted"));
-                ResourceWorkbenchInteraction.ShowClippedText(_folder, _folder, tooltipIncludesFullText: true);
+                YLEditorInteraction.ShowClippedText(_folder, _folder, tooltipIncludesFullText: true);
                 _chooseMain = Button("选用主资产", "yl-secondary", () =>
                 {
                     if (_source?.MainAsset)

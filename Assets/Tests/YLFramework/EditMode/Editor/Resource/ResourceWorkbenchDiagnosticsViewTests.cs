@@ -10,6 +10,7 @@ using UnityEngine.UIElements;
 using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using YLFramework.Resource;
+using YLFramework.Testing.Editor;
 using static YLFramework.Tests.Resource.ResourceWorkbenchDeliveryTests;
 
 namespace YLFramework.Tests.Resource
@@ -17,6 +18,45 @@ namespace YLFramework.Tests.Resource
     [Category("YL.Resource.Addressables")]
     public sealed class ResourceWorkbenchDiagnosticsViewTests
     {
+        [UnityTest]
+        public IEnumerator StandaloneControlsCanReapplyTheThemeWithoutChangingSiblingPanels()
+        {
+            var window = ScriptableObject.CreateInstance<DiagnosticsWindow>();
+            window.Show();
+            try
+            {
+                var root = window.rootVisualElement;
+                var content = new VisualElement();
+                var sibling = new VisualElement();
+                root.Add(content);
+                root.Add(sibling);
+                var action = new Button { text = "应用" };
+                action.AddToClassList("yl-primary");
+                content.Add(action);
+                Assert.That(YLEditorTheme.Apply(content), Is.True);
+                int sheetCount = content.styleSheets.count;
+                Assert.That(YLEditorTheme.Apply(content), Is.True);
+                Assert.That(content.styleSheets.count, Is.EqualTo(sheetCount));
+                Assert.That(YLEditorTheme.Apply(sibling), Is.True);
+                YLEditorTheme.SetDark(sibling, false);
+
+                foreach (bool dark in new[] { true, false, true })
+                {
+                    YLEditorTheme.SetDark(content, dark);
+                    Assert.That(ColorUtility.TryParseHtmlString(dark ? "#316DCA" : "#0969DA", out var primary), Is.True);
+                    yield return WaitFor(() => action.resolvedStyle.backgroundColor == primary &&
+                        action.resolvedStyle.color == Color.white && action.worldBound.height >= 25f);
+                    Assert.That(sibling.ClassListContains("yl-dark"), Is.False);
+                    Assert.That(sibling.ClassListContains("yl-light"), Is.True);
+                    Assert.That(root.ClassListContains("yl-shell"), Is.False);
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
         [UnityTest]
         public IEnumerator EventAndSnapshotSearchControlsShareTheWorkbenchTheme()
         {
@@ -316,7 +356,7 @@ namespace YLFramework.Tests.Resource
                     typeof(ResourceWorkbenchWindow).Assembly, "Editor/Systems/Resource/Workbench/ResourceWorkbench.uss"));
                 Assert.That(sheet, Is.Not.Null);
                 root.styleSheets.Add(sheet);
-                ResourceWorkbenchInteraction.BindWindow(root);
+                YLEditorInteraction.BindWindow(root);
                 using var view = new ResourceWorkbenchDiagnosticsView(new ResourceWorkbenchDiagnosticsView.State(),
                     new ResourceWorkbenchSnapshotView.State());
                 root.Add(view.Root);
@@ -463,36 +503,34 @@ namespace YLFramework.Tests.Resource
 
         [UnityTest]
         public IEnumerator LocalizedStatusAndLateMarkerFilterWithoutChangingClipboardText() =>
-            VerifyDiagnosticCopy(null);
+            VerifyDiagnosticCopy();
 
         [UnityTest]
-        public IEnumerator DiagnosticCopyCleanupPreservesNewClipboardContents()
+        public IEnumerator DiagnosticCopyCleanupPreservesNewClipboardContents() =>
+            VerifyDiagnosticCopy(replacement: "YL-Diagnostic-External-Copy");
+
+        [UnityTest]
+        public IEnumerator DiagnosticCopyCleanupPreservesRepeatedCopyOfSameText() =>
+            VerifyDiagnosticCopy(repeatCopy: true);
+
+        [Test]
+        public void DiagnosticCopyCleanupRestoresPreviousText()
         {
-            const string Replacement = "YL-Diagnostic-External-Copy";
-            string previous = null;
-            try
+            const string Baseline = "YL-Diagnostic-Baseline";
+            using var original = new TestClipboard();
+            original.Write(() => EditorGUIUtility.systemCopyBuffer = Baseline);
+            original.Write(() =>
             {
-                // 与内层清理共用实际复制前的快照，窗口布局期间仍可能有人复制新内容。
-                yield return VerifyDiagnosticCopy(original =>
+                using (var clipboard = new TestClipboard())
                 {
-                    previous = original;
-                    EditorGUIUtility.systemCopyBuffer = Replacement;
-                });
-                yield return AssertClipboardText(Replacement);
-            }
-            finally
-            {
-                if (previous != null)
-                {
-                    RestoreClipboard(previous, Replacement);
+                    clipboard.Write(() => EditorGUIUtility.systemCopyBuffer = "YL-Diagnostic-Copy");
                 }
-            }
+            });
+            Assert.That(original.ReadText() == Baseline, Is.True);
         }
 
-        private static IEnumerator VerifyDiagnosticCopy(Action<string> beforeClose)
+        private static IEnumerator VerifyDiagnosticCopy(string replacement = null, bool repeatCopy = false)
         {
-            string previous = null;
-            string expected = null;
             var state = new ResourceWorkbenchDiagnosticsView.State();
             state.RefreshEvents();
             state.UpdateEvents(new[]
@@ -528,10 +566,23 @@ namespace YLFramework.Tests.Resource
                 var copy = view.Root.Q<Button>("workbench-event-copy");
                 yield return WaitFor(() => copy.layout.width > 0);
                 var copyBounds = copy.worldBound;
-                previous = EditorGUIUtility.systemCopyBuffer;
-                expected = cached[0];
-                Submit(copy);
-                yield return AssertClipboardText(expected);
+                string expected = cached[0];
+                if (repeatCopy)
+                {
+                    replacement = expected;
+                }
+                // 外层负责清理模拟的新复制。两层只在同一次同步命令返回时登记自己的写入。
+                using var original = replacement == null ? null : new TestClipboard();
+                using var clipboard = new TestClipboard();
+                if (original == null)
+                {
+                    clipboard.Write(() => Submit(copy));
+                }
+                else
+                {
+                    original.Write(() => clipboard.Write(() => Submit(copy)));
+                }
+                yield return AssertClipboardText(clipboard, expected);
                 Assert.That(cached[0], Does.EndWith("(late)"));
                 var feedback = view.Root.Q<Label>("workbench-copy-feedback");
                 Assert.That(feedback.text, Is.EqualTo("已复制筛选结果"));
@@ -556,16 +607,21 @@ namespace YLFramework.Tests.Resource
                 Assert.That(all.ClassListContains("yl-tab-active"), Is.True);
                 Assert.That(list.itemsSource, Is.EqualTo(state.Events));
                 Assert.That(counts.text, Is.EqualTo("保留 2 条 · 淘汰 7 条"));
-                yield return AssertClipboardText(expected);
-                beforeClose?.Invoke(previous);
+                yield return AssertClipboardText(clipboard, expected);
+                if (original != null)
+                {
+                    original.Write(() => EditorGUIUtility.systemCopyBuffer = replacement);
+                    clipboard.Dispose();
+                    window.Close();
+                    yield return AssertClipboardText(original, replacement);
+                }
             }
             finally
             {
-                if (expected != null)
+                if (window)
                 {
-                    RestoreClipboard(previous, expected);
+                    window.Close();
                 }
-                window.Close();
             }
         }
 

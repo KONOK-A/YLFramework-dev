@@ -404,7 +404,7 @@ namespace YLFramework.Editor.Audio
                     "Reset 清累计，PeakActiveCount 设为当前 ActiveCount，保留当前 active/cache/source gauges，不停播、不清 Clip 规则或去重；Shutdown/新会话全部重置。"),
                 HelpBlock.Notice("性能边界", "SoundCount 是有效请求数，包含暂停声音，不等于发声数。快照数组只在显式查询时分配；List 扩容仍可能分配。" +
                     "诊断显示分类开关、音量、Mute、默认输出组及有效句柄的 Time/Duration/Progress、路由模式和实际输出组/Mixer；Sound 每请求显示实际 Clip 实例 ID、count/effective limit/Priority，不按名字合并。" +
-                    "冷态也会显示峰值、主要拒播、抢占与缩容裁剪、缓存及音源统计。顶栏可切换运行时诊断浮窗或重置音效统计。" +
+                    "冷态也会显示峰值、主要拒播、抢占与缩容裁剪、缓存及音源统计。顶栏可切换运行时诊断浮窗。音效概览右侧可重置音效统计。同名请求用序号区分。" +
                     "SoundConcurrency 是独立运行时并发配置，SoundCount 包含暂停、Mute 与 Loop；Music 查询为最新目标而非旧尾轨。SoundCacheCapacity 默认 10 不是并发上限，不宣称零 GC。打开诊断不创建 Settings/AudioManager/Source/Listener。"))
         };
 

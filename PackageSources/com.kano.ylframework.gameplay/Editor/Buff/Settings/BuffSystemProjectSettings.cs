@@ -20,7 +20,6 @@ namespace YLFramework.Editor.Buff
         private SerializedObject _serializedObject;
         private ReorderableList _reorderableListType;
         private BuffSystemSettings _pendingSave;
-        private byte[] _savedContents;
         private string _loadError;
         private string _saveError;
         private string _operationError;
@@ -32,6 +31,8 @@ namespace YLFramework.Editor.Buff
         /// <summary>按需创建项目设置页。</summary>
         public static BuffSettingsProvider Instance =>
             _instance ??= new BuffSettingsProvider(SettingsPath, SettingsScope.Project);
+
+        internal static event Action SettingsReloaded;
 
         internal static void Open() => SettingsService.OpenProjectSettings(SettingsPath);
 
@@ -76,40 +77,58 @@ namespace YLFramework.Editor.Buff
             {
                 _pendingSave = null;
                 _saveError = null;
+                _hasSaveConflict = false;
             }
 
-            if (_serializedObject == null)
+            // 其他作者窗口也能检测到外部写入。重开设置页仅重绑当前实例，不从磁盘另取基线。
+            if (settings.HasFileConflict)
             {
-                _serializedObject = new SerializedObject(settings);
-                RememberSavedContents();
+                if (!_pendingSave)
+                {
+                    EditorGUILayout.HelpBox("磁盘上的 Buff 设置已变化，请重新读取后再编辑。", MessageType.Warning);
+                    if (GUILayout.Button("重新读取磁盘设置"))
+                    {
+                        ReadSettingsFromDisk();
+                    }
+                    return;
+                }
+                _hasSaveConflict = true;
             }
+
+            _serializedObject ??= new SerializedObject(settings);
             _serializedObject.Update();
 
             bool retry = false;
-            bool reload = false;
+            bool discard = false;
+            EditorGUILayout.LabelField("效果分类", EditorStyles.boldLabel);
+            if (_saveError != null)
+            {
+                // 失败操作固定在列表上方，滚动长表后也能看见。
+                string message = _hasSaveConflict ? "磁盘设置已变化，当前分类更改尚未保存。" : "分类更改尚未保存。";
+                EditorGUILayout.HelpBox(message, MessageType.Error);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    retry = GUILayout.Button("重试保存");
+                    if (_hasSaveConflict)
+                    {
+                        GUILayout.FlexibleSpace();
+                        discard = GUILayout.Button("放弃更改…", EditorStyles.miniButton);
+                    }
+                }
+                DrawFailureDetails(_saveError);
+            }
             using (var scroll = new EditorGUILayout.ScrollViewScope(_scroll))
             {
                 _scroll = scroll.scrollPosition;
-                EditorGUILayout.LabelField("效果分类", EditorStyles.boldLabel);
                 var categories = _serializedObject.FindProperty("allEffectTypes");
                 DrawCategories(categories);
                 if (_operationError != null)
                 {
                     EditorGUILayout.HelpBox(_operationError, MessageType.Error);
                 }
-                if (_saveError != null)
+                if (_saveError == null)
                 {
-                    EditorGUILayout.HelpBox("分类更改尚未保存。", MessageType.Error);
-                    DrawFailureDetails(_saveError);
-                    retry = GUILayout.Button("重试保存");
-                    if (_hasSaveConflict)
-                    {
-                        reload = GUILayout.Button("放弃更改并读取磁盘设置");
-                    }
-                }
-                else
-                {
-                    var hint = new GUIContent("分类更改自动保存", "增删分类和改名后保存项目设置。");
+                    var hint = new GUIContent("分类更改自动保存", "添加、移除、改名和调整顺序时保存项目设置。拖动分类不会改变分类 ID。");
                     EditorGUILayout.LabelField(hint, EditorStyles.miniLabel);
                 }
 
@@ -117,9 +136,9 @@ namespace YLFramework.Editor.Buff
                 DrawGroups();
             }
 
-            if (reload)
+            if (discard)
             {
-                ReadSettingsFromDisk();
+                DiscardAndReload(EditorUtility.DisplayDialog);
             }
             else if (_serializedObject.ApplyModifiedProperties() || retry)
             {
@@ -130,44 +149,23 @@ namespace YLFramework.Editor.Buff
         private void Save(BuffSystemSettings settings)
         {
             _pendingSave = settings;
+            _hasSaveConflict = false;
             try
             {
-                // 首次写入失败后，磁盘文件可能被其他窗口更新。只在重试时对照上次读取的内容，避免覆盖新版本。
-                if (_saveError != null)
+                if (settings != BuffSystemSettings.Instance)
                 {
-                    var current = BuffSystemSettings.ReadPersistedSettings();
-                    _hasSaveConflict = current != null && (_savedContents == null || !current.SequenceEqual(_savedContents));
-                    if (_hasSaveConflict)
-                    {
-                        _saveError = "磁盘上的 Buff 设置已变化。可放弃未保存的更改并读取磁盘设置。";
-                        Repaint();
-                        return;
-                    }
+                    throw new IOException("当前 Buff 设置已切换，请重新读取后再编辑。");
                 }
-
                 BuffSystemSettings.Save();
                 _pendingSave = null;
                 _saveError = null;
-                RememberSavedContents();
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
+                _hasSaveConflict = settings.HasFileConflict;
                 _saveError = error.Message;
             }
             Repaint();
-        }
-
-        private void RememberSavedContents()
-        {
-            try
-            {
-                _savedContents = BuffSystemSettings.ReadPersistedSettings();
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                // 无法取得基线时，重试只允许创建缺失的文件。
-                _savedContents = null;
-            }
         }
 
         private void DrawLoadFailure()
@@ -175,6 +173,15 @@ namespace YLFramework.Editor.Buff
             EditorGUILayout.HelpBox("无法读取或创建 Buff 设置。", MessageType.Error);
             DrawFailureDetails(_loadError);
             if (GUILayout.Button("重试读取"))
+            {
+                ReadSettingsFromDisk();
+            }
+        }
+
+        private void DiscardAndReload(Func<string, string, string, string, bool> confirm)
+        {
+            if (_hasSaveConflict && _pendingSave && confirm("放弃分类更改",
+                    "将丢弃当前未保存的分类更改，重新读取磁盘上的 Buff 设置。", "放弃并读取", "取消"))
             {
                 ReadSettingsFromDisk();
             }
@@ -189,6 +196,8 @@ namespace YLFramework.Editor.Buff
                 _pendingSave = null;
                 _loadError = null;
                 _saveError = null;
+                _hasSaveConflict = false;
+                SettingsReloaded?.Invoke();
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -206,13 +215,24 @@ namespace YLFramework.Editor.Buff
             }
         }
 
-        /// <summary>释放旧设置的序列化包装和列表，下一次绘制重新绑定。</summary>
-        internal void Reload()
+        /// <summary>离开页面时结束当前绑定，保留未保存的改动与当前缓存所持有的文件版本。</summary>
+        public override void OnDeactivate()
+        {
+            ReleaseBindings();
+            base.OnDeactivate();
+        }
+
+        private void ReleaseBindings()
         {
             _reorderableListType = null;
             _serializedObject?.Dispose();
             _serializedObject = null;
-            _savedContents = null;
+        }
+
+        /// <summary>释放旧的视图绑定，下一次绘制绑定当前设置。</summary>
+        internal void Reload()
+        {
+            ReleaseBindings();
             _hasSaveConflict = false;
             _operationError = null;
         }
@@ -222,7 +242,7 @@ namespace YLFramework.Editor.Buff
             if (_reorderableListType == null)
             {
                 _reorderableListType = new ReorderableList(property.serializedObject, property,
-                    draggable: false, displayHeader: true, displayAddButton: true, displayRemoveButton: true)
+                    draggable: true, displayHeader: true, displayAddButton: true, displayRemoveButton: true)
                 {
                     elementHeight = EditorGUIUtility.singleLineHeight + 4,
                     drawHeaderCallback = DrawCategoryHeader,

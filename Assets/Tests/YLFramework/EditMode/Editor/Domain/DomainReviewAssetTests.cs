@@ -6,6 +6,8 @@ using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Attributes;
 using YLFramework.Buff;
 using YLFramework.Mission;
@@ -14,6 +16,7 @@ using YLFramework.Editor.Buff;
 using YLFramework.Editor.Domain;
 using YLFramework.Editor.Mission;
 using YLFramework.Editor.Skill;
+using YLFramework.Testing.Editor;
 using Object = UnityEngine.Object;
 
 #if UNITY_6000_2_OR_NEWER
@@ -236,39 +239,63 @@ namespace YLFramework.Tests.Extensions.Domain
             [CustomSkillConfigDataIdGui] public int extraId = 1;
         }
 
-        [Test]
-        public void BindingCustomFieldsKeepsOnlyTheCurrentSelectionAndReleasesOnDisable()
+        [UnityTest]
+        public IEnumerator BindingCustomFieldsKeepsOnlyTheCurrentSelectionAndReleasesOnDisable()
         {
-            var inspector = ScriptableObject.CreateInstance<SkillConfigDataInspector>();
+            var table = ScriptableObject.CreateInstance<SkillsConfig>();
             var custom = ScriptableObject.CreateInstance<SkillWithCustomField>();
             var ordinary = ScriptableObject.CreateInstance<SkillConfigData>();
+            var window = ScriptableObject.CreateInstance<YLFramework.Editor.Skill.ConfigsWindow>();
             try
             {
-                var field = typeof(SkillConfigDataInspector).GetField("_customFields",
-                    BindingFlags.Instance | BindingFlags.NonPublic);
-                var properties = (List<SerializedProperty>)field.GetValue(inspector);
-                inspector.BindSelection(custom);
-                var extra = properties.Single(item => item.name == nameof(custom.extraId));
+                custom.id = 101;
+                ordinary.id = 102;
+                custom.parent = ordinary.parent = table;
+                table.skills.Add(custom);
+                table.skills.Add(ordinary);
+                window.SetCurrentConfigs(table);
+                window.SetSelection(custom.id);
+                window.ShowUtility();
+                yield return null;
+                var root = window.rootVisualElement;
+                var fields = SelectedProperties();
+                var extra = fields[nameof(custom.extraId)];
                 Assert.That(extra.serializedObject.targetObject, Is.SameAs(custom));
+                var control = root.Q<IMGUIContainer>("domain-extraId");
+                Assert.That(control, Is.Not.Null);
 
-                inspector.BindSelection(custom);
-                Assert.That(properties.Single(item => item.name == nameof(custom.extraId)), Is.SameAs(extra));
-                inspector.BindSelection(ordinary);
-                Assert.That(properties.Any(item => item.name == nameof(custom.extraId)), Is.False);
+                window.SetSelection(custom.id);
+                Assert.That(SelectedProperties()[nameof(custom.extraId)], Is.SameAs(extra));
+                Assert.That(root.Q("domain-extraId"), Is.SameAs(control));
+                window.SetSelection(ordinary.id);
+                Assert.That(fields, Is.Empty);
+                Assert.That(SelectedProperties().ContainsKey(nameof(custom.extraId)), Is.False);
+                Assert.That(root.Q("domain-extraId"), Is.Null);
 
-                inspector.BindSelection(custom);
-                Assert.That(properties, Is.Not.Empty);
-                Object.DestroyImmediate(inspector);
-                Assert.That(properties, Is.Empty);
+                window.SetSelection(custom.id);
+                fields = SelectedProperties();
+                Assert.That(fields, Is.Not.Empty);
+                Assert.That(root.Q("domain-extraId"), Is.Not.SameAs(control));
+                window.Close();
+                Assert.That(fields, Is.Empty);
             }
             finally
             {
-                if (inspector)
+                if (window)
                 {
-                    Object.DestroyImmediate(inspector);
+                    window.Close();
                 }
                 Object.DestroyImmediate(ordinary);
                 Object.DestroyImmediate(custom);
+                Object.DestroyImmediate(table);
+            }
+
+            Dictionary<string, SerializedProperty> SelectedProperties()
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var session = window.GetType().GetField("_entries", flags).GetValue(window);
+                var fields = typeof(GameplayEntriesView<SkillConfigData>).GetField("_fields", flags).GetValue(session);
+                return (Dictionary<string, SerializedProperty>)typeof(DomainFields).GetField("_fields", flags).GetValue(fields);
             }
         }
 
@@ -278,22 +305,24 @@ namespace YLFramework.Tests.Extensions.Domain
             var skill = ScriptableObject.CreateInstance<SkillWithCustomField>();
             try
             {
-                using var serialized = new SerializedObject(skill);
-                using var extra = serialized.FindProperty(nameof(skill.extraId));
-                using var id = serialized.FindProperty(nameof(skill.id));
-                var fallback = new CustomSkillConfigDataIdGui();
-                var builtIns = new Dictionary<string, CustomPropertyGui>
-                {
-                    [extra.name] = fallback,
-                    [id.name] = fallback
-                };
-                var cache = new Dictionary<SerializedProperty, CustomPropertyGui>();
-                var custom = DomainInspectorFields.GetDrawer(extra, cache, builtIns);
-                Assert.That(custom, Is.TypeOf<CustomSkillConfigDataIdGui>().And.Not.SameAs(fallback));
-                Assert.That(DomainInspectorFields.GetDrawer(extra, cache, builtIns), Is.SameAs(custom));
-                Assert.That(DomainInspectorFields.GetDrawer(id, cache, builtIns), Is.SameAs(fallback));
-                cache.Clear();
-                Assert.That(DomainInspectorFields.GetDrawer(extra, cache, builtIns), Is.Not.SameAs(custom));
+                var fallback = new List<string>();
+                void AddDefault(VisualElement _, SerializedProperty field) => fallback.Add(field.name);
+                var host = new VisualElement();
+                using var fields = new DomainFields(skill, (_, _) => Assert.Fail("绑定不能写入数据。"));
+                fields.AddSpecial(host, nameof(skill.extraId), AddDefault);
+                var custom = host.Q<IMGUIContainer>("domain-extraId");
+                Assert.That(custom, Is.Not.Null);
+                Assert.That(typeof(SkillWithCustomField).GetField(nameof(skill.extraId))
+                    .GetCustomAttribute<CustomPropertyGui>(), Is.TypeOf<CustomSkillConfigDataIdGui>());
+                fields.AddSpecial(host, nameof(skill.extraId), AddDefault);
+                fields.AddSpecial(host, nameof(skill.id), AddDefault);
+                Assert.That(host.Query<IMGUIContainer>().ToList().Single(), Is.SameAs(custom));
+                Assert.That(fallback, Is.EqualTo(new[] { nameof(skill.id) }));
+                fields.Dispose();
+                var other = new VisualElement();
+                using var next = new DomainFields(skill, (_, _) => Assert.Fail());
+                next.AddSpecial(other, nameof(skill.extraId), AddDefault);
+                Assert.That(other.Q<IMGUIContainer>("domain-extraId"), Is.Not.Null.And.Not.SameAs(custom));
             }
             finally
             {
@@ -567,6 +596,65 @@ namespace YLFramework.Tests.Extensions.Domain
             Assert.That(root.buffs, Does.Contain(copy));
         }
 
+        [TestCase(-1)]
+        [TestCase(0)]
+        public void InspectorEffectPickerRequiresRegisteredEditableBuffAtOpenAndCommit(int index)
+        {
+            var table = ScriptableObject.CreateInstance<BuffsConfig>();
+            var buff = ScriptableObject.CreateInstance<BuffConfigData>();
+            var first = ScriptableObject.CreateInstance<EffectData>();
+            var second = ScriptableObject.CreateInstance<EffectData>();
+            var path = _folder + "/buff.asset";
+            AssetDatabase.CreateAsset(table, _folder + "/table.asset");
+            AssetDatabase.CreateAsset(first, _folder + "/first.asset");
+            AssetDatabase.CreateAsset(second, _folder + "/second.asset");
+            buff.parent = table;
+            buff.effects.Add(first);
+            table.buffs.Add(buff);
+            AssetDatabase.CreateAsset(buff, path);
+            AssetDatabase.SaveAssetIfDirty(buff);
+            var original = System.IO.File.ReadAllBytes(path);
+
+            var pending = Open();
+            table.buffs.Remove(buff);
+            Reject(pending);
+            pending = Open();
+            table.buffs.Add(buff);
+            Reject(pending);
+
+            foreach (var target in new Object[] { table, buff })
+            {
+                var flags = target.hideFlags;
+                pending = Open();
+                target.hideFlags |= HideFlags.NotEditable;
+                Reject(pending);
+                pending = Open();
+                target.hideFlags = flags;
+                Reject(pending);
+            }
+
+            pending = Open();
+            buff.effects.Add(first);
+            pending.ApplySelection(second);
+            Assert.That(buff.effects, Is.EqualTo(new[] { first, first }));
+            buff.effects.RemoveAt(1);
+            Assert.That(System.IO.File.ReadAllBytes(path), Is.EqualTo(original));
+
+            Open().ApplySelection(second);
+            Assert.That(buff.effects, Is.EqualTo(index < 0 ? new[] { first, second } : new[] { second }));
+            Assert.That(EditorUtility.IsDirty(buff), Is.False);
+            Assert.That(System.IO.File.ReadAllBytes(path), Is.Not.EqualTo(original));
+
+            SelectEffectPopWindow Open() => new SelectEffectPopWindow(buff, index, null);
+
+            void Reject(SelectEffectPopWindow picker)
+            {
+                picker.ApplySelection(second);
+                Assert.That(buff.effects, Is.EqualTo(new[] { first }));
+                Assert.That(System.IO.File.ReadAllBytes(path), Is.EqualTo(original));
+            }
+        }
+
         [Test]
         public void BuffEffectPickerAllowsRepeatedEffectsButRejectsAReplacementAfterReordering()
         {
@@ -581,6 +669,7 @@ namespace YLFramework.Tests.Extensions.Domain
             Assert.That(CustomBuffConfigDataEffectsGui.ApplyEffect(buff, -1, null, second), Is.True);
             var previous = buff.effects.ToArray();
             buff.effects.Reverse();
+            Assert.That(CustomBuffConfigDataEffectsGui.ApplyEffect(buff, -1, previous, second), Is.False);
             Assert.That(CustomBuffConfigDataEffectsGui.ApplyEffect(buff, 1, previous, second), Is.False);
             Assert.That(buff.effects, Is.EqualTo(new[] { second, first, first }));
             Assert.That(CustomBuffConfigDataEffectsGui.ApplyEffect(buff, 1, buff.effects.ToArray(), second), Is.True);
@@ -683,12 +772,11 @@ namespace YLFramework.Tests.Extensions.Domain
             var tree = Activator.CreateInstance(treeType, state, root);
             try
             {
-                var delete = treeType.GetMethod("Delete" + module, BindingFlags.NonPublic | BindingFlags.Instance);
-                delete.Invoke(tree, new object[] { 200 });
+                DomainTestAssets.ConfirmEntryRemoval(tree, first);
                 Assert.That(AssetDatabase.LoadMainAssetAtPath(rootPath), Is.SameAs(root));
                 Assert.That(AssetDatabase.IsSubAsset(sibling), Is.True);
                 Assert.That(values.Count, Is.EqualTo(2));
-                delete.Invoke(tree, new object[] { 102 });
+                DomainTestAssets.ConfirmEntryRemoval(tree, borrowed);
                 Assert.That(AssetDatabase.LoadMainAssetAtPath(_folder + "/borrowed.asset"), Is.SameAs(borrowed));
                 Assert.That(values.Count, Is.EqualTo(1));
             }
@@ -724,25 +812,38 @@ namespace YLFramework.Tests.Extensions.Domain
         [TestCase("Mission")]
         public void SelectionChangeAndReleaseDropStatefulDefaultDrawers(string module)
         {
-            var dataType = module == "Skill" ? typeof(SkillConfigData) : module == "Buff" ? typeof(BuffConfigData) : typeof(MissionConfigData);
-            var inspectorType = typeof(SkillsConfigController).Assembly.GetType("YLFramework.Editor." + module + "." + module + "ConfigDataInspector");
-            var inspector = ScriptableObject.CreateInstance(inspectorType);
-            var first = ScriptableObject.CreateInstance(dataType);
-            var second = ScriptableObject.CreateInstance(dataType);
+            var type = module == "Skill" ? typeof(SkillConfigData) :
+                module == "Buff" ? typeof(BuffConfigData) : typeof(MissionConfigData);
+            var first = ScriptableObject.CreateInstance(type);
+            var second = ScriptableObject.CreateInstance(type);
             try
             {
-                var bind = inspectorType.GetMethod("BindSelection", BindingFlags.Instance | BindingFlags.NonPublic);
-                var drawers = inspectorType.GetField("_drawers", BindingFlags.Instance | BindingFlags.NonPublic);
-                bind.Invoke(inspector, new object[] { first });
-                var previous = (IDictionary)drawers.GetValue(inspector);
-                bind.Invoke(inspector, new object[] { second });
-                Assert.That(drawers.GetValue(inspector), Is.Not.SameAs(previous));
-                inspectorType.GetMethod("ReleaseSelection", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(inspector, null);
-                Assert.That(((IDictionary)drawers.GetValue(inspector)).Count, Is.Zero);
+                var left = new VisualElement();
+                using var previous = new DomainFields(first, (_, _) => Assert.Fail("已经释放的字段不能写入。"));
+                previous.AddField(left, "id");
+                var priorId = left.Q<IntegerField>("domain-id");
+                Assert.That(priorId, Is.Not.Null);
+                int original = priorId.value;
+                previous.Dispose();
+
+                var right = new VisualElement();
+                using var current = new DomainFields(second, (_, _) => Assert.Fail("已经释放的字段不能写入。"));
+                current.AddField(right, "id");
+                var currentId = right.Q<IntegerField>("domain-id");
+                Assert.That(currentId, Is.Not.Null.And.Not.SameAs(priorId));
+                int next = currentId.value;
+                priorId.value = original + 71;
+                Assert.That(type.GetField("id").GetValue(first), Is.EqualTo(original));
+                Assert.That(currentId.value, Is.EqualTo(next));
+                current.Dispose();
+                currentId.value = next + 72;
+                Assert.That(type.GetField("id").GetValue(second), Is.EqualTo(next));
+                var field = typeof(DomainFields).GetField("_fields", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.That((IDictionary)field.GetValue(previous), Is.Empty);
+                Assert.That((IDictionary)field.GetValue(current), Is.Empty);
             }
             finally
             {
-                Object.DestroyImmediate(inspector);
                 Object.DestroyImmediate(first);
                 Object.DestroyImmediate(second);
             }
@@ -767,11 +868,12 @@ namespace YLFramework.Tests.Extensions.Domain
             AssetDatabase.SaveAssetIfDirty(root);
             var tree = new MissionListTree(new UnityEditor.IMGUI.Controls.TreeViewState(), root);
             tree.Reload();
-            var clipboard = GUIUtility.systemCopyBuffer;
             try
             {
                 tree.SetSelection(new[] { 100, 101 });
-                typeof(MissionListTree).GetMethod("CopySelection", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(tree, null);
+                using var clipboard = new TestClipboard();
+                clipboard.Write(() => typeof(MissionListTree)
+                    .GetMethod("CopySelection", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(tree, null));
                 typeof(MissionListTree).GetMethod("PasteSelection", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(tree, null);
                 Assert.That(root.missions.Count, Is.EqualTo(4));
                 Assert.That(root.missions[2].rewards[0].id, Is.EqualTo(1));
@@ -780,7 +882,6 @@ namespace YLFramework.Tests.Extensions.Domain
             }
             finally
             {
-                GUIUtility.systemCopyBuffer = clipboard;
                 tree.Dispose();
             }
         }

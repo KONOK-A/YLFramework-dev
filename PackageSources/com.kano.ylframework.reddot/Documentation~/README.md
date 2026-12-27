@@ -7,7 +7,7 @@
 | 接入项 | 说明 |
 | --- | --- |
 | 所属包与依赖 | `com.kano.ylframework.reddot` 依赖主包 `com.kano.ylframework`。用 Save 持久化已读快照时另装 `com.kano.ylframework.save`。 |
-| 程序集 | 运行时代码引用 `YLFramework.RedDots`，调用存档扩展时另引用 `YLFramework.RedDots.Save` 和 `YLFramework.Save`。诊断窗口位于 `YLFramework.RedDots.Editor`。 |
+| 程序集 | 运行时代码引用 `YLFramework.RedDots`，调用存档扩展时另引用 `YLFramework.RedDots.Save` 和 `YLFramework.Save`。诊断窗口所在的 `YLFramework.RedDots.Editor` 只引用 `YLFramework.RedDots` 和 `YLFramework.Editor`。 |
 | 命名空间 | 红点与快照扩展使用 `YLFramework.RedDots`，`SaveStore` 使用 `YLFramework.Save`。 |
 | 初始化 | 在 Unity 主线程直接调用 `ReddotManager.RegisterSource` 登记业务来源，UI 调用 `Subscribe` 或启用 `Reddot` 组件，无需创建 Root。 |
 | 生命周期与释放 | 业务方释放自己的来源和已读状态，UI 释放自己的订阅。`Reddot` 组件在停用或销毁时自动退订。 |
@@ -150,9 +150,9 @@ public sealed class ReddotExample : MonoBehaviour
 
 「搜索路径」按规范路径做忽略大小写的子串匹配，「仅有红点」筛选聚合值大于 0 的节点，可与搜索叠加。树保留命中节点的父路径，清除筛选后恢复原展开状态。默认显示所有节点，包括零值节点。
 
-详情显示聚合值、本节点值、`Sum` / `Any` / `Max`、`AddPath` 登记、`RegisterPath` 租约数、`sourceId` 与值，以及直接子节点的聚合值。可复制规范路径。来源行以转义形式显示反斜杠、换行和制表符，右键可复制原始 `sourceId`。「快照详情」集中显示 `Generation`、快照序号、Batch 深度与通知状态。Batch 中聚合值即时更新，「待通知」表示变更通知仍在队列中。
+可见行的聚合值变化时会短暂高亮。路径与「复制路径」在同一行，路径过长时悬停可查看全文。详情显示聚合值、本节点值、`Sum` / `Any` / `Max`、路径登记（`AddPath`）、有效租约（`RegisterPath`）、`sourceId` 与值，以及直接子节点的聚合值。可复制规范路径。来源行以转义形式显示反斜杠、换行和制表符，右键可复制原始 `sourceId`。「快照详情」集中显示 `Generation`、快照序号、Batch 深度与通知状态。Batch 中聚合值即时更新，「待通知」表示变更通知仍在队列中。
 
-窗口聚焦或开启「后台刷新」时，每 0.25 秒最多自动采样一次。点击「刷新」可立即读取快照。关闭或禁用窗口时解除 Editor 回调。
+窗口聚焦或开启「后台刷新」时，每 0.25 秒最多自动采样一次。底栏显示自动刷新、后台刷新或等待聚焦等状态，以及最近一次采样的本地时间。点击「刷新」可立即读取快照。宽窗下拖动分隔条可调整树与详情的比例，按 Esc 取消。临时缩窄窗口或轻点分隔条会保留原比例。关闭或禁用窗口时解除 Editor 回调。
 
 Runtime 在主线程显式调用 `ReddotManager.CaptureDiagnostics()` 取得不可变副本。`Nodes` 与各节点 `Sources` 都复制、按 Ordinal 排序并只读；订阅或规则创建的零值节点仍可见，没有合成的空路径根。捕获不会刷新 Batch 或调用观察者。
 

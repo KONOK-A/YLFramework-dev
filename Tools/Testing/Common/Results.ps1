@@ -12,6 +12,7 @@ function Get-YLTestSourceRoots([object] $Definition, [switch] $Native) {
         $assets += $Definition.nativeSources
         # 目录元数据由首次导入的宿主管理，只同步明确接管的文件及其元数据。
         $assets += @('Assets/Tests/YLFramework/Infrastructure/Editor/YLTestEntry.cs',
+            'Assets/Tests/YLFramework/Infrastructure/Editor/TestClipboard.cs',
             'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerProcess.cs',
             'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerAcceptance.cs',
             'Assets/Tests/YLFramework/Infrastructure/Editor/YLFramework.Tests.Infrastructure.Editor.asmdef')

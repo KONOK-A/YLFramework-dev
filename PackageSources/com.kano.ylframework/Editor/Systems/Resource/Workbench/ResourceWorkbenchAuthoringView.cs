@@ -4,6 +4,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchFocus;
 
 namespace YLFramework.Editor.Resource
@@ -129,7 +130,7 @@ namespace YLFramework.Editor.Resource
             _label = _state.Label;
             _isShowingGroupDetail = _state.IsShowingGroupDetail;
             _isMissingFilterActive = _state.IsMissingFilterActive;
-            Root = Styled(new VisualElement { name = "workbench-authoring" }, "yl-authoring");
+            Root = Styled(new VisualElement { name = "workbench-authoring" }, "yl-authoring", YLEditorFeedback.Scope);
             Root.style.flexGrow = 1;
             Root.style.minHeight = 0;
             Root.RegisterCallback<GeometryChangedEvent>(OnResize);
@@ -185,7 +186,7 @@ namespace YLFramework.Editor.Resource
             var actions = Styled(new VisualElement(), "yl-entry-tools-actions");
             tools.Add(actions);
             _summary = Styled(new Label { name = "workbench-entry-count" }, "yl-muted", "yl-selected-summary");
-            ResourceWorkbenchInteraction.ShowClippedText(_summary, _summary, tooltipIncludesFullText: true);
+            YLEditorInteraction.ShowClippedText(_summary, _summary, tooltipIncludesFullText: true);
             actions.Add(_summary);
             actions.Add(Styled(new VisualElement(), "yl-entry-command-divider"));
             var commands = Styled(new VisualElement(), "yl-entry-actions");
@@ -206,7 +207,7 @@ namespace YLFramework.Editor.Resource
             _labels.name = "workbench-edit-labels";
             _moreActions = Button("更多 ▾", "yl-secondary", OpenMoreActions);
             _moreActions.name = "workbench-more-actions";
-            ResourceWorkbenchMenu.BindTrigger(_moreActions);
+            YLEditorMenu.BindTrigger(_moreActions);
             commands.Add(_add);
             commands.Add(_viewDetails);
             commands.Add(_createAtlas);
@@ -237,7 +238,7 @@ namespace YLFramework.Editor.Resource
             main.Add(_entryFeedbackActions);
 
             _table = CreateTable();
-            ResourceWorkbenchInteraction.BindColumnLayout(_table.Q<ScrollView>().contentViewport, UpdateTableColumns);
+            YLEditorInteraction.BindColumnLayout(_table.Q<ScrollView>().contentViewport, UpdateTableColumns);
             RegisterTableInteractions();
             var entries = new VisualElement { name = "workbench-entry-drop-zone" };
             entries.style.flexGrow = 1;
@@ -292,7 +293,7 @@ namespace YLFramework.Editor.Resource
             _details.Add(_policyHost);
             _detailsPane.Add(_details);
             RegisterDetailInteractions();
-            ResourceWorkbenchInteraction.BindCollection(_table);
+            YLEditorInteraction.BindCollection(_table);
             UpdateDrawer();
             Refresh(restoreState: true);
         }

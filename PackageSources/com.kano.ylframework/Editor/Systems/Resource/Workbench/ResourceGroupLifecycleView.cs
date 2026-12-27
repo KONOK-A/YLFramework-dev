@@ -5,6 +5,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 using Operation = YLFramework.Editor.Resource.ResourceGroupLifecycleEdits.Operation;
 using PackingMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundlePackingMode;
@@ -21,8 +22,8 @@ namespace YLFramework.Editor.Resource
         private readonly Action<AddressableAssetGroup> _applied;
         private readonly Action<ResourceGroupLifecycleEdits.Preview> _beforeCreate;
         private readonly TextField _name;
-        private readonly ResourceWorkbenchMenu.SelectField<PathTemplate> _path;
-        private readonly ResourceWorkbenchMenu.SelectField<PackingMode> _packing;
+        private readonly YLEditorMenu.SelectField<PathTemplate> _path;
+        private readonly YLEditorMenu.SelectField<PackingMode> _packing;
         private readonly VisualElement _result;
         private readonly Button _recheck;
         private readonly Button _apply;
@@ -76,13 +77,13 @@ namespace YLFramework.Editor.Resource
             }
             if (_operation == Operation.Create)
             {
-                _path = Styled(new ResourceWorkbenchMenu.SelectField<PathTemplate>("路径模板",
+                _path = Styled(new YLEditorMenu.SelectField<PathTemplate>("路径模板",
                     new List<PathTemplate> { PathTemplate.Local, PathTemplate.Remote },
                     PathTemplate.Local, ResourceGroupPolicyEdits.PathLabel)
                 {
                     name = "workbench-group-initial-path"
                 }, "yl-form-field");
-                _packing = Styled(new ResourceWorkbenchMenu.SelectField<PackingMode>("打包方式",
+                _packing = Styled(new YLEditorMenu.SelectField<PackingMode>("打包方式",
                     new List<PackingMode> { PackingMode.PackTogether, PackingMode.PackSeparately, PackingMode.PackTogetherByLabel },
                     PackingMode.PackTogether, ResourceGroupPolicyEdits.PackingLabel)
                 {

@@ -91,15 +91,9 @@ namespace YLFramework.Editor.DataAssets
             while (property.NextVisible(enterChildren))
             {
                 enterChildren = false;
-                switch (property.propertyPath)
+                if (!IsCustomField(property))
                 {
-                    case "m_Script":
-                    case nameof(ScriptableObjectData.parent):
-                    case nameof(ScriptableObjectData.id):
-                    case nameof(ScriptableObjectData.configName):
-                    case nameof(ScriptableObjectData.icon):
-                    case nameof(ScriptableObjectData.description):
-                        continue;
+                    continue;
                 }
 
                 if (drawHeader)
@@ -123,6 +117,10 @@ namespace YLFramework.Editor.DataAssets
                 }
             }
         }
+
+        internal static bool IsCustomField(SerializedProperty property) =>
+            property.propertyPath is not ("m_Script" or nameof(ScriptableObjectData.parent) or nameof(ScriptableObjectData.id)
+                or nameof(ScriptableObjectData.configName) or nameof(ScriptableObjectData.icon) or nameof(ScriptableObjectData.description));
 
         // 外部资产仅展示序列化值，避免调用用户定义的 PropertyDrawer。
         private static void DrawReadOnlyProperty(SerializedProperty property, string name = null)
@@ -175,10 +173,16 @@ namespace YLFramework.Editor.DataAssets
                     return;
             }
 
-            string value = property.propertyType switch
+            EditorGUILayout.TextField(label, ReadOnlyText(property));
+        }
+
+        internal static string ReadOnlyText(SerializedProperty property) =>
+            property.propertyType switch
             {
                 SerializedPropertyType.Integer or SerializedPropertyType.Float => property.boxedValue?.ToString(),
                 SerializedPropertyType.String => property.stringValue,
+                SerializedPropertyType.Boolean => property.boolValue.ToString(),
+                SerializedPropertyType.Color => property.colorValue.ToString(),
                 SerializedPropertyType.Character => ((char)property.intValue).ToString(),
                 SerializedPropertyType.Enum => GetEnumLabel(property),
                 SerializedPropertyType.Vector2 => property.vector2Value.ToString(),
@@ -195,9 +199,7 @@ namespace YLFramework.Editor.DataAssets
                 SerializedPropertyType.Quaternion => property.quaternionValue.ToString(),
                 SerializedPropertyType.Hash128 => property.hash128Value.ToString(),
                 _ => property.type
-            };
-            EditorGUILayout.TextField(label, value ?? string.Empty);
-        }
+            } ?? string.Empty;
 
         private static string GetEnumLabel(SerializedProperty property)
         {

@@ -3,25 +3,18 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
-using UnityEditor.IMGUI.Controls;
 using UnityEngine;
+using UnityEngine.UIElements;
 using YLFramework.DataAssets;
 using YLFramework.Editor.Common;
+using Controller = YLFramework.Editor.DataAssets.ScriptableObjectConfigsController;
+using TreeViewState = UnityEditor.IMGUI.Controls.TreeViewState;
 
 namespace YLFramework.Editor.DataAssets
 {
     /// <summary>在同一窗口浏览条目、编辑配表设置并定位数据诊断。</summary>
-    public sealed class ConfigsWindow : SplitWindow
+    public sealed partial class ConfigsWindow : SplitWindow
     {
-        private const float NarrowWidth = 640;
-        private const float ToolbarHeight = 32;
-        private const float ControlHeight = 20;
-        private const float FooterHeight = 22;
-        private const float ListMinWidth = 240;
-        private const float DetailsMinWidth = 350;
-        private const float Inset = 8;
-        private const string FinishTextEditingCommand = "YLDataAssetsFinishTextEditing";
-
         private enum Page
         {
             Entries,
@@ -29,52 +22,38 @@ namespace YLFramework.Editor.DataAssets
             Settings
         }
 
-        private static readonly string[] _wideTabs = { "条目详情", "配表设置" };
-        private static readonly string[] _narrowTabs = { "条目", "详情", "配表设置" };
-
         [SerializeField] private ScriptableObjectConfigs current;
         [SerializeField] private TreeViewState treeState = new TreeViewState();
         [SerializeField] private Page page;
+        [SerializeField] private List<ScriptableObjectData> selectedAssets = new();
+
+        private readonly HashSet<int> _observedAssets = new();
+        private IReadOnlyList<DataAssetDiagnostic> _diagnostics = Array.Empty<DataAssetDiagnostic>();
         private ScriptableObjectConfigs _nextRoot;
         private bool _isRootChangePending;
-        private bool _isViewChangePending;
-        private Page? _nextPage;
-        private ScriptableObjectListTree _tree;
-        private ScriptableObjectData _selected;
-        private UnityEditor.Editor _dataEditor;
-        private SerializedObject _readOnlyFields;
-        private SerializedObject _rootFields;
-        private bool _canEditSelection;
-        private bool _showReadOnlyBasic = true;
-        private bool _showReadOnlyCustom = true;
-        private int _selectionCount;
-        private int _selectedRowId;
-        private bool _isSelectionPending = true;
-        private bool _isRefreshPending = true;
-
-        private readonly HashSet<int> _observedAssets = new HashSet<int>();
-        private IReadOnlyList<DataAssetDiagnostic> _diagnostics = Array.Empty<DataAssetDiagnostic>();
         private bool _canEditRoot;
         private bool _hasUnsavedChanges;
-        private string _createIssue;
-        private SearchField _searchField;
-        private Vector2 _detailScroll;
-        private Vector2 _settingsScroll;
-        private bool _scrollToDiagnostics;
-        private WindowDivider _divider;
-        private GUIStyle _toolbarStyle;
-        private GUIStyle _popupStyle;
-        private GUIStyle _detailTitleStyle;
+        private int _rootVersion;
+
+        private VisualElement _view;
+        private IVisualElementScheduledItem _refresh;
+        private YLEditorSplit _split;
+        private Button _table;
+        private Button _locate;
+        private Button _save;
+        private VisualElement _empty;
+        private VisualElement _tabs;
+        private Button _entriesTab;
+        private Button _detailsTab;
+        private Button _settingsTab;
+        private Label _status;
+        private Label _dirty;
+        private Button _issues;
+        private ScrollView _details;
+        private ScrollView _settings;
 
         /// <summary>按工程路径隔离当前配表的本机偏好键。</summary>
         private static string PreferenceKey => "YLFramework.DataAssets.SelectedRoot." + Hash128.Compute(Application.dataPath);
-
-        private bool SearchHasFocus => (position.width >= NarrowWidth || page == Page.Entries) &&
-            _searchField?.HasFocus() == true;
-
-        private static bool IsEditingText => GUIUtility.keyboardControl != 0 && EditorGUIUtility.editingTextField;
-
-        private bool CanSave => _canEditRoot && (_hasUnsavedChanges || (IsEditingText && !SearchHasFocus));
 
         /// <summary>新建独立窗口，并恢复本工程记住的配表。</summary>
         [MenuItem("YLFramework/数据/通用数据配置", false, 30)]
@@ -102,7 +81,6 @@ namespace YLFramework.Editor.DataAssets
             Undo.undoRedoPerformed += RequestRefresh;
             EditorApplication.projectChanged += RequestRefresh;
             ObjectChangeEvents.changesPublished += OnAssetChanges;
-            RequestRefresh();
         }
 
         private void OnDisable()
@@ -110,13 +88,155 @@ namespace YLFramework.Editor.DataAssets
             Undo.undoRedoPerformed -= RequestRefresh;
             EditorApplication.projectChanged -= RequestRefresh;
             ObjectChangeEvents.changesPublished -= OnAssetChanges;
-            EditorApplication.delayCall -= FinishViewChange;
-            _isViewChangePending = false;
-            if (current)
+            var root = _isRootChangePending ? _nextRoot : current;
+            if (root)
             {
-                EditorPrefs.SetString(PreferenceKey, AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(current)));
+                EditorPrefs.SetString(PreferenceKey, AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(root)));
             }
-            ReleaseEditors();
+            ReleaseView();
+        }
+
+        /// <summary>分隔条由 UI Toolkit 管理，外部显式修改分栏比例时同步到当前布局。</summary>
+        protected override void OnGUI() => _split?.SyncRatio();
+
+        private void CreateGUI()
+        {
+            ReleaseView();
+            var root = rootVisualElement;
+            root.Clear();
+            if (!YLEditorTheme.Apply(root))
+            {
+                return;
+            }
+            const string Styles = "Editor/Systems/DataAssets/ConfigsWindow.uss";
+            var path = FrameworkPackagePaths.AssetPath(typeof(ConfigsWindow).Assembly, Styles);
+            var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(path);
+            if (!sheet)
+            {
+                root.Add(new HelpBox($"未导入配表样式，请检查 {path}。", HelpBoxMessageType.Error));
+                return;
+            }
+
+            _view = new VisualElement { name = "data-window" };
+            _view.styleSheets.Add(sheet);
+            root.Add(_view);
+            // 其他工具直接改列表再 SetDirty 时，Unity 不一定发布可撤销的属性变更事件。
+            _view.schedule.Execute(() =>
+            {
+                if ((current && EditorUtility.GetDirtyCount(current) != _rootVersion) ||
+                    (_selected && EditorUtility.GetDirtyCount(_selected) != _detailVersion))
+                {
+                    RequestRefresh();
+                }
+            }).Every(500);
+            var toolbar = AddRegion(_view, "yl-topbar");
+            toolbar.Add(new Label("配表"));
+            _table = AddButton(toolbar, "data-table", "", OpenTableMenu);
+            _table.enableRichText = false;
+            YLEditorInteraction.ShowClippedText(_table, _table);
+            YLEditorMenu.BindTrigger(_table);
+            _locate = AddButton(toolbar, "data-locate", "定位配表", () => EditorGUIUtility.PingObject(current));
+            AddButton(toolbar, "data-create-root", "新建配表", CreateRoot);
+            _save = AddButton(toolbar, "data-save", "保存", SaveRoot);
+            _save.AddToClassList("yl-primary");
+            _save.tooltip = "保存当前配表及其自有条目";
+
+            _empty = AddRegion(_view, "data-empty");
+            _empty.Add(new Label("请在顶栏选择或新建配表"));
+            _split = new YLEditorSplit(this, compactWidth: 640, minLeftWidth: 240);
+            _view.Add(_split);
+            _split.CompactChanged += _ => UpdatePage();
+            BuildEntries();
+            _tabs = AddRegion(_split.Right, "yl-tab-strip");
+            _entriesTab = AddTab("data-tab-entries", "条目", Page.Entries);
+            _detailsTab = AddTab("data-tab-detail", "条目详情", Page.Details);
+            _settingsTab = AddTab("data-tab-settings", "配表设置", Page.Settings);
+            _details = new ScrollView { name = "data-details" };
+            _settings = new ScrollView { name = "data-settings" };
+            _details.contentContainer.AddToClassList("data-scroll-content");
+            _settings.contentContainer.AddToClassList("data-scroll-content");
+            _split.Right.Add(_details);
+            _split.Right.Add(_settings);
+            _split.Right.RegisterCallback<FocusInEvent>(evt => UpdateSaveState(evt.target as VisualElement));
+            _split.Right.RegisterCallback<FocusOutEvent>(_ => _view?.schedule.Execute(() => UpdateSaveState()));
+
+            var footer = AddRegion(_view, "data-footer");
+            _status = new Label { name = "data-count" };
+            YLEditorInteraction.ShowClippedText(_status, _status);
+            footer.Add(_status);
+            _dirty = new Label("未保存");
+            _dirty.AddToClassList("yl-warning");
+            footer.Add(_dirty);
+            _issues = AddButton(footer, "data-issues", "", OpenDiagnostics);
+            _issues.AddToClassList("yl-danger");
+            Refresh();
+        }
+
+        private static VisualElement AddRegion(VisualElement parent, string className)
+        {
+            var region = new VisualElement();
+            region.AddToClassList(className);
+            parent.Add(region);
+            return region;
+        }
+
+        private static Button AddButton(VisualElement parent, string name, string caption, Action clicked)
+        {
+            var button = new Button(clicked) { name = name, text = caption };
+            parent.Add(button);
+            return button;
+        }
+
+        private Button AddTab(string name, string caption, Page target)
+        {
+            var item = AddRegion(_tabs, "yl-tab-item");
+            var button = AddButton(item, name, caption, () => OpenPage(target));
+            button.AddToClassList("yl-tab-key-target");
+            AddRegion(item, "yl-tab-underline").pickingMode = PickingMode.Ignore;
+            return button;
+        }
+
+        private void OpenPage(Page next)
+        {
+            if (!CommitInput())
+            {
+                return;
+            }
+            page = next;
+            UpdatePage();
+            RequestRefresh();
+        }
+
+        private void UpdatePage()
+        {
+            bool compact = _split.IsCompact;
+            var parent = compact ? _view : _split.Right;
+            if (_tabs.parent != parent)
+            {
+                parent.Insert(compact ? _view.IndexOf(_split) : 0, _tabs);
+            }
+            _tabs.style.display = current ? DisplayStyle.Flex : DisplayStyle.None;
+            _entriesTab.parent.style.display = compact ? DisplayStyle.Flex : DisplayStyle.None;
+            _detailsTab.text = compact ? "详情" : "条目详情";
+            _entriesTab.parent.EnableInClassList("yl-tab-active", page == Page.Entries);
+            _detailsTab.parent.EnableInClassList("yl-tab-active", page == Page.Details || (!compact && page == Page.Entries));
+            _settingsTab.parent.EnableInClassList("yl-tab-active", page == Page.Settings);
+            _settings.style.display = page == Page.Settings ? DisplayStyle.Flex : DisplayStyle.None;
+            _details.style.display = page != Page.Settings ? DisplayStyle.Flex : DisplayStyle.None;
+            _split.ShowDetails(page != Page.Entries);
+        }
+
+        private bool CommitInput()
+        {
+            if (!string.IsNullOrEmpty(Input.compositionString))
+            {
+                return false;
+            }
+            if (_view?.focusController?.focusedElement is VisualElement field && _view.Contains(field))
+            {
+                field.Blur();
+            }
+            return true;
         }
 
         /// <summary>切换配表时重置搜索和条目选择，不自动保存旧配表。</summary>
@@ -128,71 +248,63 @@ namespace YLFramework.Editor.DataAssets
             {
                 return;
             }
-
-            if (_rootFields == null)
+            if (_view == null || !current)
             {
                 ApplyCurrentConfigs(root);
-                return;
             }
-            _nextRoot = root;
-            _isRootChangePending = true;
-            DeferViewChange();
+            else if (CommitInput())
+            {
+                _nextRoot = root;
+                _isRootChangePending = true;
+            }
+            RequestRefresh();
         }
 
         private void ApplyCurrentConfigs(ScriptableObjectConfigs root)
         {
-            ReleaseEditors();
+            ReleaseTable();
             current = root;
-            treeState = new TreeViewState();
-            _settingsScroll = Vector2.zero;
-            _scrollToDiagnostics = false;
-            page = Page.Entries;
-            _nextPage = null;
             _nextRoot = null;
             _isRootChangePending = false;
-            _diagnostics = Array.Empty<DataAssetDiagnostic>();
-            _hasUnsavedChanges = false;
-            RequestRefresh();
-        }
-
-        private void ReleaseEditors()
-        {
-            _tree?.Dispose();
-            _tree = null;
-            _rootFields?.Dispose();
-            _rootFields = null;
-            _observedAssets.Clear();
-            ReleaseEntryEditor();
-            _selected = null;
-            _selectedRowId = 0;
-            _selectionCount = 0;
-            _isSelectionPending = true;
-        }
-
-        private void ReleaseEntryEditor()
-        {
-            if (_dataEditor)
+            page = Page.Entries;
+            treeState = new TreeViewState();
+            selectedAssets.Clear();
+            if (_view != null)
             {
-                DestroyImmediate(_dataEditor);
+                _search.value = string.Empty;
+                _settings.scrollOffset = Vector2.zero;
             }
-            _dataEditor = null;
-            _readOnlyFields?.Dispose();
-            _readOnlyFields = null;
+        }
+
+        private void ReleaseView()
+        {
+            if (_entries != null)
+            {
+                treeState.scrollPos = _list.Q<ScrollView>().scrollOffset;
+            }
+            ReleaseTable();
+            _refresh?.Pause();
+            _refresh = null;
+            _split = null;
+            _view = null;
+        }
+
+        private void ReleaseTable()
+        {
+            ReleaseEntries();
+            ReleaseDetails();
+            ReleaseSettings();
+            _observedAssets.Clear();
+            _diagnostics = Array.Empty<DataAssetDiagnostic>();
         }
 
         private void RequestRefresh()
         {
-            _isRefreshPending = true;
-            if (this)
+            if (_view != null && _refresh == null)
             {
+                _refresh = _view.schedule.Execute(Refresh);
                 Repaint();
             }
-        }
-
-        private void RequestSelection()
-        {
-            _isSelectionPending = true;
-            Repaint();
         }
 
         private void OnAssetChanges(ref ObjectChangeEventStream stream)
@@ -229,690 +341,113 @@ namespace YLFramework.Editor.DataAssets
             }
         }
 
-        // 在 Layout 中切换页签与编辑目标，避免一个 IMGUI 事件在两个不同目标上布局。
-        private void UpdateLayoutState()
+        private void Refresh()
         {
-            if (_isViewChangePending)
-            {
-                return;
-            }
+            _refresh = null;
             if (_isRootChangePending)
             {
                 ApplyCurrentConfigs(_nextRoot);
             }
-            if (_nextPage.HasValue)
-            {
-                page = _nextPage.Value;
-                _nextPage = null;
-            }
+            _canEditRoot = Controller.CanEditRoot(current);
+            _table.text = current ? TableName(current) + "   ▾" : "选择配表   ▾";
+            _table.tooltip = current ? AssetDatabase.GetAssetPath(current) : "选择配表";
+            _locate.tooltip = current ? "在 Project 中定位当前配表" : "请先选择配表";
+            _locate.SetEnabled(current);
+            _split.style.display = current ? DisplayStyle.Flex : DisplayStyle.None;
+            _empty.style.display = current ? DisplayStyle.None : DisplayStyle.Flex;
+            UpdatePage();
             if (!current)
             {
-                if (_rootFields != null || _tree != null)
-                {
-                    ReleaseEditors();
-                }
-                _diagnostics = Array.Empty<DataAssetDiagnostic>();
-                _canEditRoot = false;
+                ReleaseTable();
                 _hasUnsavedChanges = false;
+                UpdateFooter();
                 return;
             }
 
-            _canEditRoot = ScriptableObjectConfigsController.CanEditRoot(current);
-            _rootFields ??= new SerializedObject(current);
-            if (current.configs == null)
+            current.ClearCache();
+            _rootVersion = EditorUtility.GetDirtyCount(current);
+            _rootFields?.UpdateIfRequiredOrScript();
+            ObserveCurrentAssets();
+            _diagnostics = Controller.Validate(current);
+            RefreshEntries();
+            if (page == Page.Settings)
             {
-                if (_tree != null)
-                {
-                    _tree.Dispose();
-                    _tree = null;
-                    _isSelectionPending = true;
-                }
+                RefreshSettings();
             }
-            else if (_tree == null)
-            {
-                _tree = new ScriptableObjectListTree(current, treeState);
-                _tree.Selected = _ => RequestSelection();
-                _tree.SearchUpdated = RequestSelection;
-                _tree.Changed = RequestRefresh;
-                _tree.OpenDetails = () => OpenPage(Page.Details);
-                _isRefreshPending = true;
-            }
-
-            if (_isRefreshPending)
-            {
-                _isRefreshPending = false;
-                current.ClearCache();
-                _tree?.RefreshKeepingSelection();
-                ObserveCurrentAssets();
-                _diagnostics = ScriptableObjectConfigsController.Validate(current);
-                _createIssue = GetCreateIssue();
-            }
+            _hasUnsavedChanges = EditorUtility.IsDirty(current) || current.configs?.Any(item => item &&
+                EditorUtility.IsDirty(item) && Controller.IsOwned(current, item)) == true;
             UpdateSelection();
-            _hasUnsavedChanges = EditorUtility.IsDirty(current) ||
-                current.configs?.Any(item => item && EditorUtility.IsDirty(item) &&
-                    ScriptableObjectConfigsController.IsOwned(current, item)) == true;
         }
 
-        private string GetCreateIssue()
+        private void UpdateSaveState(VisualElement field = null)
         {
-            if (!_canEditRoot)
-            {
-                return "当前配表只读";
-            }
-            if (current.configs == null)
-            {
-                return "请先初始化条目列表";
-            }
-            try
-            {
-                return ScriptableObjectConfigsController.GetDataTypes(current).Count == 0
-                    ? "当前绑定没有可创建的具体类型"
-                    : null;
-            }
-            catch (InvalidOperationException)
-            {
-                return "请在配表设置中修复类型绑定";
-            }
+            field ??= _split?.Right.focusController?.focusedElement as VisualElement;
+            bool editing = field != null && _split.Right.Contains(field) && (field is TextField or IntegerField ||
+                field.GetFirstAncestorOfType<TextField>() != null || field.GetFirstAncestorOfType<IntegerField>() != null);
+            _save.SetEnabled(_canEditRoot && (_hasUnsavedChanges || editing));
         }
 
-        private void UpdateSelection()
+        private void UpdateFooter()
         {
-            if (!_isSelectionPending && _canEditSelection == CanEditEntry(_selected))
+            var count = _entries?.VisibleSelection.Count ?? 0;
+            string status = current ? $"共 {current.configs?.Count ?? 0} 项" : "";
+            if (current && !string.IsNullOrEmpty(_search.value))
             {
-                return;
-            }
-            var selection = _tree?.GetVisibleSelection();
-            int count = selection?.Count ?? 0;
-            // 树行 ID 从 1 开始。缺失引用也保留行号，只有未单选时使用 0。
-            int rowId = count == 1 ? selection[0] : 0;
-            var data = rowId > 0 ? _tree.GetData(rowId) : null;
-            if (!data)
-            {
-                data = null;
-            }
-            bool canEdit = CanEditEntry(data);
-            bool changesTarget = !ReferenceEquals(_selected, data) || _canEditSelection != canEdit;
-            if (changesTarget && _selected && !SearchHasFocus && IsEditingText)
-            {
-                _isSelectionPending = true;
-                DeferViewChange();
-                return;
-            }
-            _isSelectionPending = false;
-            _selectionCount = count;
-            _selectedRowId = rowId;
-            if (!changesTarget)
-            {
-                return;
-            }
-            ReleaseEntryEditor();
-            _selected = data;
-            _canEditSelection = canEdit;
-            _detailScroll = Vector2.zero;
-            _showReadOnlyBasic = true;
-            _showReadOnlyCustom = true;
-            if (canEdit)
-            {
-                _dataEditor = UnityEditor.Editor.CreateEditor(data);
-            }
-        }
-
-        private void DeferViewChange()
-        {
-            if (_isViewChangePending)
-            {
-                return;
-            }
-            // 延迟字段用嵌套 IMGUI 命令提交失焦输入，命令结束前必须保留原目标和布局。
-            _isViewChangePending = true;
-            EditorApplication.delayCall += FinishViewChange;
-        }
-
-        private void FinishViewChange()
-        {
-            if (!this)
-            {
-                return;
-            }
-            try
-            {
-                SendEvent(EditorGUIUtility.CommandEvent(FinishTextEditingCommand));
-            }
-            finally
-            {
-                _isViewChangePending = false;
-                Repaint();
-            }
-        }
-
-        private static void FinishTextEditing()
-        {
-            if (IsEditingText)
-            {
-                GUI.FocusControl(null);
-            }
-        }
-
-        private bool CanEditEntry(ScriptableObjectData data) =>
-            _canEditRoot && data && ScriptableObjectConfigsController.IsOwned(current, data);
-
-        /// <summary>在布局阶段同步当前配表和选区，按窗口宽度绘制分页或分栏界面。</summary>
-        protected override void OnGUI()
-        {
-            var evt = Event.current;
-            if (evt.type == EventType.ExecuteCommand && evt.commandName == FinishTextEditingCommand)
-            {
-                if (_isRootChangePending || _nextPage.HasValue || !SearchHasFocus)
+                status += $" · 显示 {_entries?.VisibleSlots.Count ?? 0} 项";
+                if (_canEditRoot && current.configs?.Count > 1)
                 {
-                    FinishTextEditing();
-                }
-                evt.Use();
-            }
-            if (evt.type == EventType.Layout)
-            {
-                UpdateLayoutState();
-            }
-            float width = position.width;
-            float height = position.height;
-            DrawToolbar(width);
-            var body = new Rect(0, ToolbarHeight, width, Mathf.Max(0, height - ToolbarHeight - FooterHeight));
-            if (!current || _rootFields == null)
-            {
-                DrawEmpty(body, "请在顶栏选择或新建配表");
-            }
-            else if (width < NarrowWidth)
-            {
-                DrawNarrow(body);
-            }
-            else
-            {
-                DrawSplit(body);
-            }
-            DrawFooter(width, height);
-        }
-
-        private void DrawToolbar(float width)
-        {
-            _toolbarStyle ??= new GUIStyle(EditorStyles.toolbar) { fixedHeight = 0 };
-            _popupStyle ??= new GUIStyle(EditorStyles.popup) { fixedHeight = 0 };
-            GUI.Box(new Rect(0, 0, width, ToolbarHeight), GUIContent.none, _toolbarStyle);
-
-            const float LabelWidth = 34;
-            const float ActionGap = 6;
-            const float ShortActionWidth = 48;
-            const float CreateWidth = 74;
-            const float ActionsWidth = ShortActionWidth * 2 + CreateWidth + ActionGap * 3;
-            bool compact = width < 340;
-            var tag = new Rect(Inset, 6, LabelWidth, ControlHeight);
-            GUI.Label(tag, "配表", EditorStyles.boldLabel);
-            var chooser = new Rect(tag.xMax, tag.y,
-                Mathf.Max(0, width - Inset - tag.xMax - (compact ? 0 : ActionsWidth)), ControlHeight);
-            var label = current
-                ? new GUIContent(TableName(current), AssetDatabase.GetAssetPath(current))
-                : new GUIContent("选择配表");
-            if (EditorGUI.DropdownButton(chooser, label, FocusType.Keyboard, _popupStyle))
-            {
-                OpenTableMenu(chooser, compact);
-            }
-            if (compact)
-            {
-                return;
-            }
-            var locate = new Rect(chooser.xMax + ActionGap, tag.y, ShortActionWidth, ControlHeight);
-            using (new EditorGUI.DisabledScope(!current))
-            {
-                if (GUI.Button(locate, new GUIContent("定位", "在 Project 中定位当前配表")))
-                {
-                    EditorGUIUtility.PingObject(current);
+                    // 使用现有页脚，避免输入首个关键词时把列表和右键目标推离指针。
+                    status += " · 整表排序，清除筛选后可拖动";
                 }
             }
-            var create = new Rect(locate.xMax + ActionGap, tag.y, CreateWidth, ControlHeight);
-            if (GUI.Button(create, "新建配表"))
+            if (count > 0)
             {
-                CreateRoot();
-                GUIUtility.ExitGUI();
+                status += $" · 已选 {count} 项";
             }
-            var save = new Rect(create.xMax + ActionGap, tag.y, ShortActionWidth, ControlHeight);
-            using (new EditorGUI.DisabledScope(!CanSave))
-            {
-                if (GUI.Button(save, new GUIContent("保存", "保存当前配表及其自有条目")))
-                {
-                    SaveRoot();
-                }
-            }
+            _status.text = status;
+            _issues.text = $"{_diagnostics.Count} 个问题";
+            _issues.style.display = _diagnostics.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            _dirty.style.display = _hasUnsavedChanges ? DisplayStyle.Flex : DisplayStyle.None;
+            UpdateSaveState();
         }
 
         private static string TableName(ScriptableObjectConfigs root) =>
             string.IsNullOrWhiteSpace(root.displayName) ? root.name : root.displayName;
 
-        private void OpenTableMenu(Rect anchor, bool compact)
+        private void OpenTableMenu()
         {
-            var menu = new GenericMenu();
-            var roots = ScriptableObjectConfigsController.GetAllConfigs();
+            var menu = new YLEditorMenu();
+            var roots = Controller.GetAllConfigs();
             foreach (var root in roots)
             {
-                if (!root)
+                menu.Add($"{TableName(root)}    {AssetDatabase.GetAssetPath(root)}", () =>
                 {
-                    continue;
-                }
-                string label = $"{TableName(root)}    {AssetDatabase.GetAssetPath(root)}".Replace('/', '／');
-                menu.AddItem(new GUIContent(label), current == root, () => SetCurrentConfigs(root));
+                    if (root)
+                    {
+                        SetCurrentConfigs(root);
+                    }
+                }, isChecked: current == root);
             }
             if (roots.Count == 0)
             {
-                menu.AddDisabledItem(new GUIContent("没有可选的配表"));
+                menu.Add("没有可选的配表", null, "请先新建配表");
             }
-            if (compact)
-            {
-                menu.AddSeparator(string.Empty);
-                if (current)
-                {
-                    menu.AddItem(new GUIContent("定位当前配表"), false, () => EditorGUIUtility.PingObject(current));
-                }
-                menu.AddItem(new GUIContent("新建配表"), false, CreateRoot);
-                if (CanSave)
-                {
-                    menu.AddItem(new GUIContent("保存"), false, SaveRoot);
-                }
-            }
-            menu.DropDown(anchor);
-        }
-
-        private void DrawNarrow(Rect body)
-        {
-            int next = GUI.Toolbar(new Rect(Inset, body.y + 4, Mathf.Max(0, body.width - Inset * 2), 22),
-                (int)page, _narrowTabs);
-            if (next != (int)page)
-            {
-                OpenPage((Page)next);
-            }
-            body.yMin = Mathf.Min(body.yMax, body.y + 30);
-            if (page == Page.Entries)
-            {
-                DrawGuiLeft(body);
-            }
-            else
-            {
-                DrawRightContent(body);
-            }
-        }
-
-        private void DrawSplit(Rect body)
-        {
-            var panes = _divider.Draw(this, body, ref horizontalSplitPercent, ListMinWidth, DetailsMinWidth);
-            DrawGuiLeft(panes.Left);
-            DrawGuiRight(panes.Right);
-        }
-
-        /// <summary>绘制条目搜索、创建入口及当前配表列表。</summary>
-        /// <param name="rect">分配给列表的窗口区域。</param>
-        protected override void DrawGuiLeft(Rect rect)
-        {
-            if (_tree == null)
-            {
-                DrawEmpty(rect, "配表缺少条目列表", "配表设置", () => OpenPage(Page.Settings));
-                return;
-            }
-
-            float width = Mathf.Max(0, rect.width - Inset * 2);
-            var search = new Rect(rect.x + Inset, rect.y + 8, width, 20);
-            _searchField ??= new SearchField();
-            _tree.searchString = _searchField.OnGUI(search, _tree.searchString);
-            if (!_tree.hasSearch && !_searchField.HasFocus())
-            {
-                GUI.Label(new Rect(search.x + 18, search.y, Mathf.Max(0, search.width - 36), 18),
-                    "搜索名称或 ID", EditorStyles.centeredGreyMiniLabel);
-            }
-
-            var create = new Rect(search.x, search.yMax + 5, width, 24);
-            using (new EditorGUI.DisabledScope(!_canEditRoot || _createIssue != null))
-            {
-                var label = new GUIContent("＋ 新建条目", _createIssue);
-                if (EditorGUI.DropdownButton(create, label, FocusType.Keyboard, EditorStyles.miniPullDown))
-                {
-                    _tree.ShowCreateMenu(create);
-                }
-            }
-            float listTop = create.yMax + 8;
-            if (_createIssue != null)
-            {
-                GUI.Label(new Rect(search.x, listTop - 2, width, 18),
-                    new GUIContent(_createIssue, _createIssue), EditorStyles.miniLabel);
-                listTop += 18;
-            }
-            var list = new Rect(rect.x, listTop, rect.width, Mathf.Max(0, rect.yMax - listTop));
-            _tree.FitColumns(list.width, _canEditRoot);
-            _tree.OnGUI(list);
-
-            if (current.configs.Count == 0)
-            {
-                DrawEmpty(list, "还没有条目");
-            }
-            else if (_tree.hasSearch && _tree.GetRows().Count == 0)
-            {
-                DrawEmpty(list, "没有匹配的条目", "清除搜索", () => _tree.searchString = string.Empty);
-            }
-        }
-
-        /// <summary>在详情和配表设置之间切换并绘制当前页。</summary>
-        /// <param name="rect">分配给内容页的窗口区域。</param>
-        protected override void DrawGuiRight(Rect rect)
-        {
-            int active = page == Page.Settings ? 1 : 0;
-            int next = GUI.Toolbar(new Rect(rect.x + Inset, rect.y + 4, Mathf.Max(0, rect.width - Inset * 2), 22),
-                active, _wideTabs);
-            if (next != active)
-            {
-                OpenPage(next == 0 ? Page.Details : Page.Settings);
-            }
-            rect.yMin = Mathf.Min(rect.yMax, rect.y + 30);
-            DrawRightContent(rect);
-        }
-
-        private void OpenPage(Page next)
-        {
-            if (page != next || _nextPage.HasValue)
-            {
-                _nextPage = next;
-                DeferViewChange();
-            }
-            if (next == Page.Settings)
-            {
-                RequestRefresh();
-            }
-            else
-            {
-                Repaint();
-            }
-        }
-
-        private void DrawRightContent(Rect rect)
-        {
-            if (page == Page.Settings)
-            {
-                DrawSettings(rect);
-            }
-            else if (_selected)
-            {
-                DrawDetails(rect);
-            }
-            else if (_selectedRowId > 0)
-            {
-                DrawEmpty(rect, $"第 {_selectedRowId} 行的条目引用缺失", "查看诊断", OpenDiagnostics);
-            }
-            else
-            {
-                string prompt = _selectionCount > 1 ? $"已选 {_selectionCount} 项，请单选条目进行编辑" : "请选择要查看的条目";
-                DrawEmpty(rect, prompt);
-            }
-        }
-
-        private void DrawDetails(Rect rect)
-        {
-            var header = new Rect(rect.x + 12, rect.y + 8, Mathf.Max(0, rect.width - 24), 24);
-            var locate = new Rect(header.xMax - 72, header.y, 72, 22);
-            var id = new Rect(locate.x - 94, header.y, 88, header.height);
-            var title = new Rect(header.x, header.y, Mathf.Max(0, id.x - header.x - 4), header.height);
-            string name = string.IsNullOrWhiteSpace(_selected.configName) ? "（未命名）" : _selected.configName;
-            _detailTitleStyle ??= new GUIStyle(EditorStyles.boldLabel) { fontSize = 15, clipping = TextClipping.Clip };
-            GUI.Label(title, new GUIContent(name, $"{name}\n{_selected.GetType().FullName}"), _detailTitleStyle);
-            GUI.Label(id, $"ID {_selected.id}", EditorStyles.miniLabel);
-            if (GUI.Button(locate, new GUIContent("定位资产", AssetDatabase.GetAssetPath(_selected))))
-            {
-                EditorGUIUtility.PingObject(_selected);
-            }
-            EditorGUI.DrawRect(new Rect(rect.x, header.yMax + 5, rect.width, 1), WindowDivider.SeparatorColor);
-            rect.yMin = Mathf.Min(rect.yMax, header.yMax + 12);
-            DrawScrollPane(rect, ref _detailScroll, DrawEntryInspector);
-        }
-
-        private void DrawEntryInspector()
-        {
-            bool canEditEntry = CanEditEntry(_selected);
-            if (_dataEditor && canEditEntry)
-            {
-                int before = EditorUtility.GetDirtyCount(_selected);
-                _dataEditor.OnInspectorGUI();
-                if (_selected && EditorUtility.GetDirtyCount(_selected) != before)
-                {
-                    RequestRefresh();
-                }
-                return;
-            }
-
-            // 从当前配表浏览外部引用时，不实例化或调用该资产的业务 Inspector。
-            string message = (_canEditRoot, canEditEntry) switch
-            {
-                (false, _) => "当前配表只读。可在 Project 中定位此条目的资产。",
-                (true, true) => "条目的 Inspector 暂不可用。可查看序列化字段。",
-                _ => "外部引用 · 只读。可定位原资产，或在列表中解除引用。"
-            };
-            EditorGUILayout.HelpBox(message, MessageType.Info);
-            _readOnlyFields ??= new SerializedObject(_selected);
-            ScriptableObjectDataInspector.DrawFields(_readOnlyFields, false, ref _showReadOnlyBasic, ref _showReadOnlyCustom);
-        }
-
-        private void DrawSettings(Rect rect)
-        {
-            DrawScrollPane(rect, ref _settingsScroll, () =>
-            {
-                if (ScriptableObjectConfigsInspector.DrawSettings(_rootFields, current, _canEditRoot))
-                {
-                    RequestRefresh();
-                }
-
-                EditorGUILayout.Space(10);
-                EditorGUILayout.LabelField("诊断", EditorStyles.boldLabel);
-                if (_scrollToDiagnostics && Event.current.type == EventType.Repaint)
-                {
-                    _settingsScroll.y = GUILayoutUtility.GetLastRect().y;
-                    _scrollToDiagnostics = false;
-                    Repaint();
-                }
-
-                if (_diagnostics.Count == 0)
-                {
-                    EditorGUILayout.LabelField("未发现问题", EditorStyles.miniLabel);
-                }
-                else
-                {
-                    ScriptableObjectConfigsInspector.DrawDiagnostics(_diagnostics, LocateDiagnostic,
-                        _canEditRoot ? RemoveDiagnosticReference : null, true);
-                }
-                if (current.configs == null)
-                {
-                    using var readOnly = new EditorGUI.DisabledScope(!_canEditRoot);
-                    if (GUILayout.Button("初始化空列表", EditorStyles.miniButton))
-                    {
-                        Undo.RegisterCompleteObjectUndo(current, "修复通用数据条目列表");
-                        current.configs = new List<ScriptableObjectData>();
-                        EditorUtility.SetDirty(current);
-                        RequestRefresh();
-                        GUIUtility.ExitGUI();
-                    }
-                }
-
-                EditorGUILayout.Space(10);
-                using var row = new EditorGUILayout.HorizontalScope();
-                GUILayout.FlexibleSpace();
-                var more = EditorGUILayout.GetControlRect(false, ControlHeight, GUILayout.Width(66));
-                if (EditorGUI.DropdownButton(more, new GUIContent("更多"), FocusType.Keyboard, EditorStyles.miniPullDown))
-                {
-                    OpenSettingsMenu(more);
-                }
-            });
-        }
-
-        private static void DrawScrollPane(Rect rect, ref Vector2 scroll, Action draw)
-        {
-            rect.xMin = Mathf.Min(rect.xMax, rect.x + Inset);
-            rect.xMax = Mathf.Max(rect.xMin, rect.xMax - Inset);
-            float oldLabelWidth = EditorGUIUtility.labelWidth;
-            using var area = new GUILayout.AreaScope(rect);
-            try
-            {
-                EditorGUIUtility.labelWidth = Mathf.Clamp(rect.width * 0.35f, 84, 150);
-                using var view = new EditorGUILayout.ScrollViewScope(scroll);
-                scroll = view.scrollPosition;
-                EditorGUILayout.Space(6);
-                draw();
-                EditorGUILayout.Space(8);
-            }
-            finally
-            {
-                EditorGUIUtility.labelWidth = oldLabelWidth;
-            }
-        }
-
-        private void OpenDiagnostics()
-        {
-            _scrollToDiagnostics = true;
-            OpenPage(Page.Settings);
-        }
-
-        private void LocateDiagnostic(DataAssetDiagnostic issue)
-        {
-            if (!IsCurrentDiagnostic(issue))
-            {
-                return;
-            }
-            if (_tree != null)
-            {
-                _tree.searchString = string.Empty;
-                if (_tree.TrySelectSlot(issue.Row, issue.SlotAsset))
-                {
-                    RequestSelection();
-                    OpenPage(position.width < NarrowWidth ? Page.Entries : Page.Details);
-                    return;
-                }
-            }
-            RequestRefresh();
-            ShowNotification(new GUIContent("条目列表已变更，请重新定位。"));
-        }
-
-        private void RemoveDiagnosticReference(DataAssetDiagnostic issue)
-        {
-            if (!IsCurrentDiagnostic(issue))
-            {
-                return;
-            }
-            RunAuthorCommand(() => ScriptableObjectConfigsController.RemoveReference(current, issue.Row, issue.SlotAsset),
-                "解除引用失败");
-            GUIUtility.ExitGUI();
-        }
-
-        private bool IsCurrentDiagnostic(DataAssetDiagnostic issue)
-        {
-            // 其他窗口可能已修复问题或重排列表。重复 ID 和缺失项也要同时匹配原槽位、引用和诊断内容。
-            if (current && ScriptableObjectConfigsController.Validate(current).Any(candidate =>
-                candidate.Row == issue.Row && ReferenceEquals(candidate.SlotAsset, issue.SlotAsset) &&
-                candidate.Message == issue.Message))
-            {
-                return true;
-            }
-            RequestRefresh();
-            ShowNotification(new GUIContent("诊断已更新，请重新选择。"));
-            return false;
-        }
-
-        private void OpenSettingsMenu(Rect anchor)
-        {
-            var menu = new GenericMenu();
-            var label = new GUIContent("删除配表…");
-            if (_canEditRoot)
-            {
-                var root = current;
-                menu.AddItem(label, false, () => DeleteRoot(root));
-            }
-            else
-            {
-                menu.AddDisabledItem(label);
-            }
-            menu.DropDown(anchor);
-        }
-
-        private void DeleteRoot(ScriptableObjectConfigs root)
-        {
-            if (!root || current != root || !ScriptableObjectConfigsController.CanEditRoot(root))
-            {
-                return;
-            }
-            if (EditorUtility.DisplayDialog("删除配表",
-                $"删除配表「{TableName(root)}」及其自有条目资产？此操作无法撤销。仅引用的外部资产会保留。",
-                "删除", "取消"))
-            {
-                RunAuthorCommand(() =>
-                {
-                    if (ScriptableObjectConfigsController.DeleteRoot(root, true))
-                    {
-                        SetCurrentConfigs(null);
-                    }
-                }, "删除配表失败");
-            }
-        }
-
-        private void DrawFooter(float width, float height)
-        {
-            var footer = new Rect(0, Mathf.Max(0, height - FooterHeight), width, FooterHeight);
-            GUI.Box(footer, GUIContent.none, _toolbarStyle);
-            if (!current)
-            {
-                return;
-            }
-            float right = footer.xMax - Inset;
-            if (_diagnostics.Count > 0)
-            {
-                var label = new GUIContent($"{_diagnostics.Count} 个问题", "查看配表诊断");
-                float size = Mathf.Max(72, EditorStyles.miniButton.CalcSize(label).x + 6);
-                if (GUI.Button(new Rect(right - size, footer.y + 2, size, 18), label, EditorStyles.miniButton))
-                {
-                    OpenDiagnostics();
-                }
-                right -= size + 8;
-            }
-            if (_hasUnsavedChanges)
-            {
-                GUI.Label(new Rect(right - 44, footer.y, 44, FooterHeight), "未保存", EditorStyles.miniLabel);
-                right -= 52;
-            }
-
-            string status = $"共 {current.configs?.Count ?? 0} 项";
-            if (_tree != null && _tree.hasSearch)
-            {
-                status += $" · 显示 {_tree.GetRows().Count} 项";
-            }
-            if (_selectionCount > 0)
-            {
-                status += $" · 已选 {_selectionCount} 项";
-            }
-            GUI.Label(new Rect(Inset, footer.y, Mathf.Max(0, right - Inset), FooterHeight),
-                new GUIContent(status, status), EditorStyles.miniLabel);
-        }
-
-        private static void DrawEmpty(Rect area, string message, string action = null, Action click = null)
-        {
-            float y = Mathf.Max(area.y, area.center.y - (click == null ? 11 : 25));
-            GUI.Label(new Rect(area.x, y, area.width, 22), new GUIContent(message, message),
-                EditorStyles.centeredGreyMiniLabel);
-            if (click != null && GUI.Button(new Rect(area.center.x - 54, y + 25, 108, 22), action))
-            {
-                click();
-            }
+            menu.Open(_table);
         }
 
         private void SaveRoot()
         {
             var root = current;
-            if (Event.current != null)
+            if (!Controller.CanEditRoot(root) || !CommitInput())
             {
-                FinishTextEditing();
+                return;
             }
-            // 保存按钮先于详情绘制，等失焦输入提交后再写入点击时的配表。
+            // 延迟字段提交后保存点击时的根，即便用户已经切换配表。
             EditorApplication.delayCall += () =>
             {
                 if (root)
                 {
-                    RunAuthorCommand(() => ScriptableObjectConfigsController.Save(root), "保存配表失败");
+                    RunAuthorCommand(() => Controller.Save(root), "保存配表失败");
                 }
             };
         }
@@ -926,7 +461,7 @@ namespace YLFramework.Editor.DataAssets
             }
             RunAuthorCommand(() =>
             {
-                if (AssetDatabase.LoadMainAssetAtPath(path) || File.Exists(path))
+                if (AssetDatabase.LoadMainAssetAtPath(path) || File.Exists(path) || File.Exists(path + ".meta"))
                 {
                     throw new IOException("保存位置已有资产，请选择新的文件名。");
                 }

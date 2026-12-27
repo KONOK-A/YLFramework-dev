@@ -421,10 +421,14 @@ namespace YLFramework.Editor.Overlap
                 EditorGUILayout.LabelField("运行诊断在 Play Mode 更新。");
             }
 
+            if (isPlaying)
+            {
+                EditorGUILayout.LabelField("完整采样可能派发接触事件。", EditorStyles.wordWrappedMiniLabel);
+            }
             using (new EditorGUI.DisabledScope(!isPlaying || !isRunning || isSampling ||
                 !((MonoBehaviour)Detector).isActiveAndEnabled))
             {
-                if (GUILayout.Button(new GUIContent("运行时采样一次",
+                if (GUILayout.Button(new GUIContent("采样并更新接触",
                         "立即采样当前运行中的检测器。完整结果会更新接触状态并派发事件。")))
                 {
                     if (TwoD)

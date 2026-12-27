@@ -161,7 +161,7 @@ Stop/禁用立即改变运行意图，但当前 UnityEvent 批次结束后才清
 
 「运行状态」在 Play Mode 显示最近查询的状态与原因、`Count`、`RawCount`、已分配缓冲容量和 `LastComplete` 接触数。展开「上次完整目标」可查看借用的只读引用。首次采样前显示「尚无可靠结果」。配置问题也会在编辑模式显示。
 
-仅当 Play Mode 中组件已在运行且当前空闲时，可点击「运行时采样一次」调用 `Sample()`，正常提交接触差分和通知。`MayBeTruncated` 和 `Invalidated` 保留上次完整基线。`RawCount - Count` 包含原始命中重复、过滤与刚体分组造成的差异。
+仅当 Play Mode 中组件已在运行且当前空闲时，可点击「采样并更新接触」调用 `Sample()`，正常提交接触差分和通知。`MayBeTruncated` 和 `Invalidated` 保留上次完整基线。`RawCount - Count` 包含原始命中重复、过滤与刚体分组造成的差异。
 
 ### 显式预览
 

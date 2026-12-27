@@ -16,6 +16,7 @@ using UnityEngine.AddressableAssets;
 using UnityEngine.TestTools;
 using UnityEngine.U2D;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using Object = UnityEngine.Object;
 
@@ -336,7 +337,7 @@ namespace YLFramework.Tests.Resource
                         applied++;
                     }, () => { });
                 root.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(view, () => { }));
-                var mode = view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-address-mode");
+                var mode = view.Q<YLEditorMenu.SelectField<string>>("workbench-edit-address-mode");
                 Assert.That(mode.Choices, Is.EqualTo(new[] { "逐项编辑", "添加前缀", "替换文字", "简化为文件名" }));
                 Assert.That(mode.Index, Is.Zero);
                 var keepExtension = view.Q<Toggle>("workbench-keep-extension");

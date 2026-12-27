@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using YLFramework.DataAssets;
@@ -30,11 +29,9 @@ namespace YLFramework.Editor.DataAssets
             }
         }
 
-        // 配表设置同时供主窗口与独立 Inspector 使用。
-        internal static bool DrawSettings(SerializedObject data, ScriptableObjectConfigs root, bool canEdit)
+        private static void DrawSettings(SerializedObject data, ScriptableObjectConfigs root, bool canEdit)
         {
             data.Update();
-            bool changed = false;
             using (new EditorGUI.DisabledScope(!canEdit))
             {
                 using var displayName = data.FindProperty(nameof(ScriptableObjectConfigs.displayName));
@@ -45,7 +42,7 @@ namespace YLFramework.Editor.DataAssets
                     nameof(ScriptableObjectConfigs.configs), nameof(ScriptableObjectConfigs.typeScriptGuid));
                 if (canEdit)
                 {
-                    changed = data.ApplyModifiedProperties();
+                    data.ApplyModifiedProperties();
                 }
             }
 
@@ -78,17 +75,15 @@ namespace YLFramework.Editor.DataAssets
             }
             if (!canEdit || !bindingChanged)
             {
-                return changed;
+                return;
             }
             try
             {
                 ScriptableObjectConfigsController.SetDataType(root, next);
-                return true;
             }
             catch (Exception error) when (error is ArgumentException || error is InvalidOperationException)
             {
                 EditorUtility.DisplayDialog("绑定条目基类失败", error.Message, "关闭");
-                return changed;
             }
         }
 
@@ -97,24 +92,8 @@ namespace YLFramework.Editor.DataAssets
         /// <exception cref="InvalidOperationException">解除引用时根或槽位已失效。</exception>
         public static void DrawDiagnostics(ScriptableObjectConfigs root)
         {
-            Action<DataAssetDiagnostic> unlink = null;
-            if (ScriptableObjectConfigsController.CanEditRoot(root))
-            {
-                unlink = issue =>
-                {
-                    ScriptableObjectConfigsController.RemoveReference(root, issue.Row, issue.SlotAsset);
-                    GUIUtility.ExitGUI();
-                };
-            }
-            DrawDiagnostics(ScriptableObjectConfigsController.Validate(root),
-                issue => EditorGUIUtility.PingObject(issue.Asset), unlink, false);
-        }
-
-        internal static void DrawDiagnostics(IReadOnlyList<DataAssetDiagnostic> issues, Action<DataAssetDiagnostic> locate,
-            Action<DataAssetDiagnostic> unlink, bool locateInList)
-        {
-            string locateLabel = locateInList ? "定位列表行" : "定位资产";
-            foreach (var issue in issues)
+            bool canEdit = ScriptableObjectConfigsController.CanEditRoot(root);
+            foreach (var issue in ScriptableObjectConfigsController.Validate(root))
             {
                 string message = issue.Row >= 0 ? $"第 {issue.Row + 1} 行 · {issue.Message}" : issue.Message;
                 EditorGUILayout.HelpBox(message, MessageType.Error);
@@ -123,13 +102,14 @@ namespace YLFramework.Editor.DataAssets
                     continue;
                 }
                 using var row = new EditorGUILayout.HorizontalScope();
-                if ((issue.Asset || locateInList) && GUILayout.Button(locateLabel, EditorStyles.miniButton))
+                if (issue.Asset && GUILayout.Button("定位资产", EditorStyles.miniButton))
                 {
-                    locate(issue);
+                    EditorGUIUtility.PingObject(issue.Asset);
                 }
-                if (unlink != null && GUILayout.Button("解除引用（可撤销）", EditorStyles.miniButton))
+                if (canEdit && GUILayout.Button("解除引用（可撤销）", EditorStyles.miniButton))
                 {
-                    unlink(issue);
+                    ScriptableObjectConfigsController.RemoveReference(root, issue.Row, issue.SlotAsset);
+                    GUIUtility.ExitGUI();
                 }
             }
         }

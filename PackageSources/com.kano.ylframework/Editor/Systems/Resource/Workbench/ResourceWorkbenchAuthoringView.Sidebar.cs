@@ -6,6 +6,7 @@ using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchFocus;
 
 namespace YLFramework.Editor.Resource
@@ -163,7 +164,7 @@ namespace YLFramework.Editor.Resource
                 {
                     section.Toggle.Focus();
                     // 标题换父级会中断原生过渡。挂回面板后再让指针操作从上一朝向起步。
-                    ResourceWorkbenchInteraction.Enter(section.Arrow, "yl-arrow-enter");
+                    YLEditorInteraction.Enter(section.Arrow, "yl-arrow-enter");
                 }
 
                 bool hasExpandedSection = groups.IsExpanded || labels.IsExpanded;
@@ -201,7 +202,7 @@ namespace YLFramework.Editor.Resource
             var header = Styled(new VisualElement(), "yl-group-search");
             header.style.display = DisplayStyle.None;
             header.Add(_groupSearch);
-            ResourceWorkbenchInteraction.BindSearchFocus(_groupSearch);
+            YLEditorSearch.Bind(_groupSearch);
             groups.Header.Insert(1, header);
             _noGroups.AddToClassList("yl-clear-group-search");
             _noGroups.clicked += () =>
@@ -457,7 +458,7 @@ namespace YLFramework.Editor.Resource
             var label = Styled(LiteralLabel(caption), "yl-group-button-label");
             label.pickingMode = PickingMode.Ignore;
             button.Add(label);
-            ResourceWorkbenchInteraction.ShowClippedText(button, label);
+            YLEditorInteraction.ShowClippedText(button, label);
             return button;
         }
 
@@ -523,7 +524,7 @@ namespace YLFramework.Editor.Resource
                 title.pickingMode = PickingMode.Ignore;
                 chip.Add(title);
                 chip.Add(Styled(new Label("×") { pickingMode = PickingMode.Ignore }, "yl-filter-remove"));
-                ResourceWorkbenchInteraction.ShowClippedText(chip, title, tooltipIncludesFullText: true);
+                YLEditorInteraction.ShowClippedText(chip, title, tooltipIncludesFullText: true);
                 _filterChips.Add(chip);
                 return chip;
             }

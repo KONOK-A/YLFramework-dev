@@ -3,6 +3,7 @@ using UnityEditorInternal;
 using UnityEngine;
 using YLFramework.Attributes;
 using YLFramework.Buff;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Buff
 {
@@ -109,20 +110,14 @@ namespace YLFramework.Editor.Buff
         private void ShowPicker(Rect rect, int index)
         {
             var owner = _effects.serializedObject.targetObject as BuffConfigData;
-            var original = index < 0 ? null : owner.effects.ToArray();
-            var window = EditorWindow.focusedWindow;
-            PopupWindow.Show(rect, new SelectEffectPopWindow(effect =>
-            {
-                if (ApplyEffect(owner, index, original, effect) && window)
-                {
-                    window.Repaint();
-                }
-            }));
+            PopupWindow.Show(rect, new SelectEffectPopWindow(owner, index, EditorWindow.focusedWindow));
         }
 
-        internal static bool ApplyEffect(BuffConfigData owner, int index, EffectData[] original, EffectData effect)
+        internal static bool ApplyEffect(BuffConfigData owner, int index, EffectData[] original, EffectData effect,
+            BuffsConfig table = null)
         {
-            if (!owner || !effect || !AssetDatabase.Contains(owner) || !AssetDatabase.Contains(effect))
+            if (!owner || !effect || !AssetDatabase.Contains(owner) || !AssetDatabase.Contains(effect) ||
+                (original != null && !EntryOrder.Matches(owner.effects, original)))
             {
                 return false;
             }
@@ -140,20 +135,13 @@ namespace YLFramework.Editor.Buff
             {
                 return false;
             }
-            else
-            {
-                // 同一个效果可出现多次。弹窗打开后若列表发生了重排，原索引可能已指向另一个相同引用。
-                for (int i = 0; i < original.Length; i++)
-                {
-                    if (!ReferenceEquals(owner.effects[i], original[i]))
-                    {
-                        return false;
-                    }
-                }
-            }
-
             using var row = effects.GetArrayElementAtIndex(index);
             row.objectReferenceValue = effect;
+            if (table && !owner.parent)
+            {
+                using var parent = serialized.FindProperty(nameof(owner.parent));
+                parent.objectReferenceValue = table;
+            }
             if (!serialized.ApplyModifiedProperties())
             {
                 return false;

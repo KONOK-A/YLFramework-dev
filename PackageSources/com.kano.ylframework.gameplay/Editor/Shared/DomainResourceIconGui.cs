@@ -14,8 +14,8 @@ namespace YLFramework.Editor.Domain
         public override void OnPropertyGui(SerializedProperty property)
         {
             EditorGUILayout.LabelField("图标", EditorStyles.boldLabel);
-            var project = property.FindPropertyRelative("projectName");
-            var icon = property.FindPropertyRelative("iconName");
+            using var project = property.FindPropertyRelative("projectName");
+            using var icon = property.FindPropertyRelative("iconName");
             EquipmentAuthoring.DrawProject(project);
             EquipmentAuthoring.DrawAddress(project, icon, typeof(UnityEngine.Object));
             if (!string.IsNullOrEmpty(project.stringValue) && !string.IsNullOrEmpty(icon.stringValue))

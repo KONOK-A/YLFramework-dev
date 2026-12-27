@@ -28,13 +28,48 @@ namespace YLFramework.Editor.DataAssets
                 using var project = property.FindPropertyRelative(nameof(IconInfo.projectName));
                 using var address = property.FindPropertyRelative(nameof(IconInfo.iconName));
                 var heading = new Rect(position.x, position.y, position.width, line);
-                property.isExpanded = EditorGUI.Foldout(heading, property.isExpanded, label, true);
+                bool mixed = project.hasMultipleDifferentValues || address.hasMultipleDifferentValues;
+                bool empty = string.IsNullOrEmpty(project.stringValue) && string.IsNullOrEmpty(address.stringValue);
+                float available = EditorGUI.IndentedRect(heading).width;
+                var content = label;
+                GUIContent hint = null;
+                float hintWidth = 0;
+                if (!property.isExpanded && (mixed || empty))
+                {
+                    hint = mixed ? new GUIContent("—", "选中了不同的图标") : new GUIContent("未设置");
+                    hintWidth = EditorStyles.miniLabel.CalcSize(hint).x;
+                    if (available < EditorStyles.foldout.CalcSize(label).x + hintWidth + 8)
+                    {
+                        content = new GUIContent(label);
+                        string detail = mixed ? hint.tooltip : hint.text;
+                        content.tooltip = string.IsNullOrEmpty(label.tooltip) ? detail : label.tooltip + "\n" + detail;
+                        hint = null;
+                    }
+                }
+
+                if (EditorStyles.foldout.CalcSize(label).x > available)
+                {
+                    content = new GUIContent(content);
+                    ImGuiText.FitLabel(content, EditorStyles.foldout, available);
+                    content.tooltip = string.IsNullOrEmpty(content.tooltip) ? label.text : label.text + "\n" + content.tooltip;
+                }
+
+                // 混合的是图标引用，折叠栏共用一份展开状态。原生折叠栏会在标题旁额外绘制一个混合标记。
+                bool previousMixed = EditorGUI.showMixedValue;
+                try
+                {
+                    EditorGUI.showMixedValue = false;
+                    property.isExpanded = EditorGUI.Foldout(heading, property.isExpanded, content, true);
+                }
+                finally
+                {
+                    EditorGUI.showMixedValue = previousMixed;
+                }
                 if (!property.isExpanded || position.height <= line)
                 {
-                    if (string.IsNullOrEmpty(project.stringValue) && string.IsNullOrEmpty(address.stringValue))
+                    if (hint != null)
                     {
-                        GUI.Label(new Rect(heading.x + 62, heading.y, Mathf.Max(0, heading.width - 62), line),
-                            "未设置", EditorStyles.miniLabel);
+                        GUI.Label(new Rect(heading.xMax - hintWidth, heading.y, hintWidth, line), hint, EditorStyles.miniLabel);
                     }
                     return;
                 }
@@ -44,7 +79,8 @@ namespace YLFramework.Editor.DataAssets
                     new GUIContent("Project ID", project.tooltip));
                 EditorGUI.PropertyField(new Rect(position.x, position.y + line * 2 + 4, width, line), address,
                     new GUIContent("项目内路径", address.tooltip));
-                var preview = GetPreview(project.stringValue, address.stringValue);
+                var preview = mixed ? new GUIContent("—", "选中了不同的图标") :
+                    GetPreview(project.stringValue, address.stringValue);
                 var previewRect = new Rect(position.xMax - 40, position.y + line + 2, 38, line * 2 + 2);
                 if (preview.image && AssetDatabase.Contains(preview.image))
                 {

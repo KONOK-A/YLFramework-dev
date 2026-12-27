@@ -1,0 +1,233 @@
+.excel-window .excel-fill,
+.excel-window .excel-scroll {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+
+.excel-window .excel-scroll .unity-scroll-view__content-container {
+    padding: 10px;
+}
+
+.excel-window .excel-row,
+.excel-window .excel-bar,
+.excel-window .excel-footer {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    min-width: 0;
+}
+
+.excel-window .excel-bar,
+.excel-window .excel-footer {
+    padding: 6px 10px;
+    background-color: var(--yl-window);
+    border-color: var(--yl-line);
+}
+
+.excel-window .excel-bar { border-bottom-width: 1px; }
+.excel-window .excel-footer { border-top-width: 1px; }
+.excel-window .excel-action {
+    align-self: center;
+    min-height: var(--yl-control-height);
+    flex-shrink: 0;
+    margin: 0 0 0 6px;
+    padding: 0 9px;
+}
+
+.excel-window .excel-muted { color: var(--yl-muted); }
+.excel-window .excel-code {
+    white-space: normal;
+    flex-shrink: 0;
+    margin: 6px 0 10px;
+    padding: 8px;
+    background-color: var(--yl-input);
+    border-color: var(--yl-line);
+    border-width: 1px;
+    border-radius: 5px;
+    -unity-text-align: upper-left;
+}
+
+.excel-window #workbook-root,
+.excel-window #workbook-path {
+    margin: 0;
+    min-width: 0;
+    height: var(--yl-control-height);
+}
+
+.excel-window #workbook-root > .unity-base-field__label { min-width: 48px; width: 48px; }
+.excel-window #workbook-root-path { margin-top: 5px; }
+.excel-window #workbook-path { flex: 1; }
+.excel-window #workbook-menu {
+    width: var(--yl-control-height);
+    padding: 0;
+    font-size: 11px;
+    -unity-font-style: bold;
+}
+.excel-window #workbook-output,
+.excel-window #workbook-input {
+    margin-top: 10px;
+}
+.excel-window #workbook-output {
+    padding-top: 10px;
+    border-top-width: 1px;
+    border-top-color: var(--yl-line);
+}
+.excel-window .workbook-note {
+    flex: 1;
+    min-width: 0;
+    margin: 0 6px 0 0;
+    white-space: normal;
+}
+.excel-window .excel-cut,
+.excel-window #form-status {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.excel-window #json-workbook,
+.excel-window #json-destination {
+    height: var(--yl-control-height);
+    margin: 0;
+}
+.excel-window #json-workbook { margin-left: 8px; }
+.excel-window #json-panes { flex-direction: row; }
+.excel-window #json-settings > .excel-footer { justify-content: flex-end; }
+.excel-window #json-panes.json-wide > #json-settings {
+    flex: 0 0 42%;
+    border-right-width: 1px;
+    border-right-color: var(--yl-line);
+    background-color: var(--yl-surface);
+}
+.excel-window #json-sheet {
+    align-self: stretch;
+    -unity-text-align: middle-left;
+    margin: 0;
+}
+.excel-window .json-caption {
+    margin: 8px 0 5px;
+    color: var(--yl-muted);
+}
+.excel-window #json-options { margin: 10px 0 0; }
+.excel-window #json-panes .excel-muted { white-space: normal; }
+.excel-window #json-options .excel-muted { margin-top: 4px; }
+.excel-window #json-workbook-error {
+    flex-shrink: 0;
+    margin: 4px 10px 6px;
+}
+.excel-window #json-fix-input { margin: 4px 10px 10px; }
+.excel-window #json-result > .excel-footer > .excel-action {
+    flex: 1;
+    margin: 0 3px;
+}
+.excel-window #json-output {
+    color: var(--yl-muted);
+    margin-bottom: 8px;
+}
+.excel-window #json-side-bar { justify-content: space-between; }
+.excel-window #json-side .unity-button { padding: 0 8px; }
+.excel-window #json-error { margin: 6px 0; }
+.excel-window #json-empty {
+    margin: 28px 8px;
+    -unity-text-align: middle-center;
+}
+
+.excel-window .preview-header {
+    flex-shrink: 0;
+    padding: 6px 10px;
+    background-color: var(--yl-window);
+}
+.excel-window .preview-context-caption { width: 80px; }
+.excel-window #preview-counts {
+    flex-wrap: wrap;
+    padding: 3px 0;
+    -unity-font-style: bold;
+}
+.excel-window #preview-counts > .unity-label {
+    margin: 0 14px 0 0;
+    flex-shrink: 0;
+}
+.excel-window #preview-tools {
+    padding: 0 8px;
+    border-top-width: 1px;
+    border-bottom-width: 1px;
+    border-color: var(--yl-line);
+}
+.excel-window #preview-filter { flex-grow: 1; }
+.excel-window #preview-filter .unity-button { padding: 0 9px; }
+.excel-window #preview-panes { flex-direction: row; }
+.excel-window .preview-list-pane {
+    flex-shrink: 0;
+    min-width: 240px;
+    width: 36%;
+    max-width: 360px;
+    background-color: var(--yl-surface);
+    border-right-width: 1px;
+    border-color: var(--yl-line);
+}
+.excel-window .preview-compact .preview-list-pane {
+    max-width: none;
+    width: 100%;
+    border-right-width: 0;
+}
+.excel-window #preview-search-bar { padding: 6px 8px; }
+.excel-window #preview-search-bar .yl-search-wrapper { flex: 1; }
+.excel-window #preview-match-count { margin-left: 8px; flex-shrink: 0; }
+.excel-window #preview-name { margin-left: 6px; max-width: 46%; }
+.excel-window #preview-empty { margin: 10px; white-space: normal; }
+.excel-window .preview-change {
+    flex-direction: row;
+    align-items: center;
+    padding: 0 8px;
+    min-width: 0;
+    flex-grow: 1;
+}
+.excel-window .preview-kind { width: 68px; color: var(--yl-muted); }
+.excel-window .preview-kind.preview-danger { color: var(--yl-danger); }
+.excel-window .preview-kind.preview-add { color: var(--yl-success); }
+.excel-window .preview-kind.preview-update { color: var(--yl-selected-text); }
+.excel-window .preview-table {
+    flex-shrink: 0;
+    border-width: 1px;
+    border-color: var(--yl-line);
+    border-radius: 5px;
+    background-color: var(--yl-surface);
+    overflow: hidden;
+}
+.excel-window .preview-table-row {
+    flex-direction: row;
+    min-height: 30px;
+    padding: 6px 8px;
+    align-items: flex-start;
+    flex-shrink: 0;
+    border-top-width: 1px;
+    border-top-color: var(--yl-line);
+}
+.excel-window .preview-table-row > .unity-label {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding: 0 6px 0 0;
+    white-space: normal;
+}
+.excel-window .preview-previous { color: var(--yl-muted); }
+.excel-window .preview-next { color: var(--yl-selected-text); }
+.excel-window .preview-table-header {
+    background-color: var(--yl-window);
+    border-top-width: 0;
+}
+.excel-window .preview-table-header > .unity-label {
+    color: var(--yl-muted);
+    font-size: 12px;
+}
+.excel-window #preview-original { margin: 10px 0 0; }
+.excel-window #preview-fallback { white-space: normal; margin: 0 0 8px; }
+.excel-window #preview-details { background-color: var(--yl-panel); }
+.excel-window .preview-title {
+    white-space: normal;
+    -unity-font-style: bold;
+    margin: 0 0 8px;
+}
+.excel-window #preview-error { margin-top: 8px; }

@@ -24,12 +24,14 @@ namespace YLFramework.Editor.Buff
         {
             if (!System.IO.Directory.Exists(path))
             {
+                BuffSystemSettings.Instance.VerifyFileVersion();
                 System.IO.Directory.CreateDirectory(path);
                 AssetDatabase.Refresh();
             }
 
             string name = GetName(string.IsNullOrEmpty(preName) ? scriptableObject.GetType().Name : preName, path);
             string assetPath = AssetDatabase.GenerateUniqueAssetPath($"{path.TrimEnd('/')}/{name}.asset");
+            BuffSystemSettings.Instance.VerifyFileVersion();
             AssetDatabase.CreateAsset(scriptableObject, assetPath);
             Selection.activeObject = scriptableObject;
 

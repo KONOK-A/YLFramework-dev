@@ -2,6 +2,7 @@ using System;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 using BuildPreflight = YLFramework.Editor.Resource.ResourceEditorOperations.BuildPreflight;
 using static YLFramework.Editor.Resource.ResourceDeliveryChecks;
@@ -22,7 +23,7 @@ namespace YLFramework.Editor.Resource
                 ShowBuildResult(build.IsUpdate);
                 var trigger = build.IsUpdate ? _updateBuild : _fullBuild;
                 if (focusAnchor != null && focusAnchor.focusController?.focusedElement == focusAnchor &&
-                    ResourceWorkbenchInteraction.IsKeyboard(focusAnchor) && trigger.enabledInHierarchy)
+                    YLEditorInteraction.IsKeyboard(focusAnchor) && trigger.enabledInHierarchy)
                 {
                     trigger.Focus();
                 }
@@ -168,7 +169,7 @@ namespace YLFramework.Editor.Resource
                 }
 
                 var focused = _confirmation.focusController?.focusedElement as VisualElement;
-                var shouldTransferFocus = ResourceWorkbenchInteraction.IsKeyboard(_confirmation) &&
+                var shouldTransferFocus = YLEditorInteraction.IsKeyboard(_confirmation) &&
                     focused != null && (focused == _confirmation || _confirmation.Contains(focused));
                 var heading = isUpdate ? _updateHeading : _fullHeading;
                 var focusAnchor = shouldTransferFocus ? heading : null;

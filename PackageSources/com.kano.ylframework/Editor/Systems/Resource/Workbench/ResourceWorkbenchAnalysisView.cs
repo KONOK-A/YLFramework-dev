@@ -4,6 +4,7 @@ using System.Linq;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 
 namespace YLFramework.Editor.Resource
@@ -91,7 +92,7 @@ namespace YLFramework.Editor.Resource
             var profileName = string.IsNullOrWhiteSpace(profile) ? "Profile 未记录" : profile;
             var context = LiteralLabel($"{source}{target} · {type} · {time} · {profileName}");
             context.name = "workbench-analysis-context";
-            ResourceWorkbenchInteraction.ShowClippedText(context, context);
+            YLEditorInteraction.ShowClippedText(context, context);
             _body.Add(Styled(context, "yl-muted", "yl-analysis-title"));
             if (!analysis.IsLinked)
             {

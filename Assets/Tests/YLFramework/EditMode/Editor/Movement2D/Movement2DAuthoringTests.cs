@@ -152,6 +152,7 @@ namespace YLFramework.Tests
             var moveable = gameObject.AddComponent<Moveable>();
             otherObject.AddComponent<Moveable>();
             var catcher = gameObject.AddComponent<PlatformCatcher2D>();
+            catcher.areas = new[] { new Area(), new Area { from = Vector3.left, to = Vector3.right } };
             var moveableEditor = UnityEditor.Editor.CreateEditor(moveable);
             var catcherEditor = UnityEditor.Editor.CreateEditor(catcher);
             var editing = typeof(MoveableInspector).Assembly.GetType(
@@ -178,6 +179,32 @@ namespace YLFramework.Tests
                 Assert.That(isEditing.Invoke(null, new object[] { catcherEditor }), Is.True);
                 Assert.That(catcherRow, Is.EqualTo(1));
 
+                // 撤销端点修改时 Unity 可能再次通知同一选区。只清行号，不应退出当前线段编辑。
+                Undo.IncrementCurrentGroup();
+                using (var data = new SerializedObject(catcher))
+                using (var from = data.FindProperty("areas.Array.data[1].from"))
+                {
+                    from.vector3Value = Vector3.up;
+                    Assert.That(data.ApplyModifiedProperties(), Is.True);
+                    Undo.FlushUndoRecordObjects();
+                }
+                Assert.That(catcher.areas[1].from, Is.EqualTo(Vector3.up));
+                Undo.PerformUndo();
+                yield return null;
+                Assert.That(catcher.areas[1].from, Is.EqualTo(Vector3.left));
+                Assert.That(Selection.activeGameObject, Is.SameAs(gameObject));
+                Assert.That(isEditing.Invoke(null, new object[] { catcherEditor }), Is.True);
+                Assert.That(index.GetValue(null), Is.EqualTo(-1));
+                Assert.That(catcherRow, Is.EqualTo(-1));
+
+                Selection.activeGameObject = otherObject;
+                yield return null;
+                Assert.That(isEditing.Invoke(null, new object[] { catcherEditor }), Is.False);
+
+                Selection.activeGameObject = gameObject;
+                yield return null;
+                begin.Invoke(null, new object[] { catcherEditor, draw, (Action<int>)(value => catcherRow = value), 1 });
+                Assert.That(catcherRow, Is.EqualTo(1));
                 Selection.objects = new Object[] { gameObject, otherObject };
                 yield return null;
                 Assert.That(Selection.count, Is.EqualTo(2));
@@ -191,10 +218,87 @@ namespace YLFramework.Tests
             finally
             {
                 Selection.objects = previousSelection;
+                Undo.ClearUndo(catcher);
                 Object.DestroyImmediate(moveableEditor);
                 Object.DestroyImmediate(catcherEditor);
                 Object.DestroyImmediate(gameObject);
                 Object.DestroyImmediate(otherObject);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SceneHandleCaptureEndsOnlyInItsOwnViewWhileItStillOwnsTheControl()
+        {
+            var editing = typeof(MoveableInspector).Assembly.GetType(
+                "YLFramework.Editor.Platform2D.MovementSceneEditing", true);
+            var track = editing.GetMethod("TrackHandleCapture", InternalStatic);
+            var end = editing.GetMethod("TryEndHandleCapture", InternalStatic);
+            var begin = editing.GetMethod("Begin", InternalStatic);
+            var previousSelection = Selection.objects;
+            var actor = new GameObject("Handle owner");
+            var editor = UnityEditor.Editor.CreateEditor(actor.AddComponent<Moveable>());
+
+            // 这里验证所有权判定，不写 IMGUI 的真实热控件。
+            const int View = 1;
+            const int OtherView = 2;
+            const int Handle = 11;
+            const int OtherTool = 12;
+            int selectedRow = -1;
+            void Track(int before, int after) => track.Invoke(null, new object[] { View, before, after });
+            bool ShouldRelease(int view, int control, bool focused = true) =>
+                (bool)end.Invoke(null, new object[] { view, control, focused });
+            void Begin()
+            {
+                Action<int> selectRow = row => selectedRow = row;
+                begin.Invoke(null, new object[] { editor, (Action)(() => { }), selectRow, 1 });
+                Assert.That(selectedRow, Is.EqualTo(1));
+            }
+
+            try
+            {
+                Selection.activeGameObject = actor;
+                yield return null;
+                Begin();
+                Track(OtherTool, OtherTool);
+                Assert.That(ShouldRelease(View, OtherTool, focused: false), Is.False);
+                Track(0, Handle);
+                Assert.That(ShouldRelease(View, Handle), Is.False);
+                Assert.That(ShouldRelease(OtherView, Handle, focused: false), Is.False);
+                Assert.That(ShouldRelease(View, Handle, focused: false), Is.True);
+                Assert.That(ShouldRelease(View, Handle, focused: false), Is.False);
+
+                Track(0, Handle);
+                Track(Handle, 0);
+                Assert.That(ShouldRelease(View, Handle, focused: false), Is.False);
+                Track(0, Handle);
+                Assert.That(ShouldRelease(View, OtherTool, focused: false), Is.False);
+                Assert.That(ShouldRelease(View, Handle, focused: false), Is.False);
+
+                Track(0, Handle);
+                Selection.activeGameObject = null;
+                yield return null;
+                Assert.That(selectedRow, Is.EqualTo(-1));
+                Assert.That(ShouldRelease(OtherView, Handle), Is.False);
+                Assert.That(ShouldRelease(View, Handle), Is.True);
+                Selection.activeGameObject = actor;
+                yield return null;
+                Begin();
+                Track(0, Handle);
+                Object.DestroyImmediate(editor);
+                Assert.That(ShouldRelease(View, Handle), Is.True);
+            }
+            finally
+            {
+                Selection.objects = previousSelection;
+                if (editor)
+                {
+                    Object.DestroyImmediate(editor);
+                }
+                Object.DestroyImmediate(actor);
+                if (end != null)
+                {
+                    ShouldRelease(View, 0);
+                }
             }
         }
 

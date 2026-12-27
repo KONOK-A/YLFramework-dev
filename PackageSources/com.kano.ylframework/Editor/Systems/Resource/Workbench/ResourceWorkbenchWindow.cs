@@ -230,7 +230,7 @@ namespace YLFramework.Editor.Resource
 
         private void OnDisable()
         {
-            ResourceWorkbenchInteraction.DismissToast(_shell);
+            YLEditorFeedback.DismissToast(_shell);
             ClearProblemFocus(forgetLocation: true);
             CancelPendingDeliveryBuild();
             AddressableAssetSettings.OnModificationGlobal -= OnModified;
@@ -264,7 +264,7 @@ namespace YLFramework.Editor.Resource
             var root = rootVisualElement;
             root.Clear();
             root.name = "yl-workbench";
-            ResourceWorkbenchInteraction.BindWindow(root);
+            YLEditorInteraction.BindWindow(root);
             ApplyTheme();
             var assembly = typeof(ResourceWorkbenchWindow).Assembly;
             var layout = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(FrameworkPackagePaths.AssetPath(assembly, LayoutDirectory + "ResourceWorkbench.uxml"));
@@ -299,17 +299,17 @@ namespace YLFramework.Editor.Resource
             _profileButton = _shell.Q<Button>("workbench-active-profile");
             _profileButton.enableRichText = false;
             _profileButton.displayTooltipWhenElided = false;
-            ResourceWorkbenchMenu.BindTrigger(_profileButton);
+            YLEditorMenu.BindTrigger(_profileButton);
             _profileButton.clicked += OpenProfileMenu;
             _context = _shell.Q<Label>("workbench-context");
             _context.enableRichText = false;
-            ResourceWorkbenchInteraction.ShowClippedText(_context, _context, tooltipIncludesFullText: true);
+            YLEditorInteraction.ShowClippedText(_context, _context, tooltipIncludesFullText: true);
             _shell.RegisterCallback<GeometryChangedEvent>(OnShellResize);
             _validate = _topbar.Q<Button>("workbench-validate");
             _validationDot = _topbar.Q("workbench-validation-dot");
             _validate.clicked += ValidateSettings;
             _validationStatus = _topbar.Q<Button>("workbench-validation-status");
-            ResourceWorkbenchInteraction.ShowClippedText(_validationStatus, _validationStatus);
+            YLEditorInteraction.ShowClippedText(_validationStatus, _validationStatus);
             _validationStatus.clicked += () =>
             {
                 if (_isResultOpen)
@@ -404,7 +404,7 @@ namespace YLFramework.Editor.Resource
 
         private void DisplayPage()
         {
-            ResourceWorkbenchInteraction.DismissToast(_shell);
+            YLEditorFeedback.DismissToast(_shell);
             _filterUpdate?.Pause();
             // 搜索框跨页复用，先将它移出即将释放的页面。重新进入编排页时再恢复对应设置的查询条件。
             _searchParking.Add(_searchWrapper);
@@ -607,8 +607,7 @@ namespace YLFramework.Editor.Resource
         private void ApplyTheme()
         {
             _isDarkTheme = EditorGUIUtility.isProSkin;
-            rootVisualElement.EnableInClassList("yl-dark", _isDarkTheme);
-            rootVisualElement.EnableInClassList("yl-light", !_isDarkTheme);
+            YLEditorTheme.SetDark(rootVisualElement, _isDarkTheme);
         }
 
         private void OpenOfficial(string menu)
@@ -642,41 +641,6 @@ namespace YLFramework.Editor.Resource
             card.Add(label);
             parent.Add(card);
             return card;
-        }
-
-        internal static void AddSectionHelp(VisualElement section, VisualElement heading, string name, string description)
-        {
-            int index = section.IndexOf(heading);
-            var header = new VisualElement();
-            header.AddToClassList("yl-help-heading");
-            heading.RemoveFromHierarchy();
-            heading.AddToClassList("yl-help-heading-content");
-            header.Add(heading);
-            section.Insert(index, header);
-
-            var note = new Label(description) { name = name + "-note", enableRichText = false };
-            note.AddToClassList("yl-inline-help");
-            note.style.display = DisplayStyle.None;
-            section.Insert(index + 1, note);
-
-            var button = new Button { name = name, text = "?", tooltip = "展开说明" };
-            button.AddToClassList("yl-help-button");
-            button.clicked += () =>
-            {
-                bool isOpening = note.style.display.value == DisplayStyle.None;
-                note.style.display = isOpening ? DisplayStyle.Flex : DisplayStyle.None;
-                button.EnableInClassList("yl-help-button-open", isOpening);
-                button.tooltip = isOpening ? "收起说明" : "展开说明";
-                if (isOpening && !ResourceWorkbenchInteraction.IsKeyboard(button))
-                {
-                    ResourceWorkbenchInteraction.Enter(note, "yl-help-enter");
-                }
-                else
-                {
-                    ResourceWorkbenchInteraction.CancelEnter(note, "yl-help-enter");
-                }
-            };
-            header.Add(button);
         }
 
         private static void AddCopy(VisualElement parent, string text)

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using YLFramework.Editor.Domain;
 using YLFramework.Skill;
 
@@ -18,6 +19,32 @@ namespace YLFramework.Editor.Skill
             DomainAssetOwnership.RenameEntry(data.parent, data, data.id.ToString(), SkillsConfigController.GetSkillConfigDataPath(data.parent));
             data.parent.ClearCache();
         }
-    }
 
+        // 独立树和窗口都可能在弹出菜单之后改选或重排。仅操作仍唯一登记的原对象。
+        internal static bool ContainsTargets(SkillsConfig root, SkillConfigData[] targets) =>
+            root && GameplayEntrySelection.ContainsTargets(root.skills, targets, data => data.id);
+
+        internal static bool ConfirmDelete(SkillsConfig root, SkillConfigData[] targets,
+            Func<string, string, string, string, bool> confirm, Func<bool> isCurrent = null)
+        {
+            if (!ContainsTargets(root, targets))
+            {
+                return false;
+            }
+
+            var titles = targets.Select(data => $"{data.skillName}（ID {data.id}）").ToArray();
+            if (!GameplayEntrySelection.ConfirmDelete(root, "技能", titles, confirm) ||
+                !(isCurrent?.Invoke() ?? true) || !ContainsTargets(root, targets))
+            {
+                return false;
+            }
+
+            string folder = SkillsConfigController.GetSkillConfigDataPath(root);
+            foreach (var data in targets)
+            {
+                DomainAssetOwnership.DeleteEntry(root, root.skills, data, folder);
+            }
+            return true;
+        }
+    }
 }

@@ -1,10 +1,14 @@
 using System;
+using System.Collections;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
+using UnityEditor.UIElements;
 using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.DataAssets;
 using Object = UnityEngine.Object;
 using YLFramework.Editor.DataAssets;
@@ -501,6 +505,461 @@ namespace YLFramework.Tests.DataAssets
             tree.RefreshKeepingSelection();
             Assert.That(tree.GetSelection(), Is.EqualTo(new[] { 1 }));
             Assert.That(selected, Is.SameAs(second));
+        }
+
+        [UnityTest]
+        public IEnumerator SortIndicatorTracksTheWholeTableAfterRenameFilterAndUndo()
+        {
+            var first = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            var second = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            first.configName = "A";
+            second.configName = "B";
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                window.SetCurrentConfigs(_root);
+                window.ShowUtility();
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ListView>("data-entries")?.itemsSource?.Count == 2);
+                var list = root.Q<ListView>("data-entries");
+                var byId = root.Q<Button>("data-sort-id");
+                var byName = root.Q<Button>("data-sort-name");
+                Sort(byId);
+                yield return WaitFor(() => byId.text == "ID ↑");
+                list.SetSelection(0);
+                yield return WaitFor(() => root.Q<IntegerField>("data-id")?.value == first.id);
+                root.Q<IntegerField>("data-id").value = 99;
+                yield return WaitFor(() => byId.text == "ID");
+                Assert.That(first.id, Is.EqualTo(99));
+                Assert.That(_root.configs, Is.EqualTo(new[] { first, second }));
+
+                // 单行筛选下仍按整表重新升序，撤销重排后不能留下过期箭头。
+                var search = root.Q<ToolbarSearchField>("data-search");
+                search.value = "A";
+                Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+                Sort(byId);
+                yield return WaitFor(() => byId.text == "ID ↑");
+                Assert.That(_root.configs, Is.EqualTo(new[] { second, first }));
+                Undo.PerformUndo();
+                yield return WaitFor(() => byId.text == "ID");
+                Assert.That(_root.configs, Is.EqualTo(new[] { first, second }));
+                search.value = "";
+                Sort(byName);
+                yield return WaitFor(() => byName.text == "名称 ↑");
+                ScriptableObjectConfigsController.RenameData(_root, first, first.id, "Z");
+                yield return WaitFor(() => byName.text == "名称");
+                Assert.That(_root.configs, Is.EqualTo(new[] { first, second }));
+            }
+            finally
+            {
+                window.SetCurrentConfigs(null);
+                window.Close();
+            }
+
+            static void Sort(Button button)
+            {
+                using var submit = NavigationSubmitEvent.GetPooled();
+                submit.target = button;
+                button.SendEvent(submit);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator WindowFiltersByRealSlotAndPreservesExternalReadOnlySelection()
+        {
+            var own = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            own.configName = "Owned";
+            own.description = "原始说明";
+            var borrowed = ScriptableObject.CreateInstance<ScriptableObjectData>();
+            borrowed.configName = "Borrowed";
+            borrowed.id = own.id;
+            AssetDatabase.CreateAsset(borrowed, _folder + "/Borrowed.asset");
+            _root.configs.AddRange(new[] { borrowed, null, borrowed });
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                window.SetCurrentConfigs(_root);
+                window.ShowUtility();
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ListView>("data-entries")?.itemsSource?.Count == 4);
+                var list = root.Q<ListView>("data-entries");
+                var search = root.Q<ToolbarSearchField>("data-search");
+                list.SetSelection(1);
+                yield return WaitFor(() => root.Q<TextField>("data-name")?.value == "Borrowed");
+                Assert.That(root.Q<TextField>("data-name").enabledInHierarchy, Is.False);
+                search.value = "Borrowed";
+                yield return WaitFor(() => list.itemsSource.Count == 2);
+                Assert.That(list.itemsSource.Cast<int>(), Is.EqualTo(new[] { 1, 3 }));
+                list.SetSelection(1);
+                search.value = string.Empty;
+                yield return WaitFor(() => list.selectedIndex == 3);
+                list.SetSelection(2);
+                yield return WaitFor(() => root.Q<Label>("data-prompt")?.text.Contains("第 3 行") == true);
+                list.SetSelection(0);
+                yield return WaitFor(() => root.Q<TextField>("data-name")?.value == "Owned");
+                Assert.That(root.Q<TextField>("data-name").enabledInHierarchy, Is.True);
+                var text = root.Q<TextField>("data-description");
+                string original = own.description;
+                using (var other = new SerializedObject(own))
+                {
+                    using var description = other.FindProperty(nameof(own.description));
+                    description.stringValue = "从另一个 Inspector 修改";
+                    Assert.That(other.ApplyModifiedProperties(), Is.True);
+                }
+                yield return WaitFor(() => text.value == own.description);
+                Assert.That(own.description, Is.EqualTo("从另一个 Inspector 修改"));
+                Undo.PerformUndo();
+                yield return WaitFor(() => text.value == original);
+                Assert.That(root.Q("data-description"), Is.SameAs(text));
+                Assert.That(own.description, Is.EqualTo(original));
+                _root.configs.Reverse();
+                EditorUtility.SetDirty(_root);
+                yield return WaitFor(() => list.selectedIndex == 3);
+                Assert.That(root.Q<TextField>("data-name").value, Is.EqualTo("Owned"));
+                Assert.That(borrowed.configName, Is.EqualTo("Borrowed"));
+                window.SetCurrentConfigs(null);
+                yield return WaitFor(() => root.Q<Button>("data-save")?.enabledInHierarchy == false);
+            }
+            finally
+            {
+                window.SetCurrentConfigs(null);
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RenamingFilteredDataKeepsOnlyTheEditedSlotSelected()
+        {
+            var hidden = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            var active = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            hidden.configName = "铁甲";
+            active.configName = "长剑";
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                window.SetCurrentConfigs(_root);
+                window.ShowUtility();
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ListView>("data-entries")?.itemsSource?.Count == 2);
+                var list = root.Q<ListView>("data-entries");
+                var search = root.Q<ToolbarSearchField>("data-search");
+                list.SetSelection(new[] { 0, 1 });
+                search.value = "长剑";
+                Assert.That(list.itemsSource, Is.EqualTo(new[] { 1 }));
+                search.value = "";
+                Assert.That(list.selectedIndices, Is.EqualTo(new[] { 0, 1 }));
+
+                search.value = "长剑";
+                var name = root.Q<TextField>("data-name");
+                Assert.That(name.isDelayed, Is.True);
+                name.value = "短剑";
+                yield return WaitFor(() => list.itemsSource.Count == 2);
+                Assert.That(search.value, Is.Empty);
+                Assert.That(list.selectedIndices, Is.EqualTo(new[] { 1 }));
+                Assert.That(root.Q<TextField>("data-name"), Is.SameAs(name));
+                Assert.That(active.configName, Is.EqualTo("短剑"));
+                Assert.That(hidden.configName, Is.EqualTo("铁甲"));
+            }
+            finally
+            {
+                window.SetCurrentConfigs(null);
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DelayedEditConflictStaysWithItsEntryUntilReviewed()
+        {
+            var entry = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            var other = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            entry.configName = "原名";
+            other.configName = "另一项";
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                window.SetCurrentConfigs(_root);
+                window.ShowUtility();
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ListView>("data-entries")?.itemsSource?.Count == 2);
+                var list = root.Q<ListView>("data-entries");
+                list.SetSelection(0);
+                yield return WaitFor(() => root.Q<TextField>("data-name")?.value == "原名");
+                var locate = root.Q<Button>("data-locate-entry");
+                yield return WaitFor(() => locate.worldBound.height > 0);
+                Assert.That(locate.worldBound.center.y, Is.EqualTo(root.Q<Label>("data-title").worldBound.center.y).Within(1f));
+                var identity = root.Q<Label>("data-identity");
+                Assert.That(identity.text, Is.EqualTo($"ID {entry.id}"));
+                Assert.That(identity.worldBound.xMax, Is.LessThanOrEqualTo(locate.worldBound.xMin + 1));
+                var input = root.Q<IntegerField>("data-id").Q(className: "unity-base-field__input");
+                Assert.That(input.worldBound.width, Is.InRange(80f, 121f));
+                entry.configName = "外部值";
+                EditorUtility.SetDirty(entry);
+                root.Q<TextField>("data-name").value = "过期输入";
+                yield return null;
+                yield return null;
+                var warning = root.Q<Label>("data-conflict");
+                Assert.That(warning, Is.Not.Null, "刷新后仍要说明为何保留了外部值。");
+                Assert.That(warning.text, Does.Contain("核对"));
+                Assert.That(warning.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(entry.configName, Is.EqualTo("外部值"));
+                root.Q<TextField>("data-name").value = "复核后的值";
+                Assert.That(entry.configName, Is.EqualTo("复核后的值"));
+                Assert.That(warning.text, Is.Empty);
+
+                entry.configName = "再次改名";
+                root.Q<TextField>("data-name").value = "再次过期";
+                Assert.That(warning.text, Is.Not.Empty);
+                list.SetSelection(1);
+                yield return WaitFor(() => root.Q<TextField>("data-name")?.value == "另一项");
+                Assert.That(string.IsNullOrEmpty(root.Q<Label>("data-conflict")?.text), Is.True);
+                Assert.That(root.Q<Label>("workbench-copy-feedback")?.text ?? "", Does.Not.Contain("其他位置已修改"));
+                Assert.That(entry.configName, Is.EqualTo("再次改名"));
+            }
+            finally
+            {
+                window.SetCurrentConfigs(null);
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DelayedConflictsTrackOnlyDivergingFieldsAndClearWhenValuesConverge()
+        {
+            var entry = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            entry.configName = "原名";
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                window.SetCurrentConfigs(_root);
+                window.ShowUtility();
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ListView>("data-entries")?.itemsSource?.Count == 1);
+                root.Q<ListView>("data-entries").SetSelection(0);
+                yield return WaitFor(() => root.Q<TextField>("data-name")?.value == "原名");
+                var name = root.Q<TextField>("data-name");
+                var id = root.Q<IntegerField>("data-id");
+                var warning = root.Q<Label>("data-conflict");
+
+                entry.configName = "双方相同";
+                entry.id = 701;
+                EditorUtility.SetDirty(entry);
+                int version = EditorUtility.GetDirtyCount(entry);
+                name.value = "双方相同";
+                Assert.That(warning.text, Is.Empty);
+                entry.id = 702;
+                id.value = 702;
+                Assert.That(warning.text, Is.Empty);
+                Assert.That(EditorUtility.GetDirtyCount(entry), Is.EqualTo(version));
+
+                entry.configName = "外部名称";
+                name.value = "本地名称";
+                Assert.That(warning.text, Does.Contain("名称"));
+                id.value = 703;
+                Assert.That(entry.id, Is.EqualTo(703));
+                Assert.That(entry.configName, Is.EqualTo("外部名称"));
+                Assert.That(warning.text, Does.Contain("名称"));
+                entry.id = 704;
+                id.value = 705;
+                Assert.That(warning.text, Does.Contain("名称").And.Contain("ID"));
+                Assert.That(entry.id, Is.EqualTo(704));
+                name.value = "核对后名称";
+                Assert.That(warning.text, Does.Contain("ID").And.Not.Contain("名称"));
+
+                entry.id = 705;
+                EditorUtility.SetDirty(entry);
+                yield return WaitFor(() => id.value == 705);
+                Assert.That(warning.text, Is.Empty);
+                Assert.That(entry.configName, Is.EqualTo("核对后名称"));
+            }
+            finally
+            {
+                window.SetCurrentConfigs(null);
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DelayedRenameRechecksTheDisplayedValueBeforeOverwritingExternalChanges()
+        {
+            var entry = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            entry.configName = "原名";
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                window.SetCurrentConfigs(_root);
+                window.ShowUtility();
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ListView>("data-entries")?.itemsSource?.Count == 1);
+                root.Q<ListView>("data-entries").SetSelection(0);
+                yield return WaitFor(() => root.Q<TextField>("data-name")?.value == "原名");
+                var name = root.Q<TextField>("data-name");
+                var id = root.Q<IntegerField>("data-id");
+                string path = AssetDatabase.GetAssetPath(entry);
+                entry.configName = "外部修改";
+                entry.id = 701;
+                EditorUtility.SetDirty(entry);
+                id.value = 702;
+                Assert.That(entry.id, Is.EqualTo(701));
+                Assert.That(id.value, Is.EqualTo(701));
+                Assert.That(AssetDatabase.GetAssetPath(entry), Is.EqualTo(path));
+
+                entry.configName = "另一处修改";
+                name.value = "失焦时提交";
+                Assert.That(entry.configName, Is.EqualTo("另一处修改"));
+                Assert.That(name.value, Is.EqualTo(entry.configName));
+                name.value = "复核后新名";
+                Assert.That(entry.configName, Is.EqualTo("复核后新名"));
+                Assert.That(entry.id, Is.EqualTo(701));
+            }
+            finally
+            {
+                window.SetCurrentConfigs(null);
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SavingFromTheWindowCommitsTheClickedRootBeforeDeferredTableSwitch()
+        {
+            var own = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            var other = ScriptableObject.CreateInstance<ScriptableObjectConfigs>();
+            AssetDatabase.CreateAsset(other, _folder + "/Second.asset");
+            var firstPath = global::YLFramework.Testing.PackageTestPaths.Physical(AssetDatabase.GetAssetPath(own));
+            var secondPath = global::YLFramework.Testing.PackageTestPaths.Physical(AssetDatabase.GetAssetPath(other));
+            var beforeFirst = File.ReadAllBytes(firstPath);
+            var beforeSecond = File.ReadAllBytes(secondPath);
+            other.displayName = "Not saved";
+            EditorUtility.SetDirty(other);
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                window.SetCurrentConfigs(_root);
+                window.ShowUtility();
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ListView>("data-entries")?.itemsSource?.Count == 1);
+                root.Q<ListView>("data-entries").SetSelection(0);
+                yield return WaitFor(() => root.Q<TextField>("data-name") != null);
+                root.Q<TextField>("data-name").value = "ChangedInWindow";
+                yield return WaitFor(() => root.Q<Button>("data-save").enabledInHierarchy);
+                Assert.That(own.configName, Is.EqualTo("ChangedInWindow"));
+                using (var submit = NavigationSubmitEvent.GetPooled())
+                {
+                    var save = root.Q<Button>("data-save");
+                    submit.target = save;
+                    save.SendEvent(submit);
+                }
+
+                window.SetCurrentConfigs(other);
+                yield return WaitFor(() => !EditorUtility.IsDirty(own) &&
+                    root.Q<ListView>("data-entries").itemsSource.Count == 0);
+                Assert.That(File.ReadAllBytes(firstPath), Is.Not.EqualTo(beforeFirst));
+                Assert.That(File.ReadAllBytes(secondPath), Is.EqualTo(beforeSecond));
+                Assert.That(EditorUtility.IsDirty(other), Is.True);
+                window.SetCurrentConfigs(null);
+                yield return WaitFor(() => !root.Q<Button>("data-save").enabledInHierarchy);
+            }
+            finally
+            {
+                window.SetCurrentConfigs(null);
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator FilteredWindowMenuRejectsStaleRowsAndUnlinksOnlyVisibleSlotsInOneUndo()
+        {
+            var a = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            var b = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            a.configName = "Match";
+            b.configName = "Hidden";
+            _root.configs.Add(a);
+            var path = AssetDatabase.GetAssetPath(a);
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                window.SetCurrentConfigs(_root);
+                window.ShowUtility();
+                window.position = new Rect(100, 100, 800, 480);
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ListView>("data-entries")?.itemsSource?.Count == 3);
+                var list = root.Q<ListView>("data-entries");
+                var search = root.Q<ToolbarSearchField>("data-search");
+                list.SetSelection(new[] { 0, 1, 2 });
+                var create = root.Q<Button>("data-create");
+                yield return WaitFor(() => create.worldBound.height > 0 && list.worldBound.height > 0);
+                Assert.That(create.worldBound.center.y, Is.EqualTo(search.worldBound.center.y).Within(1f));
+                float listTop = list.worldBound.yMin;
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    search.value = "Match";
+                    yield return WaitFor(() => list.selectedIndices.Count() == 2 &&
+                        list.GetRootElementForIndex(0)?.worldBound.height > 0);
+                    Assert.That(root.Q<Label>("data-count").text, Does.Contain("整表排序"));
+                    Assert.That(list.worldBound.yMin, Is.EqualTo(listTop).Within(1f));
+                    SendClick(list.GetRootElementForIndex(0).Q<Label>("data-row-name"), button: 1);
+                    var panel = root.panel.visualTree;
+                    yield return WaitFor(() => panel.Q("workbench-menu")?.worldBound.height > 0);
+                    var menu = panel.Q("workbench-menu");
+                    var unlink = menu.Query(className: "yl-workbench-menu-row").ToList().Single(item =>
+                        item.Q<Label>(className: "yl-workbench-menu-caption").text == "解除引用（可撤销）");
+                    if (attempt == 0)
+                    {
+                        search.value = "";
+                    }
+                    SendClick(unlink, button: 0);
+                    // 菜单关闭后，命令才在列表的下一轮调度执行。等同一队列经过本次点击再切换筛选。
+                    bool dispatched = false;
+                    list.schedule.Execute(() => dispatched = true);
+                    yield return WaitFor(() => menu.panel == null && dispatched);
+                    if (attempt == 0)
+                    {
+                        Assert.That(_root.configs, Is.EqualTo(new[] { a, b, a }), "过期菜单不得更改条目。");
+                    }
+                }
+
+                yield return WaitFor(() => _root.configs.Count == 1 && list.itemsSource.Count == 0);
+                Assert.That(_root.configs, Is.EqualTo(new[] { b }));
+                Assert.That(AssetDatabase.LoadAssetAtPath<ScriptableObjectData>(path), Is.SameAs(a));
+                Undo.PerformUndo();
+                yield return WaitFor(() => _root.configs.Count == 3 && list.itemsSource.Count == 2);
+                Assert.That(_root.configs, Is.EqualTo(new[] { a, b, a }), "一次撤销必须按原顺序复原两个引用。");
+            }
+            finally
+            {
+                window.SetCurrentConfigs(null);
+                window.Close();
+            }
+        }
+
+        private static void SendClick(VisualElement element, int button)
+        {
+            var point = element.worldBound.center;
+            using var down = PointerDownEvent.GetPooled(new Event
+            {
+                type = EventType.MouseDown,
+                mousePosition = point,
+                button = button
+            });
+            down.target = element;
+            element.SendEvent(down);
+            using var up = PointerUpEvent.GetPooled(new Event
+            {
+                type = EventType.MouseUp,
+                mousePosition = point,
+                button = button
+            });
+            up.target = element;
+            element.SendEvent(up);
+        }
+
+        private static IEnumerator WaitFor(Func<bool> ready, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+        {
+            double deadline = EditorApplication.timeSinceStartup + 5;
+            while (!ready() && EditorApplication.timeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+            Assert.That(ready(), Is.True, $"第 {line} 行等待通用配置窗口刷新超时。");
         }
 
         [Test]

@@ -1,12 +1,16 @@
 #if UNITY_EDITOR && YL_DOMAIN_EXCEL_PACKAGE
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Buff;
 using YLFramework.Editor.Domain;
 using YLFramework.Mission;
@@ -46,6 +50,50 @@ namespace YLFramework.Domain.Excel.Tests
                 AssetDatabase.DeleteAsset(_folder);
             if (File.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(_path)))
                 File.Delete(global::YLFramework.Testing.PackageTestPaths.Physical(_path));
+        }
+
+        // 只替换原生路径与确认框，保留交互导出所用的目标捕获和领域分派。
+        internal static void ExportFromMenu(ScriptableObject root, string path, bool parameters, Func<string, bool> confirm)
+        {
+            var method = typeof(DomainExcelCommands).GetMethod("ExportWorkbook", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.That(method, Is.Not.Null);
+            var export = (Action<ScriptableObject, string, bool, Func<string, bool>>)method.CreateDelegate(
+                typeof(Action<ScriptableObject, string, bool, Func<string, bool>>));
+            export(root, path, parameters, confirm);
+        }
+
+        [TestCase(typeof(SkillsConfig), false)]
+        [TestCase(typeof(BuffsConfig), false)]
+        [TestCase(typeof(MissionsConfig), false)]
+        [TestCase(typeof(MissionsConfig), true)]
+        public void MenuExportRejectsWorkbookChangesDuringConfirmation(Type type, bool parameters)
+        {
+            var root = ScriptableObject.CreateInstance(type);
+            try
+            {
+                ExportFromMenu(root, "", parameters, _ => throw new InvalidOperationException());
+                Assert.That(File.Exists(_path), Is.False);
+                ExportFromMenu(root, _path, parameters, _ => throw new InvalidOperationException());
+                var original = File.ReadAllBytes(_path);
+                Assert.That(original.Length, Is.Positive);
+                ExportFromMenu(root, _path, parameters, _ => false);
+                CollectionAssert.AreEqual(original, File.ReadAllBytes(_path));
+                var error = Assert.Throws<InvalidOperationException>(() => ExportFromMenu(root, _path, parameters, message =>
+                {
+                    Assert.That(message, Does.Contain("工作表").And.Contain("格式").And.Contain(Path.GetFullPath(_path)));
+                    Assert.That(message.Contains(".params.xlsx"), Is.EqualTo(parameters));
+                    File.WriteAllText(_path, "external");
+                    return true;
+                }));
+                Assert.That(error.Message, Does.Contain("重新选择导出路径"));
+                Assert.That(File.ReadAllText(_path), Is.EqualTo("external"));
+                Assert.That(Directory.GetFiles(Path.GetDirectoryName(_path),
+                    "." + Path.GetFileNameWithoutExtension(_path) + ".*.tmp.xlsx"), Is.Empty);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
         }
 
         [TestCase("skills")]
@@ -328,8 +376,8 @@ namespace YLFramework.Domain.Excel.Tests
             }
         }
 
-        [Test]
-        public void EntriesWindowOwnsAndCancelsTheSelectedRootPlan()
+        [UnityTest]
+        public IEnumerator EntriesWindowOwnsAndCancelsTheSelectedRootPlan()
         {
             var root = ScriptableObject.CreateInstance<SkillsConfig>();
             AssetDatabase.CreateAsset(root, _folder + "/window.asset");
@@ -337,6 +385,7 @@ namespace YLFramework.Domain.Excel.Tests
             try
             {
                 row.id = 11;
+                row.skillName = "霜冻新星";
                 row.skillClassFullName = typeof(SkillForExcel).FullName;
                 ExcelAuthoring.ScriptableObjectToExcel(new[] { row }, _path, "skills");
                 var window = DomainExcelCommands.ShowEntriesPreview(root, _path);
@@ -344,6 +393,17 @@ namespace YLFramework.Domain.Excel.Tests
                 try
                 {
                     Assert.That(plan.CanCommit, Is.True, string.Join("\n", plan.Errors));
+                    var controls = window.rootVisualElement;
+                    for (int i = 0; i < 60 && controls.Q("preview-search") == null; i++)
+                    {
+                        yield return null;
+                    }
+                    var search = controls.Q<ToolbarSearchField>("preview-search");
+                    Assert.That(search, Is.Not.Null);
+                    search.value = "不存在的技能";
+                    Assert.That(controls.Q<ListView>("preview-list").itemsSource, Is.Empty);
+                    search.value = "新星";
+                    Assert.That(controls.Q<Label>("preview-heading").text, Does.EndWith("11"));
                 }
                 finally
                 {

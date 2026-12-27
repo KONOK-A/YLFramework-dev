@@ -19,6 +19,7 @@ using UnityEngine.UIElements;
 using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using YLFramework.Resource;
+using YLFramework.Testing.Editor;
 using Object = UnityEngine.Object;
 using static YLFramework.Tests.Resource.ResourceWorkbenchDeliveryTests;
 
@@ -311,6 +312,10 @@ namespace YLFramework.Tests.Resource
                 Submit(windowRoot.Q<Button>("workbench-validate"));
                 var result = windowRoot.Q("workbench-problems");
                 yield return WaitFor(() => HasFocusWithin(result));
+                Assert.That(ColorUtility.TryParseHtmlString(
+                    windowRoot.ClassListContains("yl-dark") ? "#7FD6AD" : "#166B32", out var success), Is.True);
+                yield return WaitFor(() => stateDot.resolvedStyle.backgroundColor == success,
+                    () => $"校验通过的状态点颜色为 {stateDot.resolvedStyle.backgroundColor}，预期 {success}。");
                 CheckAndDismissValidationBar(windowRoot, "yl-status-success", "配置检查通过", false);
                 Assert.That(validationStatus.text, Is.EqualTo("配置通过"));
                 Assert.That(ReadTooltip(validationStatus), Is.EqualTo("查看上次检查结果"));
@@ -719,7 +724,8 @@ namespace YLFramework.Tests.Resource
                 owner.DisableCatalogUpdateOnStartup = true;
                 var group = owner.DefaultGroup;
                 var folderGuid = AssetDatabase.CreateFolder(root, "Icons");
-                group.Settings.CreateOrMoveEntry(folderGuid, group).SetAddress("ui/icons");
+                var folderAddress = "ui/icons/" + new string('a', 150);
+                group.Settings.CreateOrMoveEntry(folderGuid, group).SetAddress(folderAddress);
                 var childPath = root + "/Icons/child.txt";
                 var freePath = root + "/unregistered.txt";
                 File.WriteAllText(childPath, "child");
@@ -756,10 +762,15 @@ namespace YLFramework.Tests.Resource
                 Assert.That(folderIndex, Is.GreaterThanOrEqualTo(0));
                 Button FolderToggle() => table.GetRootElementForIndex(folderIndex)?.Q<Button>("workbench-folder-toggle");
                 yield return WaitFor(() => FolderToggle()?.worldBound.width > 0);
+                var caption = FolderToggle().parent.Q<Label>();
+                Assert.That(caption.text, Is.EqualTo(folderAddress));
+                Assert.That(ReadTooltip(caption), Does.Contain(folderAddress).And.Contain(root + "/Icons"));
+                Assert.That(ReadTooltip(FolderToggle()), Is.EqualTo("展开继承条目"));
                 SendPointerClick(FolderToggle(), 0);
                 yield return WaitFor(() => table.itemsSource.Cast<ResourceWorkbenchQuery.Row>()
                     .Any(row => row.AssetGuid == childGuid && row.IsInherited));
                 yield return WaitFor(() => FolderToggle()?.worldBound.width > 0);
+                Assert.That(ReadTooltip(FolderToggle()), Is.EqualTo("折叠继承条目"));
                 SendPointerClick(FolderToggle(), 0);
                 yield return WaitFor(() => table.itemsSource.Cast<ResourceWorkbenchQuery.Row>()
                     .All(row => row.AssetGuid != childGuid));
@@ -1316,8 +1327,8 @@ namespace YLFramework.Tests.Resource
                 var dialog = view.Q("workbench-group-lifecycle");
                 Assert.That(dialog.ClassListContains("yl-entry-edit-dialog"), Is.True);
                 var nameField = dialog.Q<TextField>("workbench-group-name");
-                var pathField = dialog.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>("workbench-group-initial-path");
-                var packingField = dialog.Q<ResourceWorkbenchMenu.SelectField<BundledAssetGroupSchema.BundlePackingMode>>("workbench-group-initial-packing");
+                var pathField = dialog.Q<YLEditorMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>("workbench-group-initial-path");
+                var packingField = dialog.Q<YLEditorMenu.SelectField<BundledAssetGroupSchema.BundlePackingMode>>("workbench-group-initial-packing");
                 yield return WaitFor(() => packingField.layout.height > 0);
                 var nameBox = nameField.Q(className: "unity-base-field__input");
                 var templateBox = pathField.Q(className: "yl-select-box");
@@ -1521,11 +1532,11 @@ namespace YLFramework.Tests.Resource
                 yield return WaitFor(() => search.value == "" && view.Q<Button>("workbench-empty-add-assets") != null);
                 add = view.Q<Button>("workbench-empty-add-assets");
                 Submit(add);
-                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group").value, Is.EqualTo(original.Name));
+                Assert.That(view.Q<YLEditorMenu.SelectField<string>>("workbench-edit-target-group").value, Is.EqualTo(original.Name));
                 Submit(view.Q<Button>("workbench-cancel-edit"));
                 Submit(view.Q<Button>("workbench-group-" + other.Guid));
                 Submit(view.Q<Button>("workbench-add-assets"));
-                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group").value, Is.EqualTo(other.Name));
+                Assert.That(view.Q<YLEditorMenu.SelectField<string>>("workbench-edit-target-group").value, Is.EqualTo(other.Name));
                 Submit(view.Q<Button>("workbench-cancel-edit"));
                 Submit(view.Q<Button>("workbench-group-all"));
 
@@ -1537,7 +1548,7 @@ namespace YLFramework.Tests.Resource
                 serialized.ApplyModifiedPropertiesWithoutUndo();
                 Assert.That(ResourceGroupLifecycleEdits.GetDefault(settings).IsFallback, Is.True);
                 Submit(view.Q<Button>("workbench-add-assets"));
-                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group").Index, Is.Zero);
+                Assert.That(view.Q<YLEditorMenu.SelectField<string>>("workbench-edit-target-group").Index, Is.Zero);
                 Submit(view.Q<Button>("workbench-cancel-edit"));
                 serialized.Update();
                 Assert.That(savedDefault.stringValue, Is.EqualTo(missingGroupGuid));
@@ -1548,7 +1559,7 @@ namespace YLFramework.Tests.Resource
                 serializedGroup.FindProperty("m_ReadOnly").boolValue = true;
                 serializedGroup.ApplyModifiedPropertiesWithoutUndo();
                 Submit(view.Q<Button>("workbench-add-assets"));
-                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group").Index, Is.Zero);
+                Assert.That(view.Q<YLEditorMenu.SelectField<string>>("workbench-edit-target-group").Index, Is.Zero);
                 Submit(view.Q<Button>("workbench-cancel-edit"));
                 serialized.Update();
                 Assert.That(savedDefault.stringValue, Is.EqualTo(original.Guid));
@@ -1782,7 +1793,7 @@ namespace YLFramework.Tests.Resource
                 DragAndDrop.paths = Array.Empty<string>();
                 Submit(view.Q<Button>("workbench-group-all"));
                 DropAssets(zone);
-                var picker = view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group");
+                var picker = view.Q<YLEditorMenu.SelectField<string>>("workbench-edit-target-group");
                 Assert.That(picker.value, Is.EqualTo(settings.DefaultGroup.Name));
                 Submit(view.Q<Button>("workbench-cancel-edit"));
                 Submit(view.Q<Button>("workbench-group-" + group.Guid));
@@ -1790,7 +1801,7 @@ namespace YLFramework.Tests.Resource
                 DragAndDrop.objectReferences = paths.Select(path => AssetDatabase.LoadMainAssetAtPath(path)).ToArray();
                 DragAndDrop.paths = Array.Empty<string>();
                 DropAssets(view.Q("workbench-entry-empty"));
-                picker = view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group");
+                picker = view.Q<YLEditorMenu.SelectField<string>>("workbench-edit-target-group");
                 Assert.That(picker.value, Is.EqualTo(group.Name));
                 yield return WaitFor(() => view.Q<Button>("workbench-apply-edit").enabledInHierarchy &&
                     HasFocusWithin(view.Q("workbench-edit-preview")));
@@ -1809,7 +1820,7 @@ namespace YLFramework.Tests.Resource
                 SendKey(tableFocus, KeyCode.F2);
                 var batch = view.Q("workbench-edit-preview");
                 Assert.That(added.style.display.value, Is.EqualTo(DisplayStyle.None), "上一批完成信息不能挤占下一弹窗。");
-                var editMode = batch.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-address-mode");
+                var editMode = batch.Q<YLEditorMenu.SelectField<string>>("workbench-edit-address-mode");
                 var addressList = batch.Q<ListView>("workbench-edit-address-list");
                 yield return WaitFor(() => addressList.Query<TextField>().ToList().Count(field => field.userData is string) == 2);
                 var batchFields = addressList.Query<TextField>().ToList().Where(field => field.userData is string).ToArray();
@@ -1855,7 +1866,7 @@ namespace YLFramework.Tests.Resource
                 SendKey(tableFocus, KeyCode.F2);
                 var singleDialog = view.Q("workbench-edit-preview");
                 Assert.That(singleDialog, Is.Not.Null);
-                Assert.That(singleDialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-address-mode").Choices,
+                Assert.That(singleDialog.Q<YLEditorMenu.SelectField<string>>("workbench-edit-address-mode").Choices,
                     Is.EqualTo(new[] { "逐项编辑", "添加前缀", "替换文字", "简化为文件名" }));
                 Submit(singleDialog.Q<Button>("workbench-cancel-edit"));
                 var address = view.Q<TextField>("workbench-inline-address");
@@ -2005,20 +2016,17 @@ namespace YLFramework.Tests.Resource
                 labelInput = view.Q<TextField>("workbench-inline-new-label");
                 var feedback = view.Q<HelpBox>("workbench-feedback");
                 const string Lines = "第一行\r\n第二行";
-                var beforePaste = EditorGUIUtility.systemCopyBuffer;
-                try
+                using (var clipboard = new TestClipboard())
                 {
-                    EditorGUIUtility.systemCopyBuffer = Lines;
-                    yield return AssertClipboardText(Lines);
+                    clipboard.Write(() => EditorGUIUtility.systemCopyBuffer = Lines);
+                    yield return AssertClipboardText(clipboard, Lines);
+                    clipboard.RequireCurrent();
                     window.SendEvent(new Event { type = EventType.ExecuteCommand, commandName = "Paste" });
                     yield return WaitFor(() => feedback.text.Contains("一次只能粘贴一个标签名"));
-                    Assert.That(labelInput.value, Is.EqualTo("当前输入"));
+                    Assert.That(labelInput.value == "当前输入", Is.True);
+                    clipboard.RequireCurrent();
                     SendWindowKey(window, KeyCode.V, 'v', EventModifiers.Control);
-                    Assert.That(labelInput.value, Is.EqualTo("当前输入"));
-                }
-                finally
-                {
-                    RestoreClipboard(beforePaste, Lines);
+                    Assert.That(labelInput.value == "当前输入", Is.True);
                 }
                 labelInput.value = ExistingTag;
                 SendKey(labelInput, KeyCode.Return);
@@ -2180,8 +2188,10 @@ namespace YLFramework.Tests.Resource
                 }
                 var expectedAddresses = entries.selectedItems.Cast<ResourceWorkbenchQuery.Row>().Select(row => row.Address);
                 string expectedClipboard = string.Join("\n", expectedAddresses);
-                yield return AssertClipboardCopy(expectedClipboard, () => SendPointerClick(copyMenu, button: 0),
-                    initial: "menu-copy-sentinel");
+                var authoring = (ResourceWorkbenchAuthoringView)typeof(ResourceWorkbenchWindow)
+                    .GetField("_authoring", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                yield return AssertMenuCopy(view, expectedClipboard, "已复制地址", writer => authoring.WriteClipboard = writer,
+                    () => SendPointerClick(copyMenu, button: 0));
                 yield return WaitFor(() => FindWorkbenchMenu(view) == null);
                 Assert.That(copyFeedback.text, Is.EqualTo("已复制地址"));
 
@@ -2207,7 +2217,7 @@ namespace YLFramework.Tests.Resource
                     yield return WaitFor(() => view.Q("workbench-edit-preview") != null);
                     var simplifyDialog = view.Q("workbench-edit-preview");
                     Assert.That(simplifyDialog.Q<Label>(className: "yl-entry-edit-title").text, Is.EqualTo("简化资源地址"));
-                    Assert.That(simplifyDialog.Q<ResourceWorkbenchMenu.SelectField<string>>(), Is.Null);
+                    Assert.That(simplifyDialog.Q<YLEditorMenu.SelectField<string>>(), Is.Null);
                     Assert.That(simplifyDialog.Q("workbench-edit-address-list"), Is.Null);
                     var keepExtension = simplifyDialog.Q<Toggle>("workbench-keep-extension");
                     Assert.That(keepExtension.label, Is.Empty);
@@ -2339,7 +2349,7 @@ namespace YLFramework.Tests.Resource
 
                 Submit(view.Q<Button>("workbench-group-" + excluded.Guid));
                 DropAssets(zone);
-                picker = view.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group");
+                picker = view.Q<YLEditorMenu.SelectField<string>>("workbench-edit-target-group");
                 Assert.That(picker.value, Is.EqualTo(excluded.Name));
                 Submit(view.Q<Button>("workbench-cancel-edit"));
 
@@ -3267,7 +3277,7 @@ namespace YLFramework.Tests.Resource
                 Submit(move);
                 var moveDialog = root.Q("workbench-edit-preview");
                 var moveBody = moveDialog.Q<ScrollView>("workbench-edit-scroll");
-                var target = moveBody.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group");
+                var target = moveBody.Q<YLEditorMenu.SelectField<string>>("workbench-edit-target-group");
                 var cancel = moveDialog.Q<Button>("workbench-cancel-edit");
                 yield return WaitFor(() => HasFocusWithin(moveDialog) && target.layout.height > 0);
                 cancel.Focus();

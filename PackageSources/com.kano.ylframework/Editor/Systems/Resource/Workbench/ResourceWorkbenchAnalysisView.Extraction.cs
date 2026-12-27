@@ -4,9 +4,9 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 using Group = UnityEditor.AddressableAssets.Settings.AddressableAssetGroup;
-using Selector = YLFramework.Editor.Resource.ResourceWorkbenchMenu.SelectField<string>;
 
 namespace YLFramework.Editor.Resource
 {
@@ -66,10 +66,9 @@ namespace YLFramework.Editor.Resource
             var captions = ResourceWorkbenchMenu.GroupChoices(choices.Select(ResourceAddressablesAuthoring.ReadGroupIdentity),
                 Placeholder);
             var preferred = PreferredTarget();
-            var destination = new Selector("目标分组", captions, captions[choices.IndexOf(preferred) + 1], value => value)
-            {
-                name = "workbench-extraction-target"
-            };
+            var destination = ResourceWorkbenchMenu.CreateGroupField("目标分组", captions,
+                captions[choices.IndexOf(preferred) + 1]);
+            destination.name = "workbench-extraction-target";
             var row = Styled(new VisualElement(), "yl-form-row");
             row.Add(Styled(destination, "yl-form-field", "yl-modal-initial-focus"));
             var create = Button("新建…", "yl-secondary", null);
@@ -199,7 +198,7 @@ namespace YLFramework.Editor.Resource
                 if (list != null)
                 {
                     list.SetSelection(next);
-                    ResourceWorkbenchInteraction.RevealSelectedItem(list);
+                    YLEditorInteraction.RevealSelectedItem(list);
                 }
                 address.Focus();
                 // 先让提示进入视口。长错误允许向下滚动读完，不能把出错行或输入框挤出视口。
@@ -480,7 +479,7 @@ namespace YLFramework.Editor.Resource
                 itemsSource = items.ToArray()
             }, "yl-readonly-preview", "yl-form-next");
             list.AddToClassList("yl-modal-selection-list");
-            ResourceWorkbenchInteraction.BindCollection(list);
+            YLEditorInteraction.BindCollection(list);
             list.style.height = Math.Min(172, 42 * items.Count + 4);
             list.style.flexShrink = 0;
             list.SetSelectionWithoutNotify(new[] { 0 });
