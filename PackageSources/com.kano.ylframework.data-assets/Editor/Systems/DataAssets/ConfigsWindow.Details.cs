@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -16,6 +17,7 @@ namespace YLFramework.Editor.DataAssets
         private bool _canEditSelection;
         private UnityEditor.Editor _dataEditor;
         private SerializedObject _entryFields;
+        private readonly List<SerializedProperty> _entryDrawers = new();
         private Label _heading;
         private Label _identity;
         private Label _conflict;
@@ -42,7 +44,7 @@ namespace YLFramework.Editor.DataAssets
 
             int slot = visible.Count == 1 ? visible[0] : -1;
             var entry = slot < 0 ? null : current.configs[slot];
-            bool editable = _canEditRoot && Controller.IsOwned(current, entry);
+            bool editable = Controller.CanEditEntry(current, entry);
             if (!entry)
             {
                 ReleaseDetails();
@@ -94,6 +96,7 @@ namespace YLFramework.Editor.DataAssets
             _rejectedId = null;
             _idField = null;
             _preview = null;
+            ReleaseDrawers(_entryDrawers);
             _entryFields?.Dispose();
             _entryFields = null;
             if (_dataEditor)
@@ -130,7 +133,8 @@ namespace YLFramework.Editor.DataAssets
             }
             else
             {
-                string reason = _canEditRoot ? "外部引用 · 只读。可定位原资产，或在列表中解除引用。" : "当前配表只读。";
+                string reason = !_canEditRoot ? "当前配表只读。" :
+                    Controller.IsOwned(current, entry) ? "当前条目只读。" : "外部引用 · 只读。可定位原资产，或在列表中解除引用。";
                 _details.Add(new HelpBox(reason, HelpBoxMessageType.Info));
             }
 
@@ -140,8 +144,9 @@ namespace YLFramework.Editor.DataAssets
             basic.Add(fields);
             _nameField = new TextField("名称") { name = "data-name", isDelayed = true };
             _idField = new IntegerField("ID") { name = "data-id", isDelayed = true };
-            fields.Add(_nameField);
-            fields.Add(_idField);
+            _idField.AddToClassList("yl-form-number");
+            AddDataField(fields, _nameField);
+            AddDataField(fields, _idField);
             _conflict = YLEditorForm.AddIssue(fields, "data-conflict", warning: true);
             YLEditorForm.SetIssue(_conflict, null);
             _nameField.RegisterValueChangedCallback(evt =>
@@ -168,7 +173,7 @@ namespace YLFramework.Editor.DataAssets
             _nameField.SetEnabled(_canEditSelection);
             _idField.SetEnabled(_canEditSelection);
 
-            var custom = new Foldout { text = "自定义字段", value = true };
+            var custom = new Foldout { text = "自定义属性", value = true };
             using var property = _entryFields.GetIterator();
             bool enter = true;
             while (property.NextVisible(enter))
@@ -178,14 +183,7 @@ namespace YLFramework.Editor.DataAssets
                 {
                     continue;
                 }
-                if (_canEditSelection)
-                {
-                    custom.Add(new PropertyField(property.Copy()));
-                }
-                else
-                {
-                    AddReadOnlyField(custom, property);
-                }
+                AddCustomProperty(custom, property, _canEditSelection);
             }
             if (custom.childCount > 0)
             {
@@ -217,7 +215,70 @@ namespace YLFramework.Editor.DataAssets
             {
                 text.isReadOnly = true;
             }
-            parent.Add(text);
+            if (multiline)
+            {
+                parent.Add(text);
+            }
+            else
+            {
+                AddDataField(parent, text);
+            }
+        }
+
+        private static void AddDataField(VisualElement parent, VisualElement field)
+        {
+            field.AddToClassList("yl-form-field");
+            field.AddToClassList("yl-form-item");
+            parent.Add(field);
+        }
+
+        private void AddCustomProperty(VisualElement parent, SerializedProperty property, bool editable)
+        {
+            if (!editable)
+            {
+                AddReadOnlyField(parent, property);
+                return;
+            }
+
+            // 枚举器会移到下一个字段。自绘器在本次绑定内借用同一游标，解绑后不能再访问。
+            var copy = property.Copy();
+            var source = copy.serializedObject;
+            bool IsCurrent() => !_isRootChangePending && (ReferenceEquals(source, _rootFields)
+                ? Controller.CanEditRoot(current)
+                : ReferenceEquals(source, _entryFields) && Controller.CanEditEntry(current, _selected));
+
+            var custom = YLEditorForm.CreateCustomDrawer(copy, IsCurrent, reload =>
+            {
+                if (source.hasModifiedProperties)
+                {
+                    source.ApplyModifiedProperties();
+                }
+                if (reload)
+                {
+                    RequestRefresh();
+                }
+            });
+            if (custom != null)
+            {
+                var drawers = ReferenceEquals(source, _rootFields) ? _rootDrawers : _entryDrawers;
+                drawers.Add(copy);
+                custom.name = "data-custom-" + copy.propertyPath;
+                parent.Add(custom);
+                return;
+            }
+
+            var field = new PropertyField(copy);
+            YLEditorForm.StyleProperty(field, property);
+            parent.Add(field);
+        }
+
+        private static void ReleaseDrawers(List<SerializedProperty> drawers)
+        {
+            foreach (var property in drawers)
+            {
+                property.Dispose();
+            }
+            drawers.Clear();
         }
 
         private static void AddReadOnlyField(VisualElement parent, SerializedProperty property)
@@ -225,16 +286,30 @@ namespace YLFramework.Editor.DataAssets
             if (property.hasVisibleChildren && (property.isArray ||
                 property.propertyType is SerializedPropertyType.Generic or SerializedPropertyType.ManagedReference))
             {
-                var foldout = new Foldout { text = property.displayName, value = false };
-                parent.Add(foldout);
-                using var child = property.Copy();
-                using var end = property.GetEndProperty();
-                bool descend = true;
-                while (child.NextVisible(descend) && !SerializedProperty.EqualContents(child, end))
+                // 仅在展开时读取这一层。迭代器在建表后就会释放，不能跨回调保留。
+                var source = property.serializedObject;
+                string path = property.propertyPath;
+                var foldout = new Foldout { text = property.displayName, value = false, tooltip = property.tooltip };
+                foldout.RegisterValueChangedCallback(evt =>
                 {
-                    descend = false;
-                    AddReadOnlyField(foldout, child);
-                }
+                    if (evt.target != foldout || !evt.newValue || foldout.childCount != 0 || foldout.panel == null)
+                    {
+                        return;
+                    }
+                    using var child = source.FindProperty(path);
+                    if (child == null)
+                    {
+                        return;
+                    }
+                    using var end = child.GetEndProperty();
+                    bool descend = true;
+                    while (child.NextVisible(descend) && !SerializedProperty.EqualContents(child, end))
+                    {
+                        descend = false;
+                        AddReadOnlyField(foldout, child);
+                    }
+                });
+                parent.Add(foldout);
                 return;
             }
 
@@ -249,14 +324,15 @@ namespace YLFramework.Editor.DataAssets
                 SerializedPropertyType.Gradient => new GradientField(property.displayName) { value = property.gradientValue },
                 _ => new TextField(property.displayName) { value = ScriptableObjectDataInspector.ReadOnlyText(property) }
             };
+            field.tooltip = property.tooltip;
             field.SetEnabled(false);
-            parent.Add(field);
+            AddDataField(parent, field);
         }
 
         private void Rename(ScriptableObjectData entry, int id, string displayName, bool fieldUnchanged,
             bool editingId = false)
         {
-            if (_selected != entry || !_canEditSelection || !Controller.IsOwned(current, entry))
+            if (_selected != entry || !_canEditSelection || !Controller.CanEditEntry(current, entry))
             {
                 RequestRefresh();
                 return;

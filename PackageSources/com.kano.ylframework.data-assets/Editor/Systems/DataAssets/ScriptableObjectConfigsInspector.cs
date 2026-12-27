@@ -14,6 +14,10 @@ namespace YLFramework.Editor.DataAssets
         {
             var root = (ScriptableObjectConfigs)target;
             bool canEdit = ScriptableObjectConfigsController.CanEditRoot(root);
+            if (!canEdit)
+            {
+                EditorGUILayout.HelpBox("当前配表只读。", MessageType.Info);
+            }
             DrawSettings(serializedObject, root, canEdit);
             DrawDiagnostics(root);
             if (GUILayout.Button("打开通用数据配置"))
@@ -29,6 +33,10 @@ namespace YLFramework.Editor.DataAssets
             }
         }
 
+        internal static bool IsCustomField(SerializedProperty property) =>
+            property.propertyPath is not ("m_Script" or nameof(ScriptableObjectConfigs.displayName)
+                or nameof(ScriptableObjectConfigs.configs) or nameof(ScriptableObjectConfigs.typeScriptGuid));
+
         private static void DrawSettings(SerializedObject data, ScriptableObjectConfigs root, bool canEdit)
         {
             data.Update();
@@ -38,12 +46,28 @@ namespace YLFramework.Editor.DataAssets
                 EditorGUILayout.PropertyField(displayName, new GUIContent("显示名称", displayName.tooltip));
                 EditorGUILayout.LabelField(new GUIContent("资产名", "ScriptableObjectManager.GetConfig 使用此资产名查询。"),
                     new GUIContent(root.name, AssetDatabase.GetAssetPath(root)));
-                DrawPropertiesExcluding(data, "m_Script", nameof(ScriptableObjectConfigs.displayName),
-                    nameof(ScriptableObjectConfigs.configs), nameof(ScriptableObjectConfigs.typeScriptGuid));
+            }
+            using var property = data.GetIterator();
+            bool enter = true;
+            while (property.NextVisible(enter))
+            {
+                enter = false;
+                if (!IsCustomField(property))
+                {
+                    continue;
+                }
                 if (canEdit)
                 {
-                    data.ApplyModifiedProperties();
+                    EditorGUILayout.PropertyField(property, true);
                 }
+                else
+                {
+                    ScriptableObjectDataInspector.DrawReadOnlyProperty(property);
+                }
+            }
+            if (canEdit)
+            {
+                data.ApplyModifiedProperties();
             }
 
             EditorGUILayout.Space(8);

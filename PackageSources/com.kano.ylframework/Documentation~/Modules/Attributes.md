@@ -14,7 +14,7 @@
 
 提供两类互不替代的能力：Foundation 的类型显示名、自定义字段绘制/刷新配置与只读 Inspector 元数据；Core 的编译器使用诊断。前者由 Editor 消费，后者由 Roslyn Analyzer 检查，都不是运行时权限边界。
 
-定位边界：不是 Odin-like Inspector 框架 / PropertyDrawer 框架 / Attribute Processor，不提供 Attribute 自动扫描或注册系统。
+字段特性由接入它的编辑器读取。框架不会为业务类型全局注册 Inspector 或 PropertyDrawer。
 
 ## 位置
 
@@ -30,10 +30,29 @@
 
 ## CustomPropertyGui
 
-- 语义：标记需要自定义 Editor 绘制的序列化字段（metadata + Editor 契约）。
-- 目标：`AttributeTargets.Field`；`AllowMultiple = false`；`Inherited = false`。
-- 契约：抽象特性，仅供派生；编辑器下派生类**必须实现** `OnPropertyGui(UnityEditor.SerializedProperty)`。安装 Gameplay 后，Mission / Skill / Buff Inspector 显式读取字段特性，未标注时按字段名选择领域 Drawer；Equipment Inspector 通过字段名表使用派生 Drawer。它们不是自动扫描或通用 Inspector 平台。
-- 构造：无参默认不刷新；`CustomPropertyGui(bool reloadTreeViewOnValueChange)` 配置刷新意图；public 字段 `ReloadTreeViewOnValueChange` 可供命名特性参数与接入方读取/修改，Editor 与 Player 均可用。是否刷新 TreeView 由实际 Inspector 处理。
+在配表详情里只想替换一个字段的控件时，可派生 [`CustomPropertyGui`](../../Runtime/Foundation/Attributes/CustomPropertyGui.cs)。它只能标在字段上，不能重复标注，特性不继承。编辑器下必须实现 `OnPropertyGui(UnityEditor.SerializedProperty)`。只在回调期间使用传入的属性，修改序列化值后交给宿主应用。
+
+Gameplay 的条目详情和 DataAssets 的可编辑自定义字段优先使用显式标注的绘制器。未标注的字段沿用已有专用控件或 Unity 的属性绘制。普通 Unity Inspector 不会自动调用这项特性。技能、Buff、任务和效果条目的默认 Inspector 只读，装备 Inspector 对 ID、图标等字段另有专用控件。
+
+**完整示例** 将 `DropChanceAttribute.cs` 放在引用 `YLFramework.Runtime` 的业务程序集中，供配置字段使用。
+
+```csharp refs=YLFramework.Runtime
+using YLFramework.Attributes;
+
+public sealed class DropChanceAttribute : CustomPropertyGui
+{
+#if UNITY_EDITOR
+    public override void OnPropertyGui(UnityEditor.SerializedProperty serializedProperty)
+    {
+        UnityEditor.EditorGUILayout.PropertyField(serializedProperty, new UnityEngine.GUIContent("掉落概率 (%)"));
+    }
+#endif
+}
+```
+
+例如，安装 Gameplay 后，在引用 `YLFramework.Mission` 的业务程序集中，给自己的 `YLFramework.Mission.MissionConfigData` 派生类添加 `[DropChance] public int dropChance = 20;`。打开 `YLFramework/玩法/任务配置` 并新建该类型的条目，展开「自定义属性」，应看到「掉落概率 (%)」和初始值 20。示例只改变标签，数值仍按整数保存。
+
+无参构造默认不请求刷新。也可以用 `CustomPropertyGui(bool reloadTreeViewOnValueChange)` 或命名特性参数 `ReloadTreeViewOnValueChange` 请求字段变更后刷新列表。该公开字段在 Editor 与 Player 中都可读写，是否刷新由宿主决定。
 
 ## DisableEdit
 

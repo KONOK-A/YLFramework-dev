@@ -4,13 +4,13 @@ using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Buff
 {
-    /// <summary>绘制配表根资产并提供配置窗口入口。</summary>
-    [CustomEditor(typeof(BuffsConfig))]
+    /// <summary>为 Buff 配表及其派生类型提供默认检查器。业务自定义检查器优先。</summary>
+    [CustomEditor(typeof(BuffsConfig), true, isFallback = true)]
     public class BuffsConfigInspector : UnityEditor.Editor
     {
         private readonly DomainRootInspectorGUI _inspector = new DomainRootInspectorGUI();
 
-        /// <summary>绘制根资产的显示名称、数据类型绑定和条目引用，提供专用窗口入口。</summary>
+        /// <summary>绘制显示名称、类型绑定、只读条目引用和可见的派生字段，提供配置窗口入口。</summary>
         public override void OnInspectorGUI() =>
             _inspector.Draw<BuffsConfig>(serializedObject, typeof(BuffConfigData), nameof(BuffsConfig.buffs),
                 OpenBuffsConfig, showReferences: true);

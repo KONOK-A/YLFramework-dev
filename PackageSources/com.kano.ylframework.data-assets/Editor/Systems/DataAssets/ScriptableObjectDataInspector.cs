@@ -15,12 +15,15 @@ namespace YLFramework.Editor.DataAssets
         public override void OnInspectorGUI()
         {
             var data = (ScriptableObjectData)target;
-            var owned = ScriptableObjectConfigsController.IsOwned(data.parent, data);
-            if (!owned)
+            bool canEdit = ScriptableObjectConfigsController.CanEditEntry(data.parent, data);
+            if (!canEdit)
             {
-                EditorGUILayout.HelpBox("无法确认此资产由其所属配表管理。当前 Inspector 只读。", MessageType.Warning);
+                string reason = ScriptableObjectConfigsController.IsOwned(data.parent, data)
+                    ? "当前配表或条目只读。"
+                    : "无法确认此资产由其所属配表管理。当前 Inspector 只读。";
+                EditorGUILayout.HelpBox(reason, MessageType.Warning);
             }
-            DrawFields(serializedObject, owned, ref _showBasic, ref _showCustom);
+            DrawFields(serializedObject, canEdit, ref _showBasic, ref _showCustom);
         }
 
         internal static void DrawFields(SerializedObject fields, bool canEdit, ref bool showBasic, ref bool showCustom)
@@ -99,7 +102,7 @@ namespace YLFramework.Editor.DataAssets
                 if (drawHeader)
                 {
                     EditorGUILayout.Space(8);
-                    showCustom = EditorGUILayout.BeginFoldoutHeaderGroup(showCustom, "自定义字段");
+                    showCustom = EditorGUILayout.BeginFoldoutHeaderGroup(showCustom, "自定义属性");
                     EditorGUILayout.EndFoldoutHeaderGroup();
                     if (!showCustom)
                     {
@@ -123,7 +126,7 @@ namespace YLFramework.Editor.DataAssets
                 or nameof(ScriptableObjectData.configName) or nameof(ScriptableObjectData.icon) or nameof(ScriptableObjectData.description));
 
         // 外部资产仅展示序列化值，避免调用用户定义的 PropertyDrawer。
-        private static void DrawReadOnlyProperty(SerializedProperty property, string name = null)
+        internal static void DrawReadOnlyProperty(SerializedProperty property, string name = null)
         {
             name ??= property.propertyPath switch
             {

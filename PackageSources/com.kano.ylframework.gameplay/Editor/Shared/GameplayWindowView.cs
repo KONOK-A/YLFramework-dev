@@ -81,6 +81,7 @@ namespace YLFramework.Editor.Domain
             ShowDetails(showDetails);
 
             Details.contentContainer.AddToClassList("gameplay-content");
+            YLEditorForm.AdaptToWidth(Details.contentContainer);
             _header.AddToClassList("yl-form-row");
             _header.Add(_title);
             _identity.AddToClassList("yl-muted");

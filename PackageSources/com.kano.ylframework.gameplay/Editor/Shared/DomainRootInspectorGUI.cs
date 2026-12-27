@@ -67,6 +67,11 @@ namespace YLFramework.Editor.Domain
             {
                 EditorGUILayout.HelpBox(_refreshMessage, _refreshMessageType);
             }
+            if (root.GetType() != typeof(T))
+            {
+                using var disabled = new EditorGUI.DisabledScope(!canEdit);
+                DrawCustomFields(serialized, entriesPath, parametersPath);
+            }
             DrawAssetInfo(serialized, root, refresh != null);
 
             bool bindingChanged = binding.stringValue != originalGuid;
@@ -95,6 +100,27 @@ namespace YLFramework.Editor.Domain
                     _refreshMessage = error.Message;
                     _refreshMessageType = MessageType.Error;
                 }
+            }
+        }
+
+        private static void DrawCustomFields(SerializedObject serialized, string entriesPath, string parametersPath)
+        {
+            using var field = serialized.GetIterator();
+            bool showHeading = true;
+            // 只遍历顶层可见字段。列表、嵌套对象和业务绘制器的子字段交给 Unity 处理。
+            for (bool enter = true; field.NextVisible(enter); enter = false)
+            {
+                string path = field.propertyPath;
+                if (path is "m_Script" or "displayName" or TypeGuidPath || path == entriesPath || path == parametersPath)
+                {
+                    continue;
+                }
+                if (showHeading)
+                {
+                    DrawSection("自定义属性");
+                    showHeading = false;
+                }
+                DomainInspectorFields.Draw(field, includeChildren: true);
             }
         }
 

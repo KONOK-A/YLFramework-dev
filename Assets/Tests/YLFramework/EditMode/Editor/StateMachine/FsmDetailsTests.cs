@@ -439,12 +439,17 @@ namespace YLFramework.Tests.Extensions.Behavior
                     Assert.That(menu, Is.Not.Null);
                     var jump = menu.Query<Label>(className: "yl-workbench-menu-caption").ToList()
                         .Single(l => l.text == "查看参数");
-                    while (menu.panel != null && EditorApplication.timeSinceStartup < deadline &&
-                        (jump.worldBound.height <= 0 || !menu.Contains(menu.panel.Pick(jump.worldBound.center))))
+                    // 菜单的首轮布局可能还在调整位置。只向「查看参数」这一行发出点击。
+                    var row = menu.Query<VisualElement>(className: "yl-workbench-menu-row").ToList()
+                        .Single(item => item.Contains(jump));
+                    bool HitsJump() => jump.worldBound.height > 0 && jump.panel?.Pick(jump.worldBound.center) is { } hit &&
+                        (hit == row || row.Contains(hit));
+                    while (menu.panel != null && !HitsJump() && EditorApplication.timeSinceStartup < deadline)
                     {
                         yield return null;
                     }
                     Assert.That(jump.panel, Is.Not.Null, $"第 {pass + 1} 次菜单应保持打开");
+                    Assert.That(HitsJump(), Is.True, $"第 {pass + 1} 次应命中查看参数");
                     var p = jump.worldBound.center;
                     window.SendEvent(new Event { type = EventType.MouseMove, mousePosition = p });
                     window.SendEvent(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = p });
@@ -467,6 +472,11 @@ namespace YLFramework.Tests.Extensions.Behavior
                     yield return null;
                     yield return null;
                     Assert.That(menu.panel, Is.Null);
+                    // 菜单先关闭和恢复焦点，命令再由 UI Toolkit 异步派发。
+                    while (pass == 2 && parameters.selectedIndex < 0 && EditorApplication.timeSinceStartup < deadline)
+                    {
+                        yield return null;
+                    }
                     Assert.That(parameters.selectedIndex, Is.EqualTo(pass == 2 ? 0 : -1),
                         $"第 {pass + 1} 次命令只能定位仍在原位置的条件");
                     if (pass == 0)

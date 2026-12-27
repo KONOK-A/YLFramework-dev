@@ -550,7 +550,15 @@ namespace YLFramework.Editor.DataAssets
         private static bool IsWritableAssetPath(string path) => !string.IsNullOrEmpty(path) && path.StartsWith("Assets/", StringComparison.Ordinal);
 
         internal static bool CanEditRoot(ScriptableObjectConfigs root) =>
-            root && IsWritableAssetPath(AssetDatabase.GetAssetPath(root)) && AssetDatabase.IsMainAsset(root);
+            root && IsWritableAssetPath(AssetDatabase.GetAssetPath(root)) && AssetDatabase.IsMainAsset(root) &&
+            CanWriteAsset(root);
+
+        // 归属由路径与引用决定，不随检出状态改变。编辑条目还需配表与条目都可写。
+        internal static bool CanEditEntry(ScriptableObjectConfigs root, ScriptableObjectData data) =>
+            CanEditRoot(root) && IsOwned(root, data) && CanWriteAsset(data);
+
+        private static bool CanWriteAsset(Object asset) =>
+            (asset.hideFlags & HideFlags.NotEditable) == 0 && AssetDatabase.IsOpenForEdit(asset);
 
         /// <summary>要求目标为 Assets 下已保存的根主资产，并返回其路径。</summary>
         private static string RequireRoot(ScriptableObjectConfigs root)

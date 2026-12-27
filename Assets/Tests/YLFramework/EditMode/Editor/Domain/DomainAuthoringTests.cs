@@ -15,6 +15,7 @@ using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using YLFramework.Buff;
 using YLFramework.Mission;
+using YLFramework.Testing.EditorFixtures;
 using YLFramework.Skill;
 using YLFramework.Editor.Buff;
 using YLFramework.Editor.Mission;
@@ -1017,6 +1018,97 @@ namespace YLFramework.Tests.Extensions.Domain
             finally
             {
                 tree.Dispose();
+            }
+        }
+    }
+
+    public sealed class DomainInspectorTests
+    {
+        private sealed class SkillTable : SkillsConfig
+        {
+            [InspectorFieldProbe.Track] public int bonus = 1;
+        }
+
+        private sealed class BuffTable : BuffsConfig
+        {
+            [InspectorFieldProbe.Track] public int bonus = 2;
+        }
+
+        private sealed class MissionTable : MissionsConfig
+        {
+            [InspectorFieldProbe.Track] public int bonus = 3;
+        }
+
+        private sealed class EquipmentTable : YLFramework.Equipment.EquipmentsConfig
+        {
+            [InspectorFieldProbe.Track] public int bonus = 4;
+            [InspectorFieldProbe.Track, HideInInspector] public int hidden = 5;
+        }
+
+        private sealed class ExtraEffect : EffectData
+        {
+            [InspectorFieldProbe.Track] public int bonus = 6;
+        }
+
+        private sealed class CustomTable : SkillsConfig
+        {
+        }
+
+        [CustomEditor(typeof(CustomTable))]
+        private sealed class BusinessInspector : UnityEditor.Editor
+        {
+        }
+
+        [Category("YL.Window")]
+        [TestCase(typeof(SkillsConfig), typeof(SkillsConfigInspector))]
+        [TestCase(typeof(BuffsConfig), typeof(BuffsConfigInspector))]
+        [TestCase(typeof(MissionsConfig), typeof(MissionConfigInspector))]
+        [TestCase(typeof(YLFramework.Equipment.EquipmentsConfig), typeof(YLFramework.Editor.Equipment.EquipmentsConfigInspector))]
+        [TestCase(typeof(EffectData), typeof(EffectDataInspector))]
+        [TestCase(typeof(CustomTable), typeof(BusinessInspector))]
+        public void BaseInspectorsAndExplicitBusinessInspectorKeepTheirTargets(Type targetType, Type inspectorType)
+        {
+            var asset = ScriptableObject.CreateInstance(targetType);
+            UnityEditor.Editor inspector = null;
+            try
+            {
+                inspector = UnityEditor.Editor.CreateEditor(asset);
+                Assert.That(inspector, Is.TypeOf(inspectorType));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(inspector);
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator DerivedInspectorsDrawVisibleFieldsOnceAndRespectEditability()
+        {
+            yield return Check(typeof(SkillTable), typeof(SkillsConfigInspector));
+            yield return Check(typeof(BuffTable), typeof(BuffsConfigInspector));
+            yield return Check(typeof(MissionTable), typeof(MissionConfigInspector));
+            yield return Check(typeof(EquipmentTable), typeof(YLFramework.Editor.Equipment.EquipmentsConfigInspector));
+            yield return Check(typeof(EquipmentTable), typeof(YLFramework.Editor.Equipment.EquipmentsConfigInspector),
+                locked: true);
+            yield return Check(typeof(ExtraEffect), typeof(EffectDataInspector));
+        }
+
+        private static IEnumerator Check(Type targetType, Type inspectorType, bool locked = false)
+        {
+            var asset = ScriptableObject.CreateInstance(targetType);
+            try
+            {
+                if (locked)
+                {
+                    asset.hideFlags |= HideFlags.NotEditable;
+                }
+                bool editable = !locked && asset is not EffectData;
+                yield return InspectorFieldProbe.Check(asset, inspectorType, "bonus", editable);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
             }
         }
     }

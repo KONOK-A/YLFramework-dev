@@ -5,7 +5,7 @@ using YLFramework.StateMachine;
 namespace YLFramework.Editor.StateMachine
 {
     /// <summary>显示状态机配置概览，并提供打开图编辑器的入口。</summary>
-    [CustomEditor(typeof(RuntimeFsmController))]
+    [CustomEditor(typeof(RuntimeFsmController), true, isFallback = true)]
     internal sealed class FsmConfigurationInspector : UnityEditor.Editor
     {
         private bool _isOverviewOpen = true;

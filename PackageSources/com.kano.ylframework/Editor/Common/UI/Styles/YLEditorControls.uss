@@ -5,6 +5,7 @@
     --yl-toolbar-height: 40px;
     --yl-header-height: 32px;
     --yl-form-label-width: 96px;
+    --yl-form-caption-size: 13px;
     --yl-action-gap: 6px;
     --yl-row-gap: 8px;
     --yl-section-gap: 16px;
@@ -1272,9 +1273,11 @@
 
 .yl-shell .yl-form-next { margin-top: var(--yl-row-gap); }
 
-.yl-shell .yl-form-field > .unity-base-field__label {
+.yl-shell .yl-form-field > .unity-base-field__label,
+.yl-shell .yl-property-row > .unity-base-field > .unity-base-field__label {
     width: var(--yl-form-label-width);
     min-width: var(--yl-form-label-width);
+    font-size: var(--yl-form-caption-size);
     flex-shrink: 0;
     margin: 0;
     padding: 0 8px 0 0;
@@ -1289,6 +1292,83 @@
     min-width: 0;
     height: var(--yl-control-height);
     margin: 0;
+}
+
+/* 表单仅管理第一层。集合、向量分量和业务绘制器保留自己的布局。 */
+.yl-shell .yl-form-details { --yl-form-label-width: 122px; }
+.yl-shell .yl-form-details.yl-form-compact {
+    --yl-form-label-width: 96px;
+    --yl-form-caption-size: 12px;
+}
+
+.yl-shell .yl-property-row {
+    flex-shrink: 0;
+    min-width: 0;
+}
+
+.yl-shell .yl-property-row > .unity-base-field {
+    min-width: 0;
+    min-height: var(--yl-control-height);
+    margin: 0;
+    padding: 0;
+}
+
+.yl-shell .yl-property-row > .unity-base-field > .unity-base-field__input {
+    min-width: 0;
+    min-height: var(--yl-control-height);
+    flex-grow: 1;
+    margin: 0;
+}
+
+.yl-shell .yl-form-number > .unity-base-field__input,
+.yl-shell .yl-property-row.yl-form-number > .unity-base-field > .unity-base-field__input {
+    max-width: 112px;
+}
+
+/* 复用绑定的 Toggle，勾选框靠左，标签整行可读。 */
+.yl-shell .yl-property-toggle > .unity-toggle {
+    margin: 0;
+    padding: 0;
+    min-height: var(--yl-control-height);
+    flex-direction: row-reverse;
+    justify-content: flex-end;
+}
+
+.yl-shell .yl-property-toggle > .unity-toggle > .unity-base-field__input {
+    flex-grow: 0;
+    margin-right: 5px;
+}
+
+.yl-shell .yl-property-toggle > .unity-toggle > .unity-base-field__label {
+    color: var(--yl-text);
+    width: auto;
+    min-width: 0;
+    flex-shrink: 1;
+    margin: 0;
+    padding: 0;
+    white-space: normal;
+}
+
+.yl-shell .yl-property-row > .unity-base-slider .unity-text-field {
+    height: var(--yl-control-height);
+    min-height: var(--yl-control-height);
+    margin-right: 0;
+}
+
+/* 仅在实际字段行空间不足时上下排列。 */
+.yl-shell .yl-property-stacked > .unity-base-field {
+    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.yl-shell .yl-property-stacked > .unity-base-field > .unity-base-field__label {
+    width: auto;
+    min-width: 0;
+    align-self: stretch;
+    padding-bottom: 3px;
+    white-space: normal;
+    -unity-text-align: middle-left;
 }
 
 .yl-shell .yl-form-hint {

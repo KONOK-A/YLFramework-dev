@@ -1465,6 +1465,49 @@ namespace YLFramework.Tests.Extensions.Domain
         }
 
         [Test]
+        public void InspectorChecksTheExactEffectWithoutCreatingOrRescanningSettings()
+        {
+            var settings = CreatePayload();
+            ObserveWrites(() =>
+            {
+                Assert.That(EffectConfigsWindow.InspectorOpenIssue(_effect), Does.Contain("效果配置"));
+            });
+            Assert.That(SettingsInstance.GetValue(null), Is.Null);
+            AssertFiles();
+
+            WriteSettings(CurrentPath, settings);
+            var before = Snapshot(CurrentPath);
+            SettingsInstance.SetValue(null, settings);
+            var registered = settings.AllEffectDatas;
+            var group = settings.AllEffectDataWithType.Single();
+            var other = ScriptableObject.CreateInstance<EffectData>();
+            _ownedObjects.Add(other);
+            other.id = _effect.id;
+            registered.Add(other);
+            group.effectDatas.Add(other);
+            ObserveWrites(() =>
+            {
+                Assert.That(EffectConfigsWindow.InspectorOpenIssue(_effect), Is.Null);
+                Assert.That(EffectConfigsWindow.InspectorOpenIssue(other), Does.Contain("重复").And.Contain("701"));
+                registered.Add(null);
+                Assert.That(EffectConfigsWindow.InspectorOpenIssue(_effect), Does.Contain("失效引用"));
+                Assert.That(registered, Is.EqualTo(new[] { _effect, other, null }));
+                registered.RemoveAt(2);
+                group.effectDatas.Clear();
+                Assert.That(EffectConfigsWindow.InspectorOpenIssue(_effect), Does.Contain("分组"));
+                Assert.That(group.effectDatas, Is.Empty);
+                Assert.That(registered, Is.EqualTo(new[] { _effect, other }));
+
+                registered.Clear();
+                typeof(BuffSettings).GetField("_lastUpdateTime", PrivateInstance).SetValue(settings, -10f);
+                Assert.That(EffectConfigsWindow.InspectorOpenIssue(_effect), Does.Contain("未登记"));
+                Assert.That(registered, Is.Empty);
+            });
+            Assert.That(Matches(CurrentPath, before), Is.True);
+            AssertFiles(CurrentPath);
+        }
+
+        [Test]
         public void OpeningAnEmptyEffectPickerDoesNotRescanOrSaveTheRegistry()
         {
             var settings = CreatePayload();

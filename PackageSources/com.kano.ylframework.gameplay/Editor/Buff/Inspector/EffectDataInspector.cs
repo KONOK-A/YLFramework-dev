@@ -5,8 +5,8 @@ using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Buff
 {
-    /// <summary>原生 Inspector 只读展示定义，并可在效果配置中定位。</summary>
-    [CustomEditor(typeof(EffectData))]
+    /// <summary>默认只读展示效果及其派生类型，并可在效果配置中定位。业务自定义检查器优先。</summary>
+    [CustomEditor(typeof(EffectData), true, isFallback = true)]
     public class EffectDataInspector : UnityEditor.Editor
     {
         private static EffectDataInspector _instance;
@@ -23,13 +23,20 @@ namespace YLFramework.Editor.Buff
             }
         }
 
-        /// <summary>只读展示效果资产，并提供定位到配置窗口的入口。</summary>
+        /// <summary>只读展示效果。点击编辑时核对登记，无法定位原资产时说明原因。</summary>
         public override void OnInspectorGUI()
         {
             DomainInspectorFields.DrawReadOnly(serializedObject);
             if (GUILayout.Button("编辑效果"))
             {
-                EffectConfigsWindow.OpenEffect((EffectData)target);
+                var effect = (EffectData)target;
+                string issue = EffectConfigsWindow.InspectorOpenIssue(effect);
+                if (issue != null)
+                {
+                    EditorUtility.DisplayDialog("无法定位效果", issue, "确定");
+                    return;
+                }
+                EffectConfigsWindow.OpenEffect(effect);
             }
         }
     }

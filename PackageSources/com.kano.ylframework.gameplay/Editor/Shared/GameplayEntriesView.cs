@@ -69,7 +69,7 @@ namespace YLFramework.Editor.Domain
         protected abstract int Id(T data);
         protected abstract string Title(T data);
         protected abstract void BindRow(GameplayEntryRow row, int slot, T data);
-        protected abstract void BuildFields(DomainFields fields, T data);
+        protected abstract Foldout BuildFields(DomainFields fields, T data);
         protected abstract void AddCreationItems(YLEditorMenu menu, string prefix);
         protected abstract int[] Copy(T[] targets);
         protected abstract bool Delete(T[] targets, Func<bool> isCurrent);
@@ -271,8 +271,9 @@ namespace YLFramework.Editor.Domain
             _detailVersion = EditorUtility.GetDirtyCount(data);
             View.ShowEntry(Title(data), $"ID {Id(data)}", data);
             _fields = new DomainFields(data, HandleChanged, _owner);
-            BuildFields(_fields, data);
-            _fields.AddCustomFields(View.Details);
+            // 先登记脚本字段，避免自动收集时重复。日常编辑的业务参数排在脚本绑定之前。
+            var scriptSection = BuildFields(_fields, data);
+            _fields.AddCustomFields(View.Details)?.PlaceBehind(scriptSection);
         }
 
         private void CheckChanges()

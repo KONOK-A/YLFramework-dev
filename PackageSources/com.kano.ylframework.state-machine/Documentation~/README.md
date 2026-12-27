@@ -93,7 +93,9 @@ Trigger 已置位时再次触发会排队；需要撤销时使用 `ResetTrigger`
 
 `FsmController` 的 Inspector 将「配置层」和「生命周期」分别显示。配置层编辑源定义，窄栏分两行显示层名与配置资产。点击添加会创建带唯一 `Layer N` 名称的新层。手动改名时须填写当前宿主内唯一的名称，已有空层名、重复层名与缺失引用在「配置诊断」中提示。多选时分别添加到各对象的列表末尾，移除前需选中共同的一行。单选可排序。
 
-`RuntimeFsmController` 的 Inspector 提供「打开状态机编辑器」，并列出节点、过渡与参数数量。校验失败时可复制首条配置错误。
+`RuntimeFsmController` 的 Inspector 提供「打开状态机编辑器」，并在「配置概览」中列出节点、过渡与参数数量。校验失败时可复制首条配置错误。
+
+派生组件和配置资产都可以保留默认 Inspector。例如，在 `FsmController` 派生组件中声明 `public bool traceTransitions;`，选中挂有该组件的对象，在「扩展字段」中可见这个开关。若将字段声明在 `RuntimeFsmController` 派生类中，选中该类型的配置资产即可在「配置概览」下方编辑。节点、过渡与参数仍在图编辑器中维护。为派生类型提供自己的 `CustomEditor` 时，Unity 优先使用该编辑器。
 
 ### 在画布中工作
 

@@ -11,6 +11,7 @@ using YLFramework.Character2D;
 using YLFramework.Editor.Character2D;
 using YLFramework.Editor.Platform2D;
 using YLFramework.Platform2D;
+using YLFramework.Testing.EditorFixtures;
 using Object = UnityEngine.Object;
 
 namespace YLFramework.Tests
@@ -20,6 +21,44 @@ namespace YLFramework.Tests
     {
         private const BindingFlags InternalStatic = BindingFlags.NonPublic | BindingFlags.Static;
         private const BindingFlags InternalInstance = BindingFlags.NonPublic | BindingFlags.Instance;
+
+        public sealed class ExtendedPlatform : MoveablePlatform2D
+        {
+            [InspectorFieldProbe.Track, HideInInspector] public int hidden = 1;
+            [InspectorFieldProbe.Track] public Vector2 offset = Vector2.one;
+        }
+
+        public sealed class ExtendedMotor : CharacterController2D
+        {
+            [InspectorFieldProbe.Track] public float sprintSpeed = 6;
+        }
+
+        public sealed class ExtendedCatcher : PlatformCatcher2D
+        {
+            [InspectorFieldProbe.Track] public LayerMask passengers;
+        }
+
+        [UnityTest]
+        public IEnumerator DerivedMovementInspectorsSeparateVisibleExtensionFields()
+        {
+            yield return Check(typeof(ExtendedPlatform), typeof(MoveableInspector), nameof(ExtendedPlatform.offset));
+            yield return Check(typeof(ExtendedMotor), typeof(CharacterController2DInspector), nameof(ExtendedMotor.sprintSpeed));
+            yield return Check(typeof(ExtendedCatcher), typeof(PlatformCatcher2DInspector), nameof(ExtendedCatcher.passengers));
+            yield return Check(typeof(MoveablePlatform2D), typeof(MoveableInspector), null);
+
+            static IEnumerator Check(Type component, Type inspector, string path)
+            {
+                var actor = new GameObject("Movement extension fields");
+                try
+                {
+                    yield return InspectorFieldProbe.Check(actor.AddComponent(component), inspector, path, editable: true);
+                }
+                finally
+                {
+                    Object.DestroyImmediate(actor);
+                }
+            }
+        }
 
         [Test]
         public void CharacterDiagnosticsPreserveGroundCacheAndOriginalComparison()

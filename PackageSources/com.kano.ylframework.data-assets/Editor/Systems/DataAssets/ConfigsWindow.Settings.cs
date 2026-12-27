@@ -14,7 +14,8 @@ namespace YLFramework.Editor.DataAssets
     public sealed partial class ConfigsWindow
     {
         private SerializedObject _rootFields;
-        private VisualElement _rootPanel;
+        private readonly List<SerializedProperty> _rootDrawers = new();
+        private int? _readOnlyRootVersion;
         private Label _assetName;
         private Label _bindingName;
         private ObjectField _script;
@@ -26,11 +27,11 @@ namespace YLFramework.Editor.DataAssets
 
         private void ReleaseSettings()
         {
-            _scrollToDiagnostics = false;
             if (_rootFields != null)
             {
                 _settings.Unbind();
                 _settings.Clear();
+                ReleaseDrawers(_rootDrawers);
                 _rootFields.Dispose();
                 _rootFields = null;
             }
@@ -39,30 +40,42 @@ namespace YLFramework.Editor.DataAssets
         private void BuildSettings()
         {
             _rootFields = new SerializedObject(current);
-            _rootPanel = AddRegion(_settings, "yl-card");
-            _rootPanel.Add(new TextField("显示名称")
+            var rootPanel = AddRegion(_settings, "yl-card");
+            if (!_canEditRoot)
+            {
+                rootPanel.Add(new HelpBox("当前配表只读。", HelpBoxMessageType.Info));
+            }
+            var displayName = new TextField("显示名称")
             {
                 name = "data-display-name",
-                bindingPath = nameof(current.displayName)
-            });
+                value = current.displayName ?? ""
+            };
+            if (_canEditRoot)
+            {
+                displayName.bindingPath = nameof(current.displayName);
+            }
+            displayName.SetEnabled(_canEditRoot);
+            AddDataField(rootPanel, displayName);
 
             _assetName = new Label { enableRichText = false };
             _assetName.AddToClassList("yl-muted");
-            _rootPanel.Add(_assetName);
+            rootPanel.Add(_assetName);
             using var property = _rootFields.GetIterator();
             bool enter = true;
             while (property.NextVisible(enter))
             {
                 enter = false;
-                if (property.propertyPath is not ("m_Script" or nameof(current.displayName)
-                    or nameof(current.configs) or nameof(current.typeScriptGuid)))
+                if (ScriptableObjectConfigsInspector.IsCustomField(property))
                 {
-                    _rootPanel.Add(new PropertyField(property.Copy()));
+                    AddCustomProperty(rootPanel, property, _canEditRoot);
                 }
             }
-            _rootPanel.Bind(_rootFields);
+            if (_canEditRoot)
+            {
+                rootPanel.Bind(_rootFields);
+            }
             _bindingName = new Label();
-            _rootPanel.Add(_bindingName);
+            rootPanel.Add(_bindingName);
             _script = new ObjectField("基类脚本")
             {
                 name = "data-class",
@@ -72,8 +85,10 @@ namespace YLFramework.Editor.DataAssets
             };
             var root = current;
             _script.RegisterValueChangedCallback(evt => ChangeBinding(root, (MonoScript)evt.newValue));
-            _rootPanel.Add(_script);
-            _clearBinding = AddButton(_rootPanel, "data-clear-class", "清除无效绑定", () => ChangeBinding(root, null));
+            _script.SetEnabled(_canEditRoot);
+            AddDataField(rootPanel, _script);
+            _clearBinding = AddButton(rootPanel, "data-clear-class", "清除无效绑定", () => ChangeBinding(root, null));
+            _clearBinding.SetEnabled(_canEditRoot);
 
             _problems = AddRegion(_settings, "yl-card");
             _problems.name = "data-problems";
@@ -106,11 +121,14 @@ namespace YLFramework.Editor.DataAssets
 
         private void RefreshSettings()
         {
-            if (_rootFields == null)
+            // 可编辑配表依赖序列化绑定。只读配表不运行绘制器，外部修改后需重建值快照。
+            int? readOnlyVersion = _canEditRoot ? null : _rootVersion;
+            if (_rootFields == null || _readOnlyRootVersion != readOnlyVersion)
             {
+                ReleaseSettings();
+                _readOnlyRootVersion = readOnlyVersion;
                 BuildSettings();
             }
-            _rootPanel.SetEnabled(_canEditRoot);
             _assetName.text = $"资产名 · {current.name}";
             _assetName.tooltip = "ScriptableObjectManager.GetConfig 使用此资产名查询。\n" + AssetDatabase.GetAssetPath(current);
             _script.SetValueWithoutNotify(AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(current.typeScriptGuid)));

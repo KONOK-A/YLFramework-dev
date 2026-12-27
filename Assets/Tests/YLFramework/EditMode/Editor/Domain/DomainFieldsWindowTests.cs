@@ -26,6 +26,50 @@ namespace YLFramework.Tests.Extensions.Domain
 {
     public sealed class GameplayWindowTests
     {
+        private sealed class DashSkill : SkillConfigData
+        {
+            [Tooltip("连续施放的最大次数")] public int charges = 2;
+            public bool pierceTargets = true;
+            [Header("位移参数")]
+            [UnityEngine.Range(1, 12)] public float moveDistance = 6;
+            public Vector2 launchOffset = new(0, 0.5f);
+            public float minimumTravelDistanceAfterBreakingStealth = 1.5f;
+        }
+
+        private sealed class HasteBuff : BuffConfigData
+        {
+            public int stackLimit = 3;
+            public float speedMultiplier = 1.25f;
+            public bool refreshOnHit = true;
+        }
+
+        [Serializable]
+        private sealed class Waypoint
+        {
+            public string landmark = "北岸";
+            public Vector3 position = new(15, 0, 8);
+        }
+
+        private sealed class BeaconMission : MissionConfigData
+        {
+            public int rewardCount = 5;
+            public List<Waypoint> route = new() { new Waypoint() };
+            [TextArea(2, 4)] public string hint = "沿石阶走到塔顶，\n再拉下灯室的开关。";
+        }
+
+        private sealed class Longbow : EquipmentConfigData
+        {
+            public int attackPower = 32;
+            public KeyCode aimKey = KeyCode.LeftShift;
+            public Sprite reticle = null;
+        }
+
+        private sealed class WindShield : EffectData
+        {
+            public int shieldPoints = 120;
+            public Color shieldColor = new(0.45f, 0.8f, 1);
+        }
+
         private readonly List<ScriptableObject> _owned = new();
         private Action _restoreSettings;
 
@@ -34,17 +78,25 @@ namespace YLFramework.Tests.Extensions.Domain
         {
             var table = Create<SkillsConfig>();
             table.displayName = "游侠技能";
-            var skill = Create<SkillConfigData>();
+            var skill = Create<DashSkill>();
+            // 内存配表只属于测试，编辑序列化字段时不能让 Unity 标脏宿主场景。
+            table.hideFlags = HideFlags.DontSaveInEditor;
+            skill.hideFlags = HideFlags.DontSaveInEditor;
             skill.parent = table;
             skill.id = 1101;
             skill.skillName = "踏风";
             skill.description = "向前冲刺一段距离。";
             skill.cooldownSeconds = 6;
             table.skills.Add(skill);
+            var other = Create<SkillConfigData>();
+            other.parent = table;
+            other.id = 1102;
+            other.skillName = "回旋斩";
+            table.skills.Add(other);
             var window = Create<SkillWindow>();
             window.SetCurrentConfigs(table);
             window.SetSelection(skill.id);
-            return CheckSelection(window, skill.id, skill.skillName, "gameplay-skill");
+            return CheckSelection(window, skill.id, skill.skillName, "gameplay-skill", nameof(skill.charges), skill);
         }
 
         [UnityTest, Category("YL.Window")]
@@ -52,7 +104,7 @@ namespace YLFramework.Tests.Extensions.Domain
         {
             var table = Create<BuffsConfig>();
             table.displayName = "战斗状态";
-            var buff = Create<BuffConfigData>();
+            var buff = Create<HasteBuff>();
             buff.parent = table;
             buff.id = 2101;
             buff.buffName = "疾行";
@@ -62,7 +114,7 @@ namespace YLFramework.Tests.Extensions.Domain
             var window = Create<BuffConfigsWindow>();
             window.SetCurrentConfigs(table);
             window.SetSelection(buff.id);
-            return CheckSelection(window, buff.id, buff.buffName, "gameplay-buff");
+            return CheckSelection(window, buff.id, buff.buffName, "gameplay-buff", nameof(buff.stackLimit));
         }
 
         [UnityTest, Category("YL.Window")]
@@ -70,7 +122,7 @@ namespace YLFramework.Tests.Extensions.Domain
         {
             var table = Create<MissionsConfig>();
             table.displayName = "山谷委托";
-            var mission = Create<MissionConfigData>();
+            var mission = Create<BeaconMission>();
             mission.parent = table;
             mission.id = 3101;
             mission.missionName = "点亮灯塔";
@@ -79,7 +131,8 @@ namespace YLFramework.Tests.Extensions.Domain
             var window = Create<MissionWindow>();
             window.SetCurrentConfigs(table);
             window.SetSelection(mission.id);
-            return CheckSelection(window, mission.id, mission.missionName, "gameplay-mission");
+            return CheckSelection(window, mission.id, mission.missionName,
+                "gameplay-mission", nameof(mission.rewardCount));
         }
 
         [UnityTest, Category("YL.Window")]
@@ -87,7 +140,7 @@ namespace YLFramework.Tests.Extensions.Domain
         {
             var table = Create<EquipmentsConfig>();
             table.displayName = "旅途装备";
-            var item = Create<EquipmentConfigData>();
+            var item = Create<Longbow>();
             item.parent = table;
             item.id = 4101;
             item.equipmentName = "巡林长弓";
@@ -96,13 +149,13 @@ namespace YLFramework.Tests.Extensions.Domain
             var window = Create<EquipmentWindow>();
             window.SetCurrentConfigs(table);
             window.SetSelection(item.id);
-            return CheckSelection(window, item.id, item.equipmentName, "gameplay-equipment");
+            return CheckSelection(window, item.id, item.equipmentName, "gameplay-equipment", nameof(item.attackPower));
         }
 
         [UnityTest, Category("YL.Window")]
         public IEnumerator Effect()
         {
-            var effect = Create<EffectData>();
+            var effect = Create<WindShield>();
             effect.id = 5101;
             effect.effectName = "风之庇护";
             effect.description = "为目标施加短暂的护盾。";
@@ -120,16 +173,22 @@ namespace YLFramework.Tests.Extensions.Domain
             _restoreSettings = () => cache.SetValue(null, previous);
             cache.SetValue(null, settings);
             var window = Create<EffectConfigsWindow>();
-            return CheckSelection(window, effect.id, effect.effectName, "gameplay-effect");
+            return CheckSelection(window, effect.id, effect.effectName, "gameplay-effect", nameof(effect.shieldPoints));
         }
 
-        private static IEnumerator CheckSelection(EditorWindow window, int id, string title, string captureName)
+        private static IEnumerator CheckSelection(EditorWindow window, int id, string title, string captureName,
+            string fieldName, DashSkill skill = null)
         {
             try
             {
                 window.ShowUtility();
                 window.position = new Rect(80, 80, 1050, 620);
                 var root = window.rootVisualElement;
+                if (window is EquipmentWindow)
+                {
+                    // 只切换该测试窗口内容的主题，保留用户的 Editor 皮肤。
+                    YLEditorTheme.SetDark(root, false);
+                }
                 bool isEffect = window is EffectConfigsWindow;
                 int index = isEffect ? 1 : 0;
                 var entries = root.Q(isEffect ? "effect-tree" : "gameplay-entries") as BaseVerticalCollectionView;
@@ -154,11 +213,101 @@ namespace YLFramework.Tests.Extensions.Domain
                 Assert.That(details.worldBound.xMin, Is.GreaterThanOrEqualTo(entries.worldBound.xMax - 1));
                 Assert.That(root.Q<Label>("gameplay-name").text, Is.EqualTo(title));
                 Assert.That(root.Q<Label>("gameplay-id").text, Is.EqualTo($"ID {id}"));
-                YLFramework.Testing.Editor.YLTestEntry.CaptureWindow(window, captureName);
+                yield return ShowExtension(window, details, fieldName, captureName);
+                if (skill)
+                {
+                    var charges = details.Q("domain-charges").Q<IntegerField>();
+                    Assert.That(charges.value, Is.EqualTo(2));
+                    Assert.That(details.Q("domain-pierceTargets").Q<Toggle>().value, Is.True);
+                    Assert.That(details.Q("domain-launchOffset").Q<Vector2Field>().value, Is.EqualTo(skill.launchOffset));
+                    Assert.That(details.Q("domain-moveDistance").Q<Slider>().value, Is.EqualTo(skill.moveDistance));
+                    Assert.That(details.Q("domain-minimumTravelDistanceAfterBreakingStealth").Q<FloatField>()
+                        .labelElement.isElided, Is.False, "过长的业务名应换行显示。");
+                    charges.Focus();
+                    yield return null;
+                    charges.value = 3;
+                    charges.Blur();
+                    yield return null;
+                    Assert.That(skill.charges, Is.EqualTo(3));
+                    var skills = (SkillWindow)window;
+                    skills.SetSelection(skill.parent.skills[1].id);
+                    Assert.That(details.Q("domain-charges"), Is.Null);
+                    Assert.That(details.Q<TextField>("domain-skillName").value, Is.EqualTo("回旋斩"));
+                    skills.SetSelection(skill.id);
+                    window.position = new Rect(80, 80, 350, 620);
+                    yield return ShowExtension(window, details, fieldName, captureName + "-compact");
+                    Assert.That(root.ClassListContains("gameplay-compact"), Is.True);
+                    var compactNumber = details.Q("domain-charges").Q<IntegerField>();
+                    Assert.That(compactNumber.value, Is.EqualTo(3));
+                    var offset = details.Q("domain-launchOffset").Q<Vector2Field>();
+                    var range = details.Q("domain-moveDistance").Q<Slider>();
+                    Assert.That(range.labelElement.isElided, Is.False, "紧凑滑块应保留完整标签。");
+                    Assert.That(offset.labelElement.worldBound.yMax, Is.LessThanOrEqualTo(
+                        offset.Q<FloatField>().worldBound.yMin + 1), "向量分量在紧凑布局中使用整行宽度。");
+                    compactNumber.Focus();
+                    yield return null;
+                    window.position = new Rect(80, 80, 300, 620);
+                    for (int frame = 0; frame < 30 && details.worldBound.width > 310; frame++)
+                    {
+                        yield return null;
+                    }
+                    yield return null;
+                    Assert.That(details.Q("domain-charges").Q<IntegerField>(), Is.SameAs(compactNumber));
+                    Assert.That(compactNumber.labelElement.worldBound.yMax,
+                        Is.LessThanOrEqualTo(compactNumber.Q(className: "unity-base-field__input").worldBound.yMin + 1));
+                    Assert.That(compactNumber.value, Is.EqualTo(3));
+                }
             }
             finally
             {
                 window.Close();
+            }
+        }
+
+        private static IEnumerator ShowExtension(EditorWindow window, ScrollView details, string fieldName, string name)
+        {
+            var property = details.Q("domain-" + fieldName);
+            Assert.That(property, Is.InstanceOf<UnityEditor.UIElements.PropertyField>());
+            var section = property.GetFirstAncestorOfType<Foldout>();
+            Assert.That(section.text, Is.EqualTo("自定义属性"));
+            for (int frame = 0; frame < 90 && !(property.Q<IntegerField>()?.worldBound.height > 0); frame++)
+            {
+                window.Repaint();
+                yield return null;
+            }
+            details.ScrollTo(section);
+            // 滚动完成后再等一次重绘，避免图形设备仍保留上一项的内容。
+            window.Repaint();
+            yield return null;
+            window.Repaint();
+            yield return null;
+            var number = property.Q<IntegerField>();
+            Assert.That(number.worldBound.height, Is.Positive);
+            Assert.That(details.contentViewport.worldBound.Overlaps(number.worldBound), Is.True);
+            CheckLayout(window, details, section, number);
+            YLFramework.Testing.Editor.YLTestEntry.CaptureWindow(window, name);
+        }
+
+        private static void CheckLayout(EditorWindow window, ScrollView details, Foldout section, IntegerField number)
+        {
+            const string Input = "unity-base-field__input";
+            var input = number.Q(className: Input).worldBound;
+            var label = number.labelElement.worldBound;
+            bool compact = window.rootVisualElement.ClassListContains("gameplay-compact");
+            Assert.That(input.width, Is.Positive.And.LessThanOrEqualTo(113));
+            Assert.That(input.xMax, Is.LessThanOrEqualTo(details.contentViewport.worldBound.xMax + 1));
+            Assert.That(label.width, Is.Positive);
+            if (!compact || label.yMax > input.yMin + 1)
+            {
+                var id = details.Q<IntegerField>(window is EffectConfigsWindow ? "effect-id" : "domain-id");
+                Assert.That(label.width, Is.EqualTo(compact ? 96 : 122).Within(1));
+                Assert.That(input.xMin, Is.EqualTo(id.Q(className: Input).worldBound.xMin).Within(1));
+            }
+            if (window is SkillWindow or BuffConfigsWindow or MissionWindow)
+            {
+                var binding = details.Query<Foldout>().Where(f => f.text == "脚本绑定").First();
+                Assert.That(binding, Is.Not.Null);
+                Assert.That(binding.worldBound.yMin, Is.GreaterThanOrEqualTo(section.worldBound.yMax - 1));
             }
         }
 

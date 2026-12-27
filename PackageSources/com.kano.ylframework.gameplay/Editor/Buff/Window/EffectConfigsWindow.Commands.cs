@@ -202,7 +202,7 @@ namespace YLFramework.Editor.Buff
             fields.AddSpecial(section, nameof(effect.id), (parent, property) =>
             {
                 var input = new IntegerField("效果 ID") { name = "effect-id", isDelayed = true };
-                input.AddToClassList("gameplay-number");
+                input.AddToClassList("yl-form-number");
                 var issue = YLEditorForm.AddIssue(parent, "effect-id-error");
                 int displayed = property.intValue;
                 YLEditorForm.AddField(parent, input, displayed, value =>

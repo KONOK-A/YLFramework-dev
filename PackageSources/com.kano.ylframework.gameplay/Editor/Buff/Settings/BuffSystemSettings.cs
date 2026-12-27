@@ -182,6 +182,9 @@ namespace YLFramework.Editor.Buff
 
         #region 属性
 
+        // Inspector 请求定位时先检查文件，避免首次读取 Instance 创建默认设置。
+        internal static bool HasSettingsFile => File.Exists(GetFilePath());
+
         // 写入前只核对现有登记，不能通过 AllEffectDatas 触发重扫，把刚解除登记的资产重新加入。
         internal bool ContainsEffect(EffectData effect) => effect && allEffectDatas?.Contains(effect) == true;
 

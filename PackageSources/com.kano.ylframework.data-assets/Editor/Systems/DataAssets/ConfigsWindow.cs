@@ -123,8 +123,10 @@ namespace YLFramework.Editor.DataAssets
             // 其他工具直接改列表再 SetDirty 时，Unity 不一定发布可撤销的属性变更事件。
             _view.schedule.Execute(() =>
             {
-                if ((current && EditorUtility.GetDirtyCount(current) != _rootVersion) ||
-                    (_selected && EditorUtility.GetDirtyCount(_selected) != _detailVersion))
+                if ((current && (EditorUtility.GetDirtyCount(current) != _rootVersion ||
+                    Controller.CanEditRoot(current) != _canEditRoot)) ||
+                    (_selected && (EditorUtility.GetDirtyCount(_selected) != _detailVersion ||
+                    Controller.CanEditEntry(current, _selected) != _canEditSelection)))
                 {
                     RequestRefresh();
                 }
@@ -155,6 +157,8 @@ namespace YLFramework.Editor.DataAssets
             _settings = new ScrollView { name = "data-settings" };
             _details.contentContainer.AddToClassList("data-scroll-content");
             _settings.contentContainer.AddToClassList("data-scroll-content");
+            YLEditorForm.AdaptToWidth(_details.contentContainer);
+            YLEditorForm.AdaptToWidth(_settings.contentContainer);
             _split.Right.Add(_details);
             _split.Right.Add(_settings);
             _split.Right.RegisterCallback<FocusInEvent>(evt => UpdateSaveState(evt.target as VisualElement));
@@ -293,6 +297,7 @@ namespace YLFramework.Editor.DataAssets
         {
             ReleaseEntries();
             ReleaseDetails();
+            _scrollToDiagnostics = false;
             ReleaseSettings();
             _observedAssets.Clear();
             _diagnostics = Array.Empty<DataAssetDiagnostic>();
@@ -348,7 +353,13 @@ namespace YLFramework.Editor.DataAssets
             {
                 ApplyCurrentConfigs(_nextRoot);
             }
-            _canEditRoot = Controller.CanEditRoot(current);
+            bool canEditRoot = Controller.CanEditRoot(current);
+            if (_canEditRoot != canEditRoot)
+            {
+                ReleaseSettings();
+                ReleaseDetails();
+                _canEditRoot = canEditRoot;
+            }
             _table.text = current ? TableName(current) + "   ▾" : "选择配表   ▾";
             _table.tooltip = current ? AssetDatabase.GetAssetPath(current) : "选择配表";
             _locate.tooltip = current ? "在 Project 中定位当前配表" : "请先选择配表";
@@ -445,9 +456,13 @@ namespace YLFramework.Editor.DataAssets
             // 延迟字段提交后保存点击时的根，即便用户已经切换配表。
             EditorApplication.delayCall += () =>
             {
-                if (root)
+                if (Controller.CanEditRoot(root))
                 {
                     RunAuthorCommand(() => Controller.Save(root), "保存配表失败");
+                }
+                else if (this && root == current)
+                {
+                    RequestRefresh();
                 }
             };
         }

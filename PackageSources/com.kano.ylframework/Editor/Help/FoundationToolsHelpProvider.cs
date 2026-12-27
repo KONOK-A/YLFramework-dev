@@ -80,8 +80,8 @@ namespace YLFramework.Editor.Help
                     new[] { typeof(DisableEdit), typeof(CustomClassNameGui), typeof(CustomPropertyGui) },
                     HelpBlock.Paragraph("必要 Drawer", "DisableEdit的原生Drawer位于Editor主体，只在编辑器禁用序列化字段及子属性并恢复GUI状态；普通C# property不会因此变成可序列化字段。" +
                         "Attributes源码归Foundation，元数据不消费上层Core逻辑；主体身份与源码边界分开核验。"),
-                    HelpBlock.Paragraph("显式扩展元数据", "CustomClassNameGui 保存类型显示名；CustomPropertyGui 是抽象字段绘制契约，当前没有内置自动扫描器或通用 Inspector 消费者。" +
-                        "自定义 Editor 须显式读取并调用；OnPropertyGui 及其业务 override 必须保持 #if UNITY_EDITOR 隔离，Player 不包含该方法。"),
+                    HelpBlock.Paragraph("显式扩展元数据", "CustomClassNameGui 保存类型显示名。为可编辑的扩展字段标注 CustomPropertyGui 后，Gameplay 和 DataAssets 配置窗口会用你的绘制器替代该字段的内置控件。" +
+                        "普通 Inspector 不会自动调用它。OnPropertyGui 及其业务 override 须保持 #if UNITY_EDITOR 隔离，Player 不包含该方法。"),
                     HelpBlock.Notice("声明与文档", "精选 API 来自真实编译元数据，读取不构造对象或访问静态实例属性。缺少 XML 时仍显示声明，不按名字编造摘要。" +
                         "在 Core 帮助中按诊断 ID 或中文规则名称搜索改正建议，点击对应规则即可打开 Attributes 文档。"),
                     Document("Attributes、分析器与配置", "Modules/Attributes.md"))

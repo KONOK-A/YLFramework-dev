@@ -375,7 +375,7 @@ namespace YLFramework.Editor.Mission
                 row.Bind(slot, icon, data.id.ToString(), Title(data), data.description);
             }
 
-            protected override void BuildFields(DomainFields fields, MissionConfigData data)
+            protected override Foldout BuildFields(DomainFields fields, MissionConfigData data)
             {
                 var details = View.Details;
                 fields.AddSection(details, "基础信息", nameof(data.missionName), nameof(data.id),
@@ -385,7 +385,7 @@ namespace YLFramework.Editor.Mission
                     MissionConditionsView.Add(parent, _window, data, property, () => IsCurrent(data),
                         version => ReferenceChanged(data, version)));
                 fields.AddSection(details, "任务奖励", nameof(data.rewards));
-                fields.AddSection(details, "脚本绑定", nameof(data.missionTypeClassFullName), "m_Script");
+                return fields.AddSection(details, "脚本绑定", nameof(data.missionTypeClassFullName), "m_Script");
             }
 
             protected override void AddCreationItems(YLEditorMenu menu, string prefix)

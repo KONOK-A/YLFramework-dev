@@ -49,6 +49,40 @@ namespace YLFramework.Editor.Buff
         [MenuItem("YLFramework/玩法/效果配置", false, 35)]
         private static void Open() => OpenEffect(null);
 
+        // Inspector 只定位原资产。先用效果树相同的重号规则核对登记，避免打开窗口后选中其他资产或触发空表同步。
+        internal static string InspectorOpenIssue(EffectData effect)
+        {
+            try
+            {
+                if (!BuffSystemSettings.HasSettingsFile)
+                {
+                    return "尚无效果登记设置。请先打开「YLFramework/玩法/效果配置」初始化登记。";
+                }
+                var settings = BuffSystemSettings.Instance;
+                if (!settings.ContainsEffect(effect))
+                {
+                    return "该效果未登记。请在「项目设置 → YLFramework → Buff」核对登记。" +
+                        "\n已有资产可用 BuffSystemSettings.Instance.AddEffectData 登记。";
+                }
+                if (settings.RegisteredEffects.Any(item => !item))
+                {
+                    return "登记中有失效引用。请先打开「YLFramework/玩法/效果配置」更新登记。";
+                }
+                var groups = new EffectGroups();
+                groups.Refresh(string.Empty, null, synchronize: false);
+                if (!groups.ById.TryGetValue(effect.id, out var visible))
+                {
+                    return "该效果缺少类型分组。请在「项目设置 → YLFramework → Buff」核对「按 C# 类型分组」及登记。";
+                }
+                return visible == effect ? null :
+                    $"效果 ID {effect.id} 重复。请先在「效果配置」核对同 ID 的条目并修正编号，再重试。";
+            }
+            catch (Exception error) when (IsSettingsError(error))
+            {
+                return $"请检查「项目设置 → YLFramework → Buff」。\n{error.Message}";
+            }
+        }
+
         /// <summary>打开效果窗口。指定资产时清除筛选并展开它所在的分组。</summary>
         internal static void OpenEffect(EffectData effect)
         {

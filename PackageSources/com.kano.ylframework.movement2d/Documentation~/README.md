@@ -116,6 +116,8 @@ Box / Capsule 查询使用本地 size、绝对缩放和独立角度，不重复�
 
 ## 编辑与所有权
 
+派生 `CharacterController2D`、`Moveable` 或 `PlatformCatcher2D` 时，默认 Inspector 保留原有控件，将派生类新增的可见序列化字段列在「扩展字段」。例如，在 `Moveable` 派生类中声明 `[UnityEngine.Header("路线")] public string routeName;`，单选挂有该组件的对象，展开「扩展字段」即可在「路线」小标题下填写名称。原有「路径来源」仍可使用。为派生组件提供自己的 `CustomEditor` 时，Unity 优先使用该编辑器。
+
 - 角色 Inspector 的「移动与跳跃」「接触检测」默认展开，UnityEvent 归入「事件」。打开「运行时显示接触法线与角度」后，播放期间可在 Scene 视图按青绿色地面、橙色墙面、蓝色头顶识别接触。在播放模式展开「运行状态」查看接触、速度、跳跃次数和当前游戏时间窗口内的累计检测次数。
 - 在 `Moveable` Inspector 选择「路径来源」并维护节点。路径有效时，列表下方显示节点数和单程距离。选择「世界坐标路径」的「编辑路径」，在 Inspector 列表或 Scene 视图选中同一个编号的节点，即可拖动该节点的位置手柄。在「Transform 路径节点」可将多个 Transform 拖入原生列表。展开列表后用「定位节点」下拉菜单在 Scene 视图查看对应节点的位置。
 - 在 `PlatformCatcher2D` Inspector 的「局部检测线段」修改局部起点和终点。点「编辑线段」，在 Inspector 或 Scene 视图选中一个编号的线段，使用它的两个端点手柄。端点跟随 Unity 的移动吸附设置；对象或父级缩放导致变换不可逆时，仍可在 Inspector 输入局部坐标。播放期间展开「最近检测命中」可查看缓存的原始命中顺序和重复项。

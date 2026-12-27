@@ -20,6 +20,12 @@ DataAssets 用于组织共享 ScriptableObject 定义：根保存有序条目引
 
 自定义条目继承 `ScriptableObjectData`；`typeScriptGuid` 为空时使用默认基类，非空时必须解析为可用且无开放泛型参数的条目类型。切换绑定不能排除根中已有条目。
 
+**添加业务字段**　在条目派生类中声明 `[UnityEngine.Header("奖励")] public int amount = 3;`。按上面的步骤新建该类型的条目，展开详情的「自定义属性」，应看到「奖励」小标题和初始值 3。改成 5 后点「保存」，再用「定位条目」找到资产，在默认 Inspector 的「自定义属性」中核对数值。
+
+窗口按 Unity 的可见顺序收集顶层序列化字段。条目的新增字段放在「自定义属性」，`ScriptableObjectConfigs` 派生根的新增字段放在「配表设置」。列表和嵌套对象保留 Unity 的展开方式。`[Header]` 只添加小标题。
+
+可编辑的自有条目若有专用 `CustomEditor`，详情优先显示该编辑器。使用默认详情或「配表设置」时，可给可编辑的新增字段标注 [主包的 `CustomPropertyGui` 派生特性](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/Attributes.md#custompropertygui)，单独替换该字段的绘制方式。当前表借用的外部条目只展示数据，不调用条目的自定义编辑器或字段绘制器。
+
 ## 最小用法
 
 **完整示例** 将 `DataAssetsExample.cs` 挂到场景对象，把已保存的配置根赋给 `root`，并填写要查询的条目 ID。
@@ -108,7 +114,7 @@ Debug.Log(registration.Config.name);
 
 宽窗口可以拖动分隔线。窄窗口使用「条目」「详情」「配表设置」切换，双击条目可打开详情。底栏的问题数能跳到配表诊断，从诊断选「定位列表行」可找到重复 ID 或缺失引用所在的行。右键「创建副本」会为选中的条目创建新资产并分配新的 ID。如果筛选会隐藏新建或刚改名的条目，窗口会自动清除筛选并保留当前操作的条目。手动清除筛选仍会恢复此前隐藏的选项。
 
-编辑条目名称或 ID 后可直接点击顶栏「保存」。外部引用在当前配表窗口中只读，可从可编辑配表的列表右键解除引用，或通过「定位资产」找到原资产。
+编辑条目名称或 ID 后可直接点击顶栏「保存」。外部引用在当前配表窗口中只读，可从可编辑配表的列表右键解除引用，或通过「定位条目」找到原资产。
 
 需要工作簿时，安装 Excel 包并打开 `YLFramework/数据/Excel 数据工作簿`。工作簿路径只按根 GUID 保存到本机 `EditorPrefs`。MiniExcel 和 Excel Editor 后端归 Excel 包所有。安装 Localization 包并添加官方本地化引用字段后，继续使用同一工作簿窗口。引用将由选装适配器在导入、导出时检查。
 

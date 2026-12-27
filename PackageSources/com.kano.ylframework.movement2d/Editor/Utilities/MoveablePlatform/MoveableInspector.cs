@@ -2,16 +2,16 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
-using YLFramework.Editor.Common;
 using YLFramework.Platform2D;
 
 namespace YLFramework.Editor.Platform2D
 {
     /// <summary>编辑移动参数及路径源，并为世界坐标路径提供显式的 Scene 编辑。</summary>
-    [CustomEditor(typeof(Moveable), true)]
+    [CustomEditor(typeof(Moveable), true, isFallback = true)]
     public class MoveableInspector : UnityEditor.Editor
     {
-        private List<SerializedProperty> _properties;
+        private List<SerializedProperty> _extraFields;
+        private bool _showExtraFields = true;
         private UnityEventDrawer _eventDrawer;
         private SerializedProperty _positionType;
         private SerializedProperty _onStartRun;
@@ -31,8 +31,8 @@ namespace YLFramework.Editor.Platform2D
 
         private void OnEnable()
         {
+            _extraFields = MovementInspectorFields.Collect(serializedObject, typeof(Moveable));
             _eventDrawer = new UnityEventDrawer();
-            _properties = serializedObject.GetAllSerializedProperty();
             _positionType = serializedObject.FindProperty("positionType");
             _onStartRun = serializedObject.FindProperty("onStartRun");
             _onMove = serializedObject.FindProperty("onMove");
@@ -46,6 +46,7 @@ namespace YLFramework.Editor.Platform2D
 
         private void OnDisable()
         {
+            MovementInspectorFields.Release(_extraFields);
             Undo.undoRedoPerformed -= ClearListSelection;
             MovementSceneEditing.Finish(this);
 
@@ -58,15 +59,6 @@ namespace YLFramework.Editor.Platform2D
             _onStop?.Dispose();
             _worldNodePositions?.Dispose();
             _transformNodes?.Dispose();
-            if (_properties != null)
-            {
-                foreach (var property in _properties)
-                {
-                    property.Dispose();
-                }
-
-                _properties = null;
-            }
         }
 
         /// <summary>编辑路径源、移动参数及事件。切换路径来源时结束当前 Scene 编辑，不重建已启动的路径快照。</summary>
@@ -97,6 +89,7 @@ namespace YLFramework.Editor.Platform2D
                 MovementInspectorEvents.Draw(_eventDrawer, _onStop, "停止移动时");
             }
 
+            MovementInspectorFields.Draw(_extraFields, ref _showExtraFields);
             if (serializedObject.ApplyModifiedProperties())
             {
                 if (MovementSceneEditing.IsEditing(this))
@@ -219,35 +212,20 @@ namespace YLFramework.Editor.Platform2D
 
         private void DrawMovementFields()
         {
-            foreach (var property in _properties)
+            using (new EditorGUI.DisabledScope(true))
             {
-                switch (property.name)
-                {
-                    case "positionType":
-                    case "positions":
-                    case "transforms":
-                    case "onStartRun":
-                    case "onMove":
-                    case "onPause":
-                    case "onStop":
-                        continue;
-                }
+                DrawField("m_Script", "脚本");
+            }
+            DrawField("speed", "移动速度");
+            DrawField("updateMode", "固定步长", "UpdateMode · FixedUpdate 中使用受时间缩放影响或未缩放的固定步长。");
+            DrawField("moveType", "移动模式");
+            DrawField("delay", "启动延迟（秒）");
+            DrawField("runOnAwake", "Awake 时自动启动");
 
-                using var disabled = new EditorGUI.DisabledScope(property.IsScript());
-                string label = property.name switch
-                {
-                    "m_Script" => "脚本",
-                    "speed" => "移动速度",
-                    "updateMode" => "固定步长",
-                    "moveType" => "移动模式",
-                    "delay" => "启动延迟（秒）",
-                    "runOnAwake" => "Awake 时自动启动",
-                    _ => property.displayName
-                };
-                string tooltip = property.name == "updateMode"
-                    ? "UpdateMode · FixedUpdate 中使用受时间缩放影响或未缩放的固定步长。"
-                    : property.tooltip;
-                EditorGUILayout.PropertyField(property, new GUIContent(label, tooltip), true);
+            void DrawField(string name, string label, string tooltip = null)
+            {
+                using var property = serializedObject.FindProperty(name);
+                EditorGUILayout.PropertyField(property, new GUIContent(label, tooltip ?? property.tooltip), true);
             }
         }
 

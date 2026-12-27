@@ -249,7 +249,7 @@ namespace YLFramework.Editor.Buff
                 row.Bind(slot, icon, data.id.ToString(), Title(data), data.description);
             }
 
-            protected override void BuildFields(DomainFields fields, BuffConfigData data)
+            protected override Foldout BuildFields(DomainFields fields, BuffConfigData data)
             {
                 var details = View.Details;
                 fields.AddSection(details, "基础信息", nameof(data.buffName), nameof(data.id),
@@ -258,7 +258,7 @@ namespace YLFramework.Editor.Buff
                 fields.AddSpecial(details, nameof(data.effects), (parent, _) =>
                     RefreshReferences = BuffEffectsView.Add(parent, _table, data, () => IsCurrent(data),
                         version => ReferenceChanged(data, version)));
-                fields.AddSection(details, "脚本绑定", nameof(data.buffClassFullName), "m_Script");
+                return fields.AddSection(details, "脚本绑定", nameof(data.buffClassFullName), "m_Script");
             }
 
             protected override void AddCreationItems(YLEditorMenu menu, string prefix)

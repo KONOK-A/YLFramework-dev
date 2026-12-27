@@ -248,7 +248,7 @@ namespace YLFramework.Editor.Skill
                 row.Bind(slot, icon, data.id.ToString(), Title(data), data.description);
             }
 
-            protected override void BuildFields(DomainFields fields, SkillConfigData data)
+            protected override Foldout BuildFields(DomainFields fields, SkillConfigData data)
             {
                 var details = View.Details;
                 fields.AddSection(details, "基础信息", nameof(data.skillName), nameof(data.id),
@@ -258,7 +258,7 @@ namespace YLFramework.Editor.Skill
                 fields.AddSpecial(details, nameof(data.simultaneousSkillIds), (parent, _) =>
                     RefreshReferences = SkillLinksView.Add(parent, _table, data, () => IsCurrent(data),
                         version => ReferenceChanged(data, version)));
-                fields.AddSection(details, "脚本绑定", nameof(data.skillClassFullName), "m_Script");
+                return fields.AddSection(details, "脚本绑定", nameof(data.skillClassFullName), "m_Script");
             }
 
             protected override void AddCreationItems(YLEditorMenu menu, string prefix)

@@ -97,12 +97,10 @@
 }
 
 .yl-shell .gameplay-content {
-    --yl-form-label-width: 122px;
     padding: 10px;
 }
 
 .yl-shell.gameplay-compact .gameplay-content {
-    --yl-form-label-width: 96px;
     padding: 6px;
 }
 
@@ -111,16 +109,8 @@
     padding: 8px 12px 12px 8px;
 }
 
-.yl-shell #gameplay-details .gameplay-number > .unity-base-field__input { max-width: 112px; }
-
 .yl-shell #gameplay-details .yl-card.yl-form-section > .unity-foldout__toggle .unity-foldout__text {
     -unity-font-style: bold;
-}
-
-.yl-shell #gameplay-details .yl-card .unity-base-field__label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .yl-shell .yl-tab-strip #gameplay-locate {

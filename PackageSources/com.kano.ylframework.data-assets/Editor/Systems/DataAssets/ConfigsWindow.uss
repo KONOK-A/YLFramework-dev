@@ -131,7 +131,6 @@
 }
 #data-window .data-heading #data-title { margin: 0; font-size: 15px; }
 #data-window #data-identity { flex-shrink: 0; margin: 0 2px; }
-#data-window #data-id > .unity-base-field__input { max-width: 112px; }
 #data-window #data-details .yl-card > .unity-foldout > .unity-foldout__toggle .unity-foldout__text {
     -unity-font-style: bold;
 }
@@ -141,8 +140,6 @@
     margin: 0 0 0 6px;
     padding: 0 8px;
 }
-#data-window .yl-card .unity-base-field { margin: 3px 0; }
-#data-window .yl-card .unity-base-field__label { width: 122px; min-width: 122px; }
 #data-window .data-description .unity-base-text-field__input { min-height: 48px; white-space: normal; }
 #data-window #data-preview {
     height: 44px;

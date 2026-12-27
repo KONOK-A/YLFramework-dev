@@ -819,6 +819,41 @@ namespace YLFramework.Tests.DataAssets
         }
 
         [UnityTest]
+        public IEnumerator LockingTheTableBetweenClickAndSaveKeepsTheDiskVersion()
+        {
+            var path = global::YLFramework.Testing.PackageTestPaths.Physical(AssetDatabase.GetAssetPath(_root));
+            var before = File.ReadAllBytes(path);
+            var originalFlags = _root.hideFlags;
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                _root.displayName = "待保存的配表";
+                EditorUtility.SetDirty(_root);
+                window.SetCurrentConfigs(_root);
+                window.ShowUtility();
+                var save = window.rootVisualElement.Q<Button>("data-save");
+                yield return WaitFor(() => save.enabledInHierarchy);
+                using (var submit = NavigationSubmitEvent.GetPooled())
+                {
+                    submit.target = save;
+                    save.SendEvent(submit);
+                }
+                _root.hideFlags |= HideFlags.NotEditable;
+                bool flushed = false;
+                EditorApplication.delayCall += () => flushed = true;
+                yield return WaitFor(() => flushed);
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
+                Assert.That(EditorUtility.IsDirty(_root), Is.True);
+            }
+            finally
+            {
+                _root.hideFlags = originalFlags;
+                window.SetCurrentConfigs(null);
+                window.Close();
+            }
+        }
+
+        [UnityTest]
         public IEnumerator SavingFromTheWindowCommitsTheClickedRootBeforeDeferredTableSwitch()
         {
             var own = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
@@ -952,7 +987,7 @@ namespace YLFramework.Tests.DataAssets
             element.SendEvent(up);
         }
 
-        private static IEnumerator WaitFor(Func<bool> ready, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+        internal static IEnumerator WaitFor(Func<bool> ready, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
         {
             double deadline = EditorApplication.timeSinceStartup + 5;
             while (!ready() && EditorApplication.timeSinceStartup < deadline)
@@ -982,6 +1017,212 @@ namespace YLFramework.Tests.DataAssets
             Assert.Throws<InvalidOperationException>(() => ScriptableObjectConfigsController.DeleteRoot(_root, true));
             Assert.That(AssetDatabase.LoadAssetAtPath<ScriptableObjectData>(path), Is.SameAs(owned));
             Assert.That(_root && unrelated, Is.True);
+        }
+    }
+
+    public class DataAssetLayoutTests
+    {
+        private sealed class PreviewRoot : ScriptableObjectConfigs
+        {
+            [DropChance] public int capacity = 64;
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator DerivedPropertiesFitThePaneAndFollowTheSelectedAsset()
+        {
+            string path = $"Assets/__DataLayout_{Guid.NewGuid():N}.asset";
+            var table = ScriptableObject.CreateInstance<ScriptableObjectConfigs>();
+            var preview = ScriptableObject.CreateInstance<PreviewRoot>();
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            var root = window.rootVisualElement;
+            try
+            {
+                table.displayName = "物品配置";
+                AssetDatabase.CreateAsset(table, path);
+                var owned = AddItem("银月草", 12);
+                var borrowed = AddItem("清泉水", 6);
+                borrowed.parent = null;
+                EditorUtility.SetDirty(table);
+                AssetDatabase.SaveAssetIfDirty(table);
+                window.SetCurrentConfigs(table);
+                window.ShowUtility();
+                window.position = new Rect(60, 60, 1040, 680);
+                yield return DataAssetAuthoringTests.WaitFor(() => root.Q<ListView>("data-entries")?.itemsSource?.Count == 2);
+                var entries = root.Q<ListView>("data-entries");
+                entries.SetSelection(0);
+                var details = root.Q<ScrollView>("data-details");
+                yield return DataAssetAuthoringTests.WaitFor(() => details.Q<Vector3Field>()?.worldBound.width > 0);
+                var offset = details.Q<Vector3Field>();
+                var amount = Property(nameof(owned.amount)).Q<IntegerField>();
+                Assert.That(amount.value, Is.EqualTo(12));
+                Assert.That(offset.value, Is.EqualTo(owned.spawnOffset));
+                Assert.That(Property(nameof(owned.itemNotes)).Q<TextField>().multiline, Is.True);
+                Assert.That(Property(nameof(owned.bonusLevels)), Is.Not.Null);
+                yield return Capture("data-wide");
+                float wideWidth = details.worldBound.width;
+                float wideAmount = amount.Q(className: "unity-base-field__input").worldBound.width;
+
+                window.position = new Rect(60, 60, 660, 680);
+                yield return DataAssetAuthoringTests.WaitFor(() => details.worldBound.width < wideWidth - 100);
+                yield return Capture("data-narrow");
+                Assert.That(Property(nameof(owned.amount)).GetFirstAncestorOfType<Foldout>().text, Is.EqualTo("自定义属性"));
+                Assert.That(wideAmount, Is.InRange(80f, 114f));
+                Assert.That(details.contentViewport.worldBound.Overlaps(offset.worldBound), Is.True);
+                Assert.That(offset.worldBound.xMax, Is.LessThanOrEqualTo(details.worldBound.xMax + 1));
+                var components = offset.Query<FloatField>().ToList();
+                Assert.That(components, Has.Count.EqualTo(3));
+                foreach (var component in components)
+                {
+                    Assert.That(component.labelElement.worldBound.width, Is.LessThan(48));
+                    Assert.That(component.Q(className: "unity-base-field__input").worldBound.width, Is.GreaterThan(20));
+                }
+
+                Undo.IncrementCurrentGroup();
+                amount.value = 27;
+                yield return DataAssetAuthoringTests.WaitFor(() => owned.amount == 27);
+                Undo.FlushUndoRecordObjects();
+                Undo.PerformUndo();
+                yield return DataAssetAuthoringTests.WaitFor(() => owned.amount == 12 && amount.value == 12);
+
+                // 两张布局图之后再滚到自绘行。只改 SerializedProperty，由窗口负责提交。
+                string drawerName = "data-custom-" + nameof(owned.dropChance);
+                var drawer = details.Q<IMGUIContainer>(drawerName);
+                Assert.That(drawer, Is.Not.Null);
+                Assert.That(Property(nameof(owned.dropChance)), Is.Null);
+                yield return IncrementChance(21);
+                var firstCursor = owned.LastCursor;
+                Assert.That(firstCursor, Is.Not.Null);
+                yield return null;
+                yield return IncrementChance(22);
+                Assert.That(owned.LastCursor, Is.SameAs(firstCursor));
+
+                // 权限变化不影响归属。旧容器在下一轮刷新前也不得调用绘制器。
+                foreach (var locked in new Object[] { owned, table })
+                {
+                    var original = locked.hideFlags;
+                    int beforeLock = DropChanceAttribute.Instances;
+                    try
+                    {
+                        locked.hideFlags |= HideFlags.NotEditable;
+                        Assert.That(ScriptableObjectConfigsController.IsOwned(table, owned), Is.True);
+                        owned.IncrementRequested = true;
+                        drawer.MarkDirtyRepaint();
+                        window.Repaint();
+                        yield return DataAssetAuthoringTests.WaitFor(() =>
+                            details.Q<TextField>("data-name")?.enabledInHierarchy == false);
+                        Assert.That(details.Q<IMGUIContainer>(drawerName), Is.Null);
+                        Assert.That(details.Q<PropertyField>(), Is.Null);
+                        Assert.That(DropChanceAttribute.Instances, Is.EqualTo(beforeLock));
+                        Assert.That(owned.IncrementRequested, Is.True);
+                        Assert.That(owned.dropChance, Is.EqualTo(22));
+                    }
+                    finally
+                    {
+                        owned.IncrementRequested = false;
+                        locked.hideFlags = original;
+                    }
+                    yield return DataAssetAuthoringTests.WaitFor(() => details.Q<IMGUIContainer>(drawerName) != null);
+                    drawer = details.Q<IMGUIContainer>(drawerName);
+                }
+                yield return IncrementChance(23);
+                Assert.That(owned.LastCursor, Is.Not.SameAs(firstCursor), "重新绑定不能使用已释放的游标。");
+                int instances = DropChanceAttribute.Instances;
+                entries.SetSelection(1);
+                yield return DataAssetAuthoringTests.WaitFor(() => details.Q<TextField>("data-name")?.value == borrowed.configName);
+                Assert.That(details.Q<PropertyField>(), Is.Null);
+                Assert.That(details.Q<IMGUIContainer>(drawerName), Is.Null);
+                Assert.That(DropChanceAttribute.Instances, Is.EqualTo(instances));
+                Assert.That(borrowed.dropChance, Is.EqualTo(20));
+                Assert.That(details.Q<TextField>("data-name").enabledInHierarchy, Is.False);
+                var levels = details.Query<Foldout>().ToList().Single(foldout =>
+                    foldout.text == ObjectNames.NicifyVariableName(nameof(borrowed.bonusLevels)));
+                Assert.That(levels.childCount, Is.Zero);
+                levels.value = true;
+                Assert.That(levels.Query<TextField>().ToList().Any(field => field.value == "5" && !field.enabledInHierarchy),
+                    Is.True);
+                Assert.That(borrowed.amount, Is.EqualTo(6));
+                entries.SetSelection(0);
+                yield return DataAssetAuthoringTests.WaitFor(() => Property(nameof(owned.amount))?.Q<IntegerField>()?.value == 12);
+
+                OpenSettings();
+                yield return DataAssetAuthoringTests.WaitFor(() => root.Q<ObjectField>("data-class")?.worldBound.width > 0);
+                Assert.That(root.Q<TextField>("data-display-name").enabledInHierarchy, Is.True);
+                instances = DropChanceAttribute.Instances;
+                window.SetCurrentConfigs(preview);
+                yield return DataAssetAuthoringTests.WaitFor(() => entries.itemsSource?.Count == 0);
+                OpenSettings();
+                yield return DataAssetAuthoringTests.WaitFor(() => root.Q<TextField>("data-display-name")?.enabledInHierarchy == false);
+                var settings = root.Q<ScrollView>("data-settings");
+                Assert.That(settings.Q<PropertyField>(), Is.Null, "只读配表不应实例化自定义绘制器。");
+                Assert.That(settings.Q<IMGUIContainer>("data-custom-" + nameof(preview.capacity)), Is.Null);
+                Assert.That(DropChanceAttribute.Instances, Is.EqualTo(instances));
+                Assert.That(settings.Query<TextField>().ToList().Any(field => field.value == "64" && !field.enabledInHierarchy),
+                    Is.True, "只读配表仍要显示自定义值。");
+                Assert.That(preview.capacity, Is.EqualTo(64));
+
+                PropertyField Property(string name) =>
+                    details.Query<PropertyField>().ToList().FirstOrDefault(field => field.bindingPath == name);
+
+                IEnumerator IncrementChance(int expected)
+                {
+                    yield return DataAssetAuthoringTests.WaitFor(() => drawer.worldBound.height > 0);
+                    details.ScrollTo(drawer);
+                    owned.IncrementRequested = true;
+                    drawer.MarkDirtyRepaint();
+                    window.Repaint();
+                    yield return DataAssetAuthoringTests.WaitFor(() =>
+                        !owned.IncrementRequested && owned.dropChance == expected);
+                }
+            }
+            finally
+            {
+                window.SetCurrentConfigs(null);
+                window.Close();
+                Object.DestroyImmediate(preview);
+                if (AssetDatabase.GetAssetPath(table) == path)
+                {
+                    foreach (var item in table.configs)
+                    {
+                        Undo.ClearUndo(item);
+                    }
+                    Undo.ClearUndo(table);
+                    Assert.That(AssetDatabase.DeleteAsset(path), Is.True);
+                }
+                else
+                {
+                    Object.DestroyImmediate(table);
+                }
+            }
+
+            DataAssetTestData AddItem(string title, int count)
+            {
+                var item = ScriptableObject.CreateInstance<DataAssetTestData>();
+                item.name = title;
+                item.configName = title;
+                item.id = table.configs.Count + 1;
+                item.amount = count;
+                item.parent = table;
+                item.spawnOffset = new Vector3(0.5f, 1, -2);
+                item.itemNotes = "生长在林间空地。";
+                table.configs.Add(item);
+                AssetDatabase.AddObjectToAsset(item, table);
+                return item;
+            }
+
+            void OpenSettings()
+            {
+                var button = root.Q<Button>("data-tab-settings");
+                using var submit = NavigationSubmitEvent.GetPooled();
+                submit.target = button;
+                button.SendEvent(submit);
+            }
+
+            IEnumerator Capture(string name)
+            {
+                window.Repaint();
+                yield return null;
+                YLFramework.Testing.Editor.YLTestEntry.CaptureWindow(window, name);
+            }
         }
     }
 }

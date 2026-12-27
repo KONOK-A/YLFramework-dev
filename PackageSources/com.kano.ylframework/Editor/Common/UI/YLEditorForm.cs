@@ -1,5 +1,9 @@
 using System;
+using UnityEditor;
+using UnityEditor.UIElements;
+using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Attributes;
 
 namespace YLFramework.Editor.Common
 {
@@ -77,6 +81,151 @@ namespace YLFramework.Editor.Common
             field.SetValueWithoutNotify(initial);
             field.RegisterValueChangedCallback(evt => change(evt.newValue));
             parent.Add(field);
+        }
+
+        // 普通字段继续使用 PropertyField。自绘器只在这次绑定内有效，写回和刷新仍由窗口负责。
+        internal static IMGUIContainer CreateCustomDrawer(SerializedProperty property, Func<bool> isCurrent,
+            Action<bool> apply, Func<bool> canEdit = null)
+        {
+            var drawer = property.GetAttribute<CustomPropertyGui>();
+            if (drawer == null)
+            {
+                return null;
+            }
+
+            // 由窗口持有并释放稳定的属性游标，绘制器可以在同一次绑定中复用列表等控件。
+            var source = property.serializedObject;
+            var container = new IMGUIContainer(Draw);
+            container.AddToClassList("yl-form-item");
+            return container;
+
+            void Draw()
+            {
+                if (!isCurrent())
+                {
+                    return;
+                }
+                source.UpdateIfRequiredOrScript();
+                using var disabled = new EditorGUI.DisabledScope(canEdit != null && !canEdit());
+                using var change = new EditorGUI.ChangeCheckScope();
+                drawer.OnPropertyGui(property);
+                if (change.changed && isCurrent() && (canEdit == null || canEdit()))
+                {
+                    apply(drawer.ReloadTreeViewOnValueChange);
+                }
+            }
+        }
+
+        // 用详情内容区的可用宽度。拖动分隔条时只改变排版，不重新绑定字段或打断输入。
+        internal static void AdaptToWidth(VisualElement content)
+        {
+            content.AddToClassList("yl-form-details");
+            content.RegisterCallback<GeometryChangedEvent>(evt =>
+            {
+                float width = evt.newRect.width;
+                if (width <= 0 || Mathf.Approximately(width, evt.oldRect.width))
+                {
+                    return;
+                }
+                content.EnableInClassList("yl-form-compact", width < 440);
+            });
+        }
+
+        // 保留 Unity 的 PropertyField 和原生绑定。只整理已知的顶层字段，不进入集合成员或业务绘制器。
+        internal static void StyleProperty(PropertyField field, SerializedProperty property)
+        {
+            field.AddToClassList("yl-form-item");
+            var type = property.propertyType;
+            if (type is SerializedPropertyType.Generic or SerializedPropertyType.ManagedReference)
+            {
+                return;
+            }
+
+            bool slider = false;
+            bool multiline = false;
+            foreach (var attribute in property.GetAttributes<PropertyAttribute>())
+            {
+                switch (attribute)
+                {
+                    case RangeAttribute:
+                        slider = true;
+                        break;
+                    case TextAreaAttribute:
+                    case MultilineAttribute:
+                        multiline = true;
+                        break;
+                    case HeaderAttribute:
+                    case SpaceAttribute:
+                    case MinAttribute:
+                    case TooltipAttribute:
+                    case DelayedAttribute:
+                        break;
+                    default:
+                        return;
+                }
+            }
+
+            if (type == SerializedPropertyType.Boolean)
+            {
+                field.AddToClassList("yl-property-toggle");
+                return;
+            }
+
+            field.AddToClassList("yl-property-row");
+            if (!slider && type is (SerializedPropertyType.Integer or SerializedPropertyType.Float))
+            {
+                field.AddToClassList("yl-form-number");
+            }
+            if (slider || type is SerializedPropertyType.Vector2 or SerializedPropertyType.Vector3 or
+                SerializedPropertyType.Vector4 or SerializedPropertyType.Vector2Int or SerializedPropertyType.Vector3Int)
+            {
+                field.AddToClassList("yl-property-wide");
+            }
+            if (multiline)
+            {
+                field.AddToClassList("yl-property-stacked");
+                return;
+            }
+            field.RegisterCallback<GeometryChangedEvent>(FitCaption);
+        }
+
+        // PropertyField 在绑定时创建标签。只量一次自然宽度，不根据省略后的结果反复切换布局。
+        private static void FitCaption(GeometryChangedEvent evt)
+        {
+            var field = (PropertyField)evt.currentTarget;
+            if (evt.newRect.width <= 0)
+            {
+                return;
+            }
+            field.UnregisterCallback<GeometryChangedEvent>(FitCaption);
+            var label = field.Q<Label>(className: BaseField<int>.labelUssClassName);
+            if (label == null || label.parent.parent != field)
+            {
+                return;
+            }
+
+            YLEditorInteraction.ShowClippedText(label, label);
+            // 与主题的两档标签列减去右侧内边距后相同。
+            const float NormalCaption = 122 - 8;
+            const float CompactCaption = 96 - 8;
+            float width = label.MeasureTextSize(label.text, float.NaN, VisualElement.MeasureMode.Undefined,
+                float.NaN, VisualElement.MeasureMode.Undefined).x;
+            if (width > NormalCaption)
+            {
+                field.AddToClassList("yl-property-stacked");
+                return;
+            }
+
+            // 分栏、嵌套缩进和滚动条都会压缩一行的实际空间。
+            float minimumWidth = field.ClassListContains("yl-property-wide") || width > CompactCaption ? 384 : 260;
+            field.EnableInClassList("yl-property-stacked", evt.newRect.width < minimumWidth);
+            field.RegisterCallback<GeometryChangedEvent>(change =>
+            {
+                if (change.newRect.width > 0 && !Mathf.Approximately(change.oldRect.width, change.newRect.width))
+                {
+                    field.EnableInClassList("yl-property-stacked", change.newRect.width < minimumWidth);
+                }
+            });
         }
 
         internal static Label AddIssue(VisualElement parent, string name, bool warning = false)

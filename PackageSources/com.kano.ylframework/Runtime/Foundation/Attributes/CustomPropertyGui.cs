@@ -8,7 +8,7 @@ namespace YLFramework.Attributes
     /// <remarks>
     /// 抽象特性，仅供派生：编辑器下派生类必须实现 <c>OnPropertyGui</c>，由外部编辑器代码读取字段特性后调用；
     /// Player 构建中不包含该方法，派生类中的重写代码需放在 <c>#if UNITY_EDITOR</c> 内。
-    /// 框架的领域 Inspector 可读取该特性；Player 中只保留元数据，不引入 UnityEditor 引用。
+    /// Gameplay 和 DataAssets 独立配置窗口会读取此特性。Player 中只保留元数据，不引入 UnityEditor 引用。
     /// </remarks>
     [AttributeUsage(AttributeTargets.Field, AllowMultiple = false, Inherited = false)]
     public abstract class CustomPropertyGui : Attribute
@@ -31,7 +31,7 @@ namespace YLFramework.Attributes
         /// 在编辑器中绘制当前字段。
         /// </summary>
         /// <param name="serializedProperty">字段对应的序列化属性。</param>
-        /// <remarks>由接入 Inspector 显式调用；序列化变更的应用与 TreeView 刷新仍由该 Inspector 负责。</remarks>
+        /// <remarks>由接入的编辑器显式调用。序列化变更的应用与列表刷新由宿主负责。</remarks>
         public abstract void OnPropertyGui(UnityEditor.SerializedProperty serializedProperty);
 #endif
     }

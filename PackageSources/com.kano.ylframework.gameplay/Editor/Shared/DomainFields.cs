@@ -5,7 +5,6 @@ using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
-using YLFramework.Attributes;
 using YLFramework.Buff;
 using YLFramework.Editor.Buff;
 using YLFramework.Editor.Common;
@@ -69,14 +68,14 @@ namespace YLFramework.Editor.Domain
                 return;
             }
 
-            var drawer = property.GetAttribute<CustomPropertyGui>();
-            if (drawer == null)
+            var custom = YLEditorForm.CreateCustomDrawer(property, () => !_disposed && _target,
+                reload => ApplyCustom(fieldName, reload), () => CanEdit);
+            if (custom == null)
             {
                 add(parent, property);
                 return;
             }
-
-            var custom = new IMGUIContainer(() => DrawCustom(property, drawer)) { name = "domain-" + fieldName };
+            custom.name = "domain-" + fieldName;
             parent.Add(custom);
         }
 
@@ -99,6 +98,7 @@ namespace YLFramework.Editor.Domain
             string path = property.propertyPath;
             var value = property.contentHash;
             var input = new EntryPropertyField(this) { name = "domain-" + path };
+            YLEditorForm.StyleProperty(input, property);
             parent.Add(input);
             input.BindProperty(property);
             _bindings.Add(input);
@@ -183,27 +183,15 @@ namespace YLFramework.Editor.Domain
             }
         }
 
-        private void DrawCustom(SerializedProperty property, CustomPropertyGui drawer)
+        private void ApplyCustom(string path, bool reload)
         {
-            if (_disposed || !_target)
+            // 业务绘制器也可能在回调内自行应用属性，仍须转发其刷新请求。
+            if (_serialized.hasModifiedProperties)
             {
-                return;
+                AssignMissingParent();
+                _serialized.ApplyModifiedProperties();
             }
-
-            _serialized.UpdateIfRequiredOrScript();
-            using var disabled = new EditorGUI.DisabledScope(!CanEdit);
-            using var change = new EditorGUI.ChangeCheckScope();
-            drawer.OnPropertyGui(property);
-            if (change.changed && CanEdit)
-            {
-                // 业务绘制器也可能在回调内自行应用属性，仍须转发其刷新请求。
-                if (_serialized.hasModifiedProperties)
-                {
-                    AssignMissingParent();
-                    _serialized.ApplyModifiedProperties();
-                }
-                Notify(property.propertyPath, drawer.ReloadTreeViewOnValueChange);
-            }
+            Notify(path, reload);
         }
 
         private void AddStandard(VisualElement parent, SerializedProperty property)
@@ -286,7 +274,7 @@ namespace YLFramework.Editor.Domain
                     break;
                 case SerializedPropertyType.Float:
                     var number = new FloatField(label) { name = "domain-" + path, tooltip = property.tooltip };
-                    number.AddToClassList("gameplay-number");
+                    number.AddToClassList("yl-form-number");
                     YLEditorForm.AddField(parent, number, property.floatValue, value =>
                     {
                         if (CanEdit)
@@ -336,7 +324,7 @@ namespace YLFramework.Editor.Domain
         private void AddId(VisualElement parent, SerializedProperty property)
         {
             var field = new IntegerField("ID") { isDelayed = true, name = "domain-id", tooltip = "在项目同类配表中保持唯一。" };
-            field.AddToClassList("gameplay-number");
+            field.AddToClassList("yl-form-number");
             Label error = null;
             int displayed = property.intValue;
             YLEditorForm.AddField(parent, field, displayed, id =>
