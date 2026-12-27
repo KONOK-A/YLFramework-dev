@@ -33,7 +33,7 @@ $allowedRoots = @($packageRoots | ForEach-Object { "$_/Runtime"; "$_/Editor"; "$
     'Tools/YLFramework.Analyzers/Analyzer',
     'Tools/YLFramework.Analyzers/Tests'
 )
-$allowedFiles = @('Tools/Testing/NUnitHost.cs', 'Tools/Testing/DistributionEntry.cs', 'Tools/Testing/PlayerSmoke.cs',
+$allowedFiles = @('Tools/Testing/NUnitHost.cs', 'Tools/Testing/WindowCapture.cs', 'Tools/Testing/DistributionEntry.cs', 'Tools/Testing/PlayerSmoke.cs',
     'Tools/Testing/HybridCLREntry.cs', 'Tools/Testing/HybridCLRSmoke.cs', 'Tools/Testing/IntegrationEntry.cs', 'Tools/Testing/DevelopmentHostEntry.cs')
 $files = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 

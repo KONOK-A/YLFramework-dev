@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -9,14 +10,181 @@ using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using YLFramework.Attributes;
 using YLFramework.Buff;
+using YLFramework.Editor.Buff;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Domain;
+using YLFramework.Equipment;
 using YLFramework.Mission;
 using YLFramework.Skill;
 using YLFramework.Tests.Extensions.Shared;
+using EquipmentWindow = YLFramework.Editor.Equipment.ConfigsWindow;
+using MissionWindow = YLFramework.Editor.Mission.ConfigsWindow;
 using Object = UnityEngine.Object;
+using SkillWindow = YLFramework.Editor.Skill.ConfigsWindow;
 
 namespace YLFramework.Tests.Extensions.Domain
 {
+    public sealed class GameplayWindowTests
+    {
+        private readonly List<ScriptableObject> _owned = new();
+        private Action _restoreSettings;
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator Skill()
+        {
+            var table = Create<SkillsConfig>();
+            table.displayName = "游侠技能";
+            var skill = Create<SkillConfigData>();
+            skill.parent = table;
+            skill.id = 1101;
+            skill.skillName = "踏风";
+            skill.description = "向前冲刺一段距离。";
+            skill.cooldownSeconds = 6;
+            table.skills.Add(skill);
+            var window = Create<SkillWindow>();
+            window.SetCurrentConfigs(table);
+            window.SetSelection(skill.id);
+            return CheckSelection(window, skill.id, skill.skillName, "gameplay-skill");
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator Buff()
+        {
+            var table = Create<BuffsConfig>();
+            table.displayName = "战斗状态";
+            var buff = Create<BuffConfigData>();
+            buff.parent = table;
+            buff.id = 2101;
+            buff.buffName = "疾行";
+            buff.description = "短时间内提升移动速度。";
+            buff.duration = 5;
+            table.buffs.Add(buff);
+            var window = Create<BuffConfigsWindow>();
+            window.SetCurrentConfigs(table);
+            window.SetSelection(buff.id);
+            return CheckSelection(window, buff.id, buff.buffName, "gameplay-buff");
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator Mission()
+        {
+            var table = Create<MissionsConfig>();
+            table.displayName = "山谷委托";
+            var mission = Create<MissionConfigData>();
+            mission.parent = table;
+            mission.id = 3101;
+            mission.missionName = "点亮灯塔";
+            mission.description = "沿山路抵达北岸，点亮灯塔。";
+            table.missions.Add(mission);
+            var window = Create<MissionWindow>();
+            window.SetCurrentConfigs(table);
+            window.SetSelection(mission.id);
+            return CheckSelection(window, mission.id, mission.missionName, "gameplay-mission");
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator Equipment()
+        {
+            var table = Create<EquipmentsConfig>();
+            table.displayName = "旅途装备";
+            var item = Create<EquipmentConfigData>();
+            item.parent = table;
+            item.id = 4101;
+            item.equipmentName = "巡林长弓";
+            item.description = "适合山地巡逻的轻型长弓。";
+            table.Equipments.Add(item);
+            var window = Create<EquipmentWindow>();
+            window.SetCurrentConfigs(table);
+            window.SetSelection(item.id);
+            return CheckSelection(window, item.id, item.equipmentName, "gameplay-equipment");
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator Effect()
+        {
+            var effect = Create<EffectData>();
+            effect.id = 5101;
+            effect.effectName = "风之庇护";
+            effect.description = "为目标施加短暂的护盾。";
+
+            // 效果窗口首次读取空登记时会扫描资产并保存项目设置。预填两份内存登记，再临时替换缓存。
+            var settings = Create<BuffSystemSettings>();
+            const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(BuffSystemSettings).GetField("allEffectDatas", Fields).SetValue(settings,
+                new List<EffectData> { effect });
+            typeof(BuffSystemSettings).GetField("allEffectDataWithType", Fields).SetValue(settings,
+                new List<GroupEffectData> { new GroupEffectData { effectDatas = { effect } } });
+            var cache = typeof(ProjectSettingsScriptableObject<BuffSystemSettings>)
+                .GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic);
+            var previous = cache.GetValue(null);
+            _restoreSettings = () => cache.SetValue(null, previous);
+            cache.SetValue(null, settings);
+            var window = Create<EffectConfigsWindow>();
+            return CheckSelection(window, effect.id, effect.effectName, "gameplay-effect");
+        }
+
+        private static IEnumerator CheckSelection(EditorWindow window, int id, string title, string captureName)
+        {
+            try
+            {
+                window.ShowUtility();
+                window.position = new Rect(80, 80, 1050, 620);
+                var root = window.rootVisualElement;
+                bool isEffect = window is EffectConfigsWindow;
+                int index = isEffect ? 1 : 0;
+                var entries = root.Q(isEffect ? "effect-tree" : "gameplay-entries") as BaseVerticalCollectionView;
+                var details = root.Q<ScrollView>("gameplay-details");
+                Assert.That(entries, Is.Not.Null);
+                Assert.That(details, Is.Not.Null);
+                for (int frame = 0; frame < 90; frame++)
+                {
+                    window.Repaint();
+                    yield return null;
+                    if (entries.GetRootElementForIndex(index)?.worldBound.height > 0 && details.worldBound.width > 0)
+                    {
+                        break;
+                    }
+                }
+                // 几何完成时，窗口的第一帧可能尚未提交给图形设备。
+                window.Repaint();
+                yield return null;
+                Assert.That(entries.selectedIndex, Is.EqualTo(index));
+                Assert.That(entries.GetRootElementForIndex(index)?.worldBound.height, Is.Positive);
+                Assert.That(details.worldBound.width, Is.Positive);
+                Assert.That(details.worldBound.xMin, Is.GreaterThanOrEqualTo(entries.worldBound.xMax - 1));
+                Assert.That(root.Q<Label>("gameplay-name").text, Is.EqualTo(title));
+                Assert.That(root.Q<Label>("gameplay-id").text, Is.EqualTo($"ID {id}"));
+                YLFramework.Testing.Editor.YLTestEntry.CaptureWindow(window, captureName);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        private T Create<T>() where T : ScriptableObject
+        {
+            var instance = ScriptableObject.CreateInstance<T>();
+            _owned.Add(instance);
+            return instance;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            _restoreSettings?.Invoke();
+            _restoreSettings = null;
+            for (int i = _owned.Count - 1; i >= 0; i--)
+            {
+                if (_owned[i])
+                {
+                    Object.DestroyImmediate(_owned[i]);
+                }
+            }
+            _owned.Clear();
+        }
+    }
+
     public sealed class DomainFieldsWindowTests
     {
         private sealed class ExtraSkill : SkillConfigData

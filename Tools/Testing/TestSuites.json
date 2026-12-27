@@ -204,6 +204,9 @@
     },
     {
       "name": "ResourceAddressables",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets"
+      },
       "shortHostKey": true,
       "prepareAddressablesContent": true,
       "category": "YL.Resource.Addressables",
@@ -400,6 +403,10 @@
     },
     {
       "name": "Reddot",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets",
+        "omitTestClipboard": true
+      },
       "sortingLayer": "",
       "category": "YL.Module.Reddot",
       "assemblies": [],
@@ -930,6 +937,10 @@
     },
     {
       "name": "Utilities",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets",
+        "omitTestClipboard": true
+      },
       "category": "",
       "assemblies": ["YLFramework.Tests.EditMode", "YLFramework.Core.Tests.EditMode", "YLFramework.Tests.PlayMode"],
       "nativeLayout": "Framework",
@@ -984,6 +995,10 @@
     },
     {
       "name": "StateMachine",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets",
+        "omitTestClipboard": true
+      },
       "shortHostKey": true,
       "sortingLayer": "",
       "category": "YL.Module.StateMachine",
@@ -1276,6 +1291,10 @@
     },
     {
       "name": "DataAssets",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets",
+        "omitTestClipboard": true
+      },
       "requiredDailyCategories": ["YL.Contract.DataAssets.ZeroAndEmpty"],
       "prepareSceneTemplates": true,
       "prepareSessionScene": true,
@@ -1720,6 +1739,10 @@
     },
     {
       "name": "Audio",
+      "executionInputs": {
+        "packageContent": "CodeAndAssets",
+        "omitTestClipboard": true
+      },
       "prepareAddressablesConsumerContent": true,
       "prepareSceneTemplates": true,
       "prepareSessionScene": true,

@@ -11,7 +11,7 @@ using UnityEngine;
 namespace YLFramework.Testing.Editor
 {
     /// <summary>Official UTF adapter for an explicitly owned CLI host, not the user's open project.</summary>
-    public static class YLTestEntry
+    public static partial class YLTestEntry
     {
         private const string PendingKey = "YLTesting.Request";
         private const string PhaseKey = "YLTesting.Phase";
@@ -24,6 +24,20 @@ namespace YLFramework.Testing.Editor
         private static bool _finishing;
         private static bool _phaseFinished;
         private static int _exitCode;
+
+        /// <summary>仅在指定实拍的独立图形宿主中，保存当前测试窗口及其布局。</summary>
+        public static void CaptureWindow(EditorWindow window, string name)
+        {
+            if (_request?.capture == true)
+            {
+                CaptureCurrentWindow(window, name);
+            }
+        }
+
+        // 只有图形宿主装入对应实现，普通测试和开发宿主无取图依赖。
+        static partial void CaptureCurrentWindow(EditorWindow window, string name);
+        static partial void BeginWindowTest(string fullName);
+        static partial void EndWindowTest(string fullName);
 
         /// <summary>CLI entry. Returning leaves the Editor update loop available for asynchronous UTF jobs.</summary>
         public static void Execute()
@@ -400,6 +414,10 @@ namespace YLFramework.Testing.Editor
             {
                 throw new InvalidOperationException("The explicit owned desktop/batch profile does not match the actual Editor.");
             }
+            if ((request.capture && !request.windowRun) || (request.windowRun && (!request.interactiveDesktop || !request.focused)))
+            {
+                throw new InvalidOperationException("Window tests require an explicit focused desktop run.");
+            }
             var workspace = Directory.GetParent(global::YLFramework.Testing.PackageTestPaths.Physical(owner.path))?.Parent;
             if (workspace == null || request.schemaVersion != 1 || request.hostId != owner.id ||
                 request.workspaceId != owner.workspaceId || request.expectedUnityVersion != Application.unityVersion ||
@@ -517,7 +535,14 @@ namespace YLFramework.Testing.Editor
             excluded |= node.Categories != null && _request.excludedCategories != null && node.Categories.Intersect(_request.excludedCategories, StringComparer.Ordinal).Any();
             if (!node.IsSuite && categorized && assembly != null)
             {
-                var row = new TestRow { assembly = assembly, fullName = node.FullName, mode = mode, runState = runState };
+                var row = new TestRow
+                {
+                    assembly = assembly,
+                    fullName = node.FullName,
+                    mode = mode,
+                    runState = runState,
+                    windowCase = node.Categories != null && node.Categories.Contains("YL.Window", StringComparer.Ordinal)
+                };
                 if (excluded)
                 {
                     _excludedTests.Add(row);
@@ -552,7 +577,13 @@ namespace YLFramework.Testing.Editor
                 }
 
                 string mode = _request.firstMode;
-                string output = Path.Combine(Path.GetDirectoryName(_request.output), "Run-" + mode);
+                string directory = Path.GetDirectoryName(_request.output);
+                // 只选中 PlayMode 时，CLI 允许在发现进程中直接启动该模式。
+                if (_request.focused && File.Exists(Path.Combine(directory, "Run-PlayMode", "request.json")))
+                {
+                    mode = "PlayMode";
+                }
+                string output = Path.Combine(directory, "Run-" + mode);
                 string path = Path.Combine(output, "request.json");
                 if (!File.Exists(path))
                 {
@@ -561,9 +592,22 @@ namespace YLFramework.Testing.Editor
 
                 EditorApplication.update -= ContinueAfterDiscovery;
                 var run = ReadRequest(path);
-                var expected = _tests.Where(test => test.mode == mode)
+                var expected = _tests.Where(test => test.mode == mode && (!_request.windowRun || test.windowCase))
                     .Select(test => (test.assembly, test.fullName)).ToHashSet();
+                if (_request.focused)
+                {
+                    // CLI 发布的定向清单必须是刚发现的有效子集，运行请求仍须逐项相等。
+                    var selection = JsonUtility.FromJson<FocusedSelection>(File.ReadAllText(Path.Combine(directory, "selection.json")));
+                    var leaves = selection.tests.Where(test => test.mode == mode).ToArray();
+                    var keys = leaves.Select(test => (test.assembly, test.fullName)).ToHashSet();
+                    if (selection.scope != "Focused" || keys.Count != leaves.Length || !keys.IsSubsetOf(expected))
+                    {
+                        throw new InvalidOperationException("Focused selection differs from this discovery.");
+                    }
+                    expected = keys;
+                }
                 if (run.action != "Run" || run.resultId != _request.resultId || run.inputHash != _request.inputHash ||
+                    run.focused != _request.focused || run.windowRun != _request.windowRun || run.capture != _request.capture ||
                     run.inputSystemOnly != _request.inputSystemOnly ||
                     !string.Equals(run.output, output, StringComparison.OrdinalIgnoreCase) ||
                     run.tests.Length != expected.Count || run.tests.Any(test => test.mode != mode ||
@@ -818,6 +862,18 @@ namespace YLFramework.Testing.Editor
             {
                 if (!test.IsSuite)
                 {
+                    if (_request.windowRun)
+                    {
+                        try
+                        {
+                            BeginWindowTest(test.FullName);
+                        }
+                        catch (Exception error)
+                        {
+                            Fail(error);
+                            return;
+                        }
+                    }
                     WriteProgress("Started", test.FullName);
                 }
             }
@@ -825,6 +881,18 @@ namespace YLFramework.Testing.Editor
             {
                 if (!result.Test.IsSuite)
                 {
+                    if (_request.windowRun)
+                    {
+                        try
+                        {
+                            EndWindowTest(result.Test.FullName);
+                        }
+                        catch (Exception error)
+                        {
+                            Fail(error);
+                            return;
+                        }
+                    }
                     WriteProgress("Finished:" + result.TestStatus, result.Test.FullName);
                 }
             }
@@ -900,8 +968,18 @@ namespace YLFramework.Testing.Editor
             public bool prepareCoreContent;
             public bool prepareLocalizationContent;
             public bool interactiveDesktop;
+            public bool focused;
+            public bool windowRun;
+            public bool capture;
             public string output = string.Empty;
             public TestRow[] tests = Array.Empty<TestRow>();
+        }
+
+        [Serializable]
+        private sealed class FocusedSelection
+        {
+            public string scope;
+            public TestRow[] tests;
         }
 
         [Serializable]
@@ -911,6 +989,7 @@ namespace YLFramework.Testing.Editor
             public string fullName;
             public string mode;
             public string runState;
+            public bool windowCase;
         }
 
         [Serializable]
