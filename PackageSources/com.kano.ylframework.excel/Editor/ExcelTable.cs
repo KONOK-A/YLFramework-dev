@@ -112,9 +112,10 @@ namespace YLFramework.Integrations.Excel.Editor
         internal string Location(int row, ExcelColumn column) => Source + "!" + column.Cell + row + " (" + column.Name + ")";
 
         // 将三行表头与数据写入一个新工作簿，不保留目标文件原有工作表和格式。
-        internal static void Write(string path, IReadOnlyList<ExcelColumn> columns, IEnumerable<IDictionary<string, object>> data, string sheetName)
+        internal static void Write(ExcelOutput output, IReadOnlyList<ExcelColumn> columns,
+            IEnumerable<IDictionary<string, object>> data, string sheetName)
         {
-            if (!string.Equals(Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(Path.GetExtension(output.Path), ".xlsx", StringComparison.OrdinalIgnoreCase))
             {
                 throw new FormatException("工作簿的扩展名必须为 .xlsx。");
             }
@@ -124,8 +125,48 @@ namespace YLFramework.Integrations.Excel.Editor
             rows.Add(columns.ToDictionary(c => c.Name, c => (object)c.Type.ToString().ToLowerInvariant()));
             rows.Add(columns.ToDictionary(c => c.Name, c => (object)(c.Notes ?? string.Empty)));
             rows.AddRange(data);
-            ExcelFiles.WriteAtomic(path, temporary => MiniExcel.SaveAs(temporary, rows, false, sheetName, ExcelType.XLSX,
+            output.Write(temporary => MiniExcel.SaveAs(temporary, rows, false, sheetName, ExcelType.XLSX,
                 new OpenXmlConfiguration { AutoFilter = false, TableStyles = TableStyles.None }));
+        }
+    }
+
+    // 窗口确认绑定当时的路径和文件内容。直接导出的调用方仍允许替换整个文件。
+    internal sealed class ExcelOutput
+    {
+        internal readonly string Path;
+        internal bool ExistedAtCapture => _originalHash != null;
+        private readonly string _originalHash;
+        private readonly string _changedMessage;
+
+        internal ExcelOutput(string path)
+        {
+            Path = path;
+        }
+
+        private ExcelOutput(string path, string changedMessage) : this(System.IO.Path.GetFullPath(path))
+        {
+            _changedMessage = changedMessage ?? throw new ArgumentNullException(nameof(changedMessage));
+            _originalHash = ExcelFiles.Hash(Path);
+        }
+
+        internal static ExcelOutput Capture(string path, string changedMessage) => new ExcelOutput(path, changedMessage);
+
+        internal void Write(Action<string> writer)
+        {
+            if (_changedMessage == null)
+            {
+                ExcelFiles.WriteAtomic(Path, writer);
+                return;
+            }
+
+            ExcelFiles.WriteStaged(Path, temporary =>
+            {
+                writer(temporary);
+                if (ExistedAtCapture ? ExcelFiles.Hash(Path) != _originalHash : File.Exists(Path))
+                {
+                    throw new InvalidOperationException(_changedMessage);
+                }
+            }, replaceExisting: ExistedAtCapture);
         }
     }
 
@@ -164,7 +205,7 @@ namespace YLFramework.Integrations.Excel.Editor
             try
             {
                 writer(temporary);
-                // 恢复已删除的资产时只允许新建。同名文件若在暂存期间出现，让 Move 失败并保留该文件。
+                // 新建时只允许 Move，保留复核后才出现的同名文件。
                 if (replaceExisting && File.Exists(path))
                 {
                     File.Replace(temporary, path, null);

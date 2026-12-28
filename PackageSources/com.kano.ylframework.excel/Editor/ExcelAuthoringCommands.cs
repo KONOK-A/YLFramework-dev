@@ -27,15 +27,19 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <typeparam name="T">决定导出字段的声明行类型。</typeparam>
         /// <param name="values">不含 null 行的导出集合。</param>
         /// <exception cref="ArgumentNullException">确认导出后发现集合为 null。</exception>
-        /// <exception cref="InvalidOperationException">存在空行、字段协议冲突或没有可导出的字段。</exception>
-        public static void ExportList<T>(IEnumerable<T> values)
+        /// <exception cref="InvalidOperationException">存在空行、字段协议冲突、没有可导出的字段或确认后工作簿目标已变化。</exception>
+        public static void ExportList<T>(IEnumerable<T> values) =>
+            ExportList(values, SelectSavePath(), ConfirmOverwrite);
+
+        private static void ExportList<T>(IEnumerable<T> values, string path, Func<string, bool> confirmOverwrite)
         {
-            string path = SavePath();
-            if (path.Length != 0)
+            var output = ConfirmOutput(path, confirmOverwrite);
+            if (output != null)
             {
-                ExcelAuthoring.ListToExcel(values, path);
+                ExcelAuthoring.ExportList(values, output);
             }
         }
+
         /// <summary>选择工作簿并显示自有 ScriptableObject 资产的导入预览。</summary>
         /// <typeparam name="T">行资产的基类型。</typeparam>
         /// <param name="values">owner 实际持有的序列化列表字段。</param>
@@ -56,15 +60,20 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <typeparam name="T">行资产的基类型。</typeparam>
         /// <param name="values">具备唯一稳定 ID 的资产集合。</param>
         /// <exception cref="ArgumentNullException">确认导出后发现集合为 null。</exception>
-        /// <exception cref="InvalidOperationException">行资产缺失、ID 缺失或重复，或导出字段冲突。</exception>
-        public static void ExportScriptableObjects<T>(IEnumerable<T> values) where T : ScriptableObject
+        /// <exception cref="InvalidOperationException">行资产缺失、ID 缺失或重复、导出字段冲突或确认后工作簿目标已变化。</exception>
+        public static void ExportScriptableObjects<T>(IEnumerable<T> values) where T : ScriptableObject =>
+            ExportScriptableObjects(values, SelectSavePath(), ConfirmOverwrite);
+
+        private static void ExportScriptableObjects<T>(IEnumerable<T> values, string path,
+            Func<string, bool> confirmOverwrite) where T : ScriptableObject
         {
-            string path = SavePath();
-            if (path.Length != 0)
+            var output = ConfirmOutput(path, confirmOverwrite);
+            if (output != null)
             {
-                ExcelAuthoring.ScriptableObjectToExcel(values, path);
+                ExcelAuthoring.ExportScriptableObjects(values, output);
             }
         }
+
         /// <summary>创建独立预览窗口并交给窗口管理计划，停用时自动取消未提交的计划。</summary>
         /// <param name="plan">一次性导入计划，显示失败时也会尝试释放。</param>
         /// <returns>已显示的窗口，可订阅其 Applied 事件。</returns>
@@ -103,32 +112,31 @@ namespace YLFramework.Integrations.Excel.Editor
                 throw;
             }
         }
-        // 取得整本工作簿的输出路径，取消选择或拒绝覆盖时返回空字符串。
-        private static string SavePath()
-        {
-            string path = EditorUtility.SaveFilePanel("导出 Excel 工作簿", string.Empty, "Data", "xlsx");
-            if (path.Length != 0 && File.Exists(path) && !EditorUtility.DisplayDialog("覆盖工作簿", "覆盖整个工作簿？现有工作表和格式将被替换。\n" + path, "覆盖", "取消"))
-            {
-                return string.Empty;
-            }
+        private static string SelectSavePath() =>
+            EditorUtility.SaveFilePanel("导出 Excel 工作簿", string.Empty, "Data", "xlsx");
 
-            return path;
+        private static bool ConfirmOverwrite(string path) =>
+            EditorUtility.DisplayDialog("覆盖工作簿", "覆盖整个工作簿？现有工作表和格式将被替换。\n" + path, "覆盖", "取消");
+
+        internal static ExcelOutput ConfirmOutput(string path, Func<string, bool> confirmOverwrite)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                return null;
+            }
+            // 在确认之前记录目标。用户核对期间或枚举行数据期间发生的改动都不能被覆盖。
+            var output = ExcelOutput.Capture(path, "工作簿目标已变更。请重新选择导出路径。");
+            return !output.ExistedAtCapture || confirmOverwrite(output.Path) ? output : null;
         }
     }
 
     /// <summary>显示导入错误和前后差异，并承接显式确认或取消的一次性计划窗口。</summary>
     public sealed partial class ExcelPreviewWindow : EditorWindow
     {
-        private const float InsetPoints = 8f;
-        private const float GapPoints = 6f;
-        private const float ControlHeightPoints = 22f;
-        private const float RowHeightPoints = 22f;
-        private const float FooterHeightPoints = 34f;
         private const float WideWidthPoints = 760f;
         private const int ExcerptCharacterLimit = 12000;
         private const int ExcerptLineLimit = 160;
         private static readonly string[] _filters = { "全部", "新增", "更新", "删除", "错误" };
-        private static readonly string[] _pages = { "列表", "详情" };
 
         private readonly ExcelPreviewSelection _selection = new ExcelPreviewSelection();
         private ExcelImportPlan _plan;
@@ -140,12 +148,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
         private bool _showDetails;
         private bool _showRawError;
-        private Vector2 _listScroll;
-        private Vector2 _detailScroll;
-        private GUIStyle _toolbarStyle;
-        private GUIStyle _rowStyle;
-        private GUIStyle _textStyle;
-        private bool _isDarkSkin;
+        private bool _isConfirming;
 
         /// <summary>窗口持有的当前计划，供外部查看结果。脚本重载后可能为 null，不要另行提交或释放。</summary>
         public ExcelImportPlan Plan => _plan;
@@ -169,31 +172,30 @@ namespace YLFramework.Integrations.Excel.Editor
             _source = null;
             _target = null;
 
-            _selection.Reset(_changes);
-            SetFilter(ErrorCount == 0 ? Filter.All : Filter.Errors);
+            _selection.Reset(_changes, value.PreviewNameField);
+            _selection.SetFilter(ErrorCount == 0 ? Filter.All : Filter.Errors, ErrorCount);
+            _showDetails = false;
+            _showRawError = false;
+            if (_list != null)
+            {
+                CreateGUI();
+            }
         }
 
         internal void SetContext(string sourcePath, string targetAssetPath)
         {
             _source = CreatePathContent(sourcePath);
             _target = CreatePathContent(targetAssetPath);
-            Repaint();
+            if (_list != null)
+            {
+                CreateGUI();
+            }
         }
 
         private void OnEnable()
         {
             titleContent = new GUIContent("YL Excel 导入预览");
             minSize = new Vector2(440, 320);
-        }
-
-        private void SetFilter(Filter filter)
-        {
-            int row = _selection.SetFilter(filter, _changes.Count, ErrorCount);
-            _listScroll = Vector2.zero;
-            _detailScroll = Vector2.zero;
-            _showDetails = false;
-            _showRawError = false;
-            _listScroll.y = Mathf.Max(0, row) * RowHeightPoints;
         }
 
         private string StatusText => _plan?.Result switch
@@ -203,38 +205,33 @@ namespace YLFramework.Integrations.Excel.Editor
             ExcelCommitResult.Cancelled => "已取消",
             ExcelCommitResult.Failed => "应用变更失败",
             ExcelCommitResult.Pending when ErrorCount > 0 => $"有 {ErrorCount} 个错误，无法应用",
-            ExcelCommitResult.Pending when _plan.CanCommit => "等待确认",
+            ExcelCommitResult.Pending when _plan.CanCommit => ConfirmationSummary(),
             ExcelCommitResult.Pending => "当前计划无法应用",
             _ => "预览已失效"
         };
 
-        private void DrawFooter(float width, float height)
+        private string ConfirmationSummary()
         {
-            var footer = new Rect(0, height - FooterHeightPoints, width, FooterHeightPoints);
-            GUI.Box(footer, GUIContent.none, _toolbarStyle);
-            float y = footer.y + (FooterHeightPoints - ControlHeightPoints) * 0.5f;
-            var apply = new Rect(width - InsetPoints - 132f, y, 132f, ControlHeightPoints);
-            var cancel = new Rect(apply.x - GapPoints - 64f, y, 64f, ControlHeightPoints);
-            string status = StatusText;
-            GUI.Label(new Rect(InsetPoints, y, Mathf.Max(0, cancel.x - InsetPoints - GapPoints), ControlHeightPoints),
-                new GUIContent(status, status), _rowStyle);
-            bool pending = _plan?.Result == ExcelCommitResult.Pending;
-            if (GUI.Button(cancel, pending ? "取消" : "关闭"))
+            if (_changes.Count == 0)
             {
-                _plan?.Commit(false);
-                Close();
-                GUIUtility.ExitGUI();
+                return "没有条目差异，仍将执行整批导入";
             }
 
-            using var disabled = new EditorGUI.DisabledScope(_plan?.CanCommit != true);
-            if (GUI.Button(apply, new GUIContent("应用全部变更…", "应用整批变更，包括当前筛选未显示的条目。")))
+            string batch = $"整批 {_changes.Count} 项  ·  删除 {_selection.DeleteCount} 项";
+            if (_selection.Current == Filter.Errors)
             {
-                ConfirmApply();
+                return batch + "  ·  无错误";
             }
+            int visible = _selection.FilteredChanges?.Count ?? _changes.Count;
+            return $"{batch}  ·  显示 {visible} 项";
         }
 
         private void ConfirmApply()
         {
+            if (_isConfirming || _plan?.CanCommit != true)
+            {
+                return;
+            }
             var pending = _plan;
             string message = $"将应用整批导入计划。\n\n{_selection.ChangeSummary}";
             if (_target != null)
@@ -253,11 +250,18 @@ namespace YLFramework.Integrations.Excel.Editor
             }
 
             // 对话框返回时只允许提交被确认的那一份计划，不能将确认沿用到新预览。
-            if (EditorUtility.DisplayDialog("确认应用全部变更", message, "应用全部变更", "取消") &&
-                ReferenceEquals(pending, _plan))
+            _isConfirming = true;
+            try
             {
-                ApplyPlan();
-                GUIUtility.ExitGUI();
+                if (EditorUtility.DisplayDialog("确认应用全部变更", message, "应用全部变更", "取消") &&
+                    this && ReferenceEquals(pending, _plan))
+                {
+                    ApplyPlan();
+                }
+            }
+            finally
+            {
+                _isConfirming = false;
             }
         }
 
@@ -269,7 +273,8 @@ namespace YLFramework.Integrations.Excel.Editor
             }
 
             // 以提交结果决定是否通知，以清理错误决定是否保留窗口。清理失败不能让用户重复执行已经落盘的导入。
-            var result = ExcelPreviewCommit.Apply(_plan, out _applyError);
+            var plan = _plan;
+            var result = ExcelPreviewCommit.Apply(plan, out _applyError);
             if (result == ExcelCommitResult.Applied)
             {
                 try
@@ -278,13 +283,16 @@ namespace YLFramework.Integrations.Excel.Editor
                 }
                 finally
                 {
-                    if (_applyError == null)
+                    if (this && ReferenceEquals(_plan, plan))
                     {
-                        Close();
-                    }
-                    else
-                    {
-                        ShowApplyErrors();
+                        if (_applyError == null)
+                        {
+                            Close();
+                        }
+                        else
+                        {
+                            ShowApplyErrors();
+                        }
                     }
                 }
 
@@ -297,15 +305,7 @@ namespace YLFramework.Integrations.Excel.Editor
         private void ShowApplyErrors()
         {
             SetFilter(Filter.Errors);
-            _showDetails = true;
-            Repaint();
-        }
-
-        private void RefreshLayout()
-        {
-            GUI.FocusControl(null);
-            Repaint();
-            GUIUtility.ExitGUI();
+            ShowDetails(true);
         }
 
         private void OnDisable() => _plan?.Dispose();
@@ -314,11 +314,6 @@ namespace YLFramework.Integrations.Excel.Editor
     /// <summary>在同一窗口编辑工作簿选项、检查 JSON 预览并明确确认写入。</summary>
     public sealed partial class ExcelJsonWindow : EditorWindow
     {
-        private const float ToolbarPadding = 6;
-        private const float ControlHeight = 20;
-        private const float ToolbarHeight = ControlHeight + ToolbarPadding * 2;
-        private const float FooterHeight = 22;
-        private const float PaneInset = 8;
         private const float WideWindowWidth = 720;
 
         private static readonly string[] _pages = { "设置", "预览与结果" };
@@ -343,16 +338,7 @@ namespace YLFramework.Integrations.Excel.Editor
         private bool _isConfirmingExport;
         private bool _showPreviewPage;
         private bool _showExportOptions;
-        private bool _showWorkbookGuide;
-        private bool _showErrors;
         private bool _showExistingJson;
-        private bool _isDarkSkin;
-        private Vector2 _settingsScroll;
-        private Vector2 _previewScroll;
-        private Vector2 _confirmationScroll;
-        private GUIStyle _toolbarStyle;
-        private GUIStyle _pathStyle;
-        private GUIStyle _jsonStyle;
 
         private bool CanGenerate => _workbookIssue == null && _destinationIssue == null;
         private bool CanExport => _preview?.CanCommit == true;
@@ -372,10 +358,14 @@ namespace YLFramework.Integrations.Excel.Editor
         private void OnFocus()
         {
             ValidatePaths();
-            Repaint();
+            RefreshSettings();
         }
 
-        private void OnDisable() => ReleasePreview();
+        private void OnDisable()
+        {
+            _panes = null;
+            ReleasePreview();
+        }
 
         private IReadOnlyList<string> ReadSheetNames() =>
             MiniExcel.GetSheetNames(_workbookPath, new OpenXmlConfiguration { EnableSharedStringCache = false });
@@ -385,21 +375,22 @@ namespace YLFramework.Integrations.Excel.Editor
             if (CanExport)
             {
                 _isConfirmingExport = true;
-                _confirmationScroll = Vector2.zero;
                 _showPreviewPage = true;
+                ShowConfirmation();
             }
         }
 
         // 这里只退出写入确认，保留当前计划供继续核对。放弃预览或更改设置才会取消计划。
-        private void CancelExportConfirmation() => _isConfirmingExport = false;
-
-        private string GetStatus()
+        private void CancelExportConfirmation()
         {
-            if (_isConfirmingExport)
-            {
-                return "待确认导出";
-            }
+            _isConfirmingExport = false;
+            ShowConfirmation();
+        }
 
+        private string GetStatus() => _isConfirmingExport ? "待确认导出" : GetPreviewStatus();
+
+        private string GetPreviewStatus()
+        {
             if (_preview != null)
             {
                 return _preview.Result switch
@@ -488,6 +479,7 @@ namespace YLFramework.Integrations.Excel.Editor
             if (!CanGenerate)
             {
                 _showPreviewPage = false;
+                RefreshView();
                 return;
             }
 
@@ -504,9 +496,8 @@ namespace YLFramework.Integrations.Excel.Editor
             }
 
             _showExistingJson = false;
-            _showErrors = false;
-            _previewScroll = Vector2.zero;
             _showPreviewPage = true;
+            RefreshView();
         }
 
         private void ExportPreview()
@@ -515,7 +506,7 @@ namespace YLFramework.Integrations.Excel.Editor
             {
                 _isConfirmingExport = false;
                 _preview.Commit(true);
-                _previewScroll = Vector2.zero;
+                RefreshView();
             }
         }
 
@@ -524,6 +515,7 @@ namespace YLFramework.Integrations.Excel.Editor
             ReleasePreview();
             _showPreviewPage = false;
             _isPreviewInvalidated = false;
+            RefreshView();
         }
 
         private void InvalidatePreview()
@@ -534,7 +526,7 @@ namespace YLFramework.Integrations.Excel.Editor
                 ReleasePreview();
             }
 
-            Repaint();
+            RefreshView();
         }
 
         private void ReleasePreview()
@@ -547,12 +539,6 @@ namespace YLFramework.Integrations.Excel.Editor
             _change = null;
             _before = default;
             _after = default;
-        }
-
-        private void RefreshLayout()
-        {
-            Repaint();
-            GUIUtility.ExitGUI();
         }
     }
 }

@@ -9,8 +9,10 @@ using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Editor.Resource;
 using YLFramework.Integrations.HybridCLR;
 using YLFramework.Integrations.HybridCLR.Editor;
@@ -516,22 +518,15 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var settingsBytes = File.ReadAllBytes(AssetDatabase.GetAssetPath(settings));
             var backend = PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone);
             var window = ScriptableObject.CreateInstance<HybridCLRWindow>();
-            Type debugger = null;
             try
             {
                 SelectWindowProfile(window, profile);
                 window.ShowUtility();
                 window.position = new Rect(80, 40, 950, 800);
                 window.Focus();
-                yield return null;
-                debugger = BeginGuiCapture(window);
-                window.Repaint();
-                yield return null;
-                ClickCurrentButton(window, debugger, "检查构建输入（只读）");
-                yield return null;
-                window.Repaint();
-                yield return null;
-                Assert.That(HasMissingGroupError(debugger), Is.True,
+                yield return ClickCurrentButton(window, "hybrid-inspect");
+                yield return WaitFor(() => HasMissingGroupError(window), "代码分组错误");
+                Assert.That(HasMissingGroupError(window), Is.True,
                     "The real inspection error must be drawn by the current workbench, not hidden in a private legacy tab.");
                 CollectionAssert.AreEqual(profileBytes, File.ReadAllBytes(AssetDatabase.GetAssetPath(profile)));
                 CollectionAssert.AreEqual(settingsBytes, File.ReadAllBytes(AssetDatabase.GetAssetPath(settings)));
@@ -541,8 +536,6 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             }
             finally
             {
-                if (debugger != null)
-                    debugger.GetMethod("StopDebugging", StaticFlags).Invoke(null, null);
                 window.Close();
                 AssetDatabase.DeleteAsset(root);
             }
@@ -556,44 +549,142 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var first = HybridCLRProfileTools.Create(root + "/First.asset");
             var second = HybridCLRProfileTools.Create(root + "/Second.asset");
             var window = ScriptableObject.CreateInstance<HybridCLRWindow>();
-            Type debugger = null;
             try
             {
                 SelectWindowProfile(window, first);
                 window.ShowUtility();
                 window.position = new Rect(80, 40, 950, 800);
                 window.Focus();
-                yield return null;
-                debugger = BeginGuiCapture(window);
-                window.Repaint();
-                yield return null;
-                ClickCurrentButton(window, debugger, "检查构建输入（只读）");
-                yield return null;
-                window.Repaint();
-                yield return null;
-                Assert.That(HasMissingGroupError(debugger), Is.True);
+                yield return ClickCurrentButton(window, "hybrid-inspect");
+                yield return WaitFor(() => HasMissingGroupError(window), "代码分组错误");
+                Assert.That(HasMissingGroupError(window), Is.True);
 
-                SelectWindowProfile(window, second);
-                window.Repaint();
-                yield return null;
-                ClickCurrentButton(window, debugger, "结果");
-                yield return null;
-                window.Repaint();
-                yield return null;
-                Assert.That(DrawnText(debugger), Has.Some.Contains("执行检查、登记或构建后"));
-                Assert.That(HasMissingGroupError(debugger), Is.False,
+                window.rootVisualElement.Q<ObjectField>("hybrid-profile").value = second;
+                yield return ClickCurrentButton(window, "hybrid-tab-result");
+                yield return WaitFor(() => VisibleText(window).Any(text => text.Contains("执行检查、登记或构建后")), "空结果页");
+                Assert.That(VisibleText(window), Has.Some.Contains("执行检查、登记或构建后"));
+                Assert.That(HasMissingGroupError(window), Is.False,
                     "An inspection result belongs to the input profile selected when it ran.");
             }
             finally
             {
-                if (debugger != null)
-                {
-                    debugger.GetMethod("StopDebugging", StaticFlags).Invoke(null, null);
-                }
-
                 window.Close();
                 AssetDatabase.DeleteAsset(root);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator SavingAnInspectedProfileInvalidatesTheWarningUntilRechecked()
+        {
+            RequireOwnedGuiHost();
+            var folder = NewToolRoot();
+            var profile = HybridCLRProfileTools.Create(folder + "/Game.asset");
+            var window = ScriptableObject.CreateInstance<HybridCLRWindow>();
+            try
+            {
+                profile.projectId = "changed";
+                EditorUtility.SetDirty(profile);
+                SelectWindowProfile(window, profile);
+                window.ShowUtility();
+                window.position = new Rect(80, 40, 950, 720);
+                window.Focus();
+                var root = window.rootVisualElement;
+                yield return ClickCurrentButton(window, "hybrid-inspect");
+                yield return WaitFor(() => IsVisible(root.Q("hybrid-copy")), "检查结果");
+                var report = CurrentReport(window);
+                Assert.That(report, Does.Contain("请手动保存所选配置"));
+                Assert.That(IsVisible(root.Q("hybrid-stale")), Is.False);
+                var header = root.Q("hybrid-result-header").Q<Label>(className: "yl-card-title");
+                Assert.That(header.ClassListContains("yl-error"), Is.True);
+                const string MissingGroup = "请选择现有的官方 Addressables 设置及其所属的可写代码分组。";
+                int occurrences = report.Split(new[] { MissingGroup }, StringSplitOptions.None).Length - 1;
+                Assert.That(occurrences, Is.GreaterThan(1), "多项检查返回同一资源阻断原因。");
+                Assert.That(VisibleText(window).Count(text => text == MissingGroup), Is.EqualTo(1));
+                Assert.That(VisibleText(window), Has.Some.Contains("请手动保存所选配置"));
+
+                yield return ClickCurrentButton(window, "hybrid-save");
+                Assert.That(EditorUtility.IsDirty(profile), Is.False);
+                yield return WaitFor(() => IsVisible(root.Q("hybrid-stale")), "保存改变了检查前提");
+                Assert.That(header.text, Does.StartWith("上次构建输入检查"));
+                Assert.That(header.ClassListContains("yl-error"), Is.False);
+                Assert.That(root.Q<Button>("hybrid-copy").text, Is.EqualTo("复制上次报告"));
+                var history = root.Q<ScrollView>("hybrid-result");
+                Assert.That(history.ClassListContains("hybrid-history"), Is.True);
+                Assert.That(history.Contains(root.Q("hybrid-recheck")), Is.False, "重查操作不随历史报告滚走");
+                Assert.That(root.Q<Label>("hybrid-status").text, Does.Contain("修改前"));
+                Assert.That(CurrentReport(window), Does.Contain(root.Q<Label>("hybrid-stale").text));
+                Assert.That(VisibleText(window), Has.None.Contains("请手动保存所选配置"));
+                Assert.That(VisibleText(window).Count(text => text == MissingGroup), Is.EqualTo(1));
+                Assert.That(CurrentReport(window), Does.Contain("请手动保存所选配置"));
+                Assert.That(CurrentReport(window).Split(new[] { MissingGroup }, StringSplitOptions.None).Length - 1,
+                    Is.EqualTo(occurrences), "完整报告保留各项检查的原始诊断。");
+                var saved = File.ReadAllBytes(AssetDatabase.GetAssetPath(profile));
+                yield return ClickCurrentButton(window, "hybrid-recheck");
+                Assert.That(CurrentReport(window), Does.Not.Contain("请手动保存所选配置"));
+                Assert.That(history.ClassListContains("hybrid-history"), Is.False);
+                Assert.That(root.Q<Button>("hybrid-copy").text, Is.EqualTo("复制报告"));
+                Assert.That(root.Q("hybrid-result-header").Q<Label>(className: "yl-card-title").text,
+                    Does.StartWith("构建输入检查"));
+                Assert.That(IsVisible(root.Q("hybrid-stale")), Is.False);
+                Assert.That(IsVisible(root.Q("hybrid-recheck")), Is.False);
+                CollectionAssert.AreEqual(saved, File.ReadAllBytes(AssetDatabase.GetAssetPath(profile)));
+            }
+            finally
+            {
+                window.Close();
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SavingAChangedBaseInvalidatesTheDependentReportWithoutEditingTheProfile()
+        {
+            RequireOwnedGuiHost();
+            var folder = NewToolRoot();
+            var profile = HybridCLRProfileTools.Create(folder + "/Game.asset");
+            var owner = HybridCLRProfileTools.Create(folder + "/Base.asset");
+            var window = ScriptableObject.CreateInstance<HybridCLRWindow>();
+            try
+            {
+                profile.baseProfile = owner;
+                EditorUtility.SetDirty(profile);
+                AssetDatabase.SaveAssetIfDirty(profile);
+                var before = EditorJsonUtility.ToJson(profile);
+                SelectWindowProfile(window, profile);
+                window.ShowUtility();
+                window.position = new Rect(80, 40, 950, 720);
+                window.Focus();
+                var root = window.rootVisualElement;
+                yield return ClickCurrentButton(window, "hybrid-preflight");
+                yield return WaitFor(() => IsVisible(root.Q("hybrid-copy")), "环境检查结果");
+                Assert.That(IsVisible(root.Q("hybrid-stale")), Is.False);
+
+                owner.appContentCompatibilityId = "changed-base";
+                EditorUtility.SetDirty(owner);
+                AssetDatabase.SaveAssetIfDirty(owner);
+                Assert.That(EditorJsonUtility.ToJson(profile), Is.EqualTo(before));
+                yield return WaitFor(() => IsVisible(root.Q("hybrid-stale")), "另一个窗口已修改并保存引用的基座");
+                Assert.That(CurrentReport(window), Does.Contain(root.Q<Label>("hybrid-stale").text));
+                yield return ClickCurrentButton(window, "hybrid-recheck");
+                Assert.That(CurrentReport(window), Does.Contain("原生构建环境检查"));
+                Assert.That(IsVisible(root.Q("hybrid-stale")), Is.False);
+                Assert.That(EditorJsonUtility.ToJson(profile), Is.EqualTo(before));
+                Assert.That(EditorUtility.IsDirty(profile) || EditorUtility.IsDirty(owner), Is.False);
+            }
+            finally
+            {
+                window.Close();
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        // 核对复制命令使用的报告正文，不在窗口回归中占用系统剪贴板。
+        private static string CurrentReport(HybridCLRWindow window)
+        {
+            var type = typeof(HybridCLRWindow);
+            var result = type.GetField("_result", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+            var format = type.GetMethod("FormatResult", BindingFlags.Static | BindingFlags.NonPublic);
+            return (string)format.Invoke(null, new[] { result });
         }
 
         [UnityTest]
@@ -603,22 +694,15 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var root = NewToolRoot();
             var profile = HybridCLRProfileTools.Create(root + "/Game.asset");
             var window = ScriptableObject.CreateInstance<HybridCLRWindow>();
-            Type debugger = null;
             try
             {
                 SelectWindowProfile(window, profile);
                 window.ShowUtility();
                 window.position = new Rect(80, 40, 950, 800);
                 window.Focus();
-                yield return null;
-                debugger = BeginGuiCapture(window);
-                window.Repaint();
-                yield return null;
-                ClickCurrentButton(window, debugger, "检查构建输入（只读）");
-                yield return null;
-                window.Repaint();
-                yield return null;
-                Assert.That(HasMissingGroupError(debugger), Is.True);
+                yield return ClickCurrentButton(window, "hybrid-inspect");
+                yield return WaitFor(() => HasMissingGroupError(window), "代码分组错误");
+                Assert.That(HasMissingGroupError(window), Is.True);
 
                 Undo.IncrementCurrentGroup();
                 using (var data = new SerializedObject(profile))
@@ -630,34 +714,25 @@ namespace YLFramework.Tests.Integrations.HybridCLR
 
                 Undo.FlushUndoRecordObjects();
                 AssetDatabase.SaveAssetIfDirty(profile);
-                window.Repaint();
-                yield return null;
-                Assert.That(DrawnText(debugger), Has.Some.Contains("此结果来自修改前的配置"));
+                yield return WaitFor(() => VisibleText(window).Any(value => value.Contains("此结果来自修改前的配置")), "历史标记");
+                Assert.That(VisibleText(window), Has.Some.Contains("此结果来自修改前的配置"));
 
                 Undo.PerformUndo();
-                window.Repaint();
-                yield return null;
+                yield return WaitFor(() => VisibleText(window).All(value => !value.Contains("此结果来自修改前的配置")), "恢复当前结果");
                 Assert.That(profile.projectId, Is.Not.EqualTo("edited-profile"));
-                Assert.That(HasMissingGroupError(debugger), Is.True);
-                Assert.That(DrawnText(debugger), Has.None.Contains("此结果来自修改前的配置"));
+                Assert.That(HasMissingGroupError(window), Is.True);
+                Assert.That(VisibleText(window), Has.None.Contains("此结果来自修改前的配置"));
             }
             finally
             {
-                if (debugger != null)
-                {
-                    debugger.GetMethod("StopDebugging", StaticFlags).Invoke(null, null);
-                }
-
                 Undo.ClearUndo(profile);
                 window.Close();
                 AssetDatabase.DeleteAsset(root);
             }
         }
 
-        private static bool HasMissingGroupError(Type debugger) => DrawnText(debugger)
+        private static bool HasMissingGroupError(HybridCLRWindow window) => VisibleText(window)
             .Any(text => text.Contains("Addressables 设置") && text.Contains("代码分组"));
-
-        private const BindingFlags StaticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
         private static void RequireOwnedGuiHost()
         {
@@ -674,55 +749,171 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             state.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        private static Type BeginGuiCapture(HybridCLRWindow window)
+        private static IEnumerator WaitFor(Func<bool> ready, string expected)
         {
-            // Observe the actual Unity IMGUI draw stream; no fields or hooks are added to the product.
-            var debugger = typeof(EditorWindow).Assembly.GetType("UnityEditor.GUIViewDebuggerHelper", true);
-            var parent = typeof(EditorWindow).GetField("m_Parent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            Assert.That(parent, Is.Not.Null);
-            debugger.GetMethod("DebugWindow", StaticFlags).Invoke(null, new[] { parent.GetValue(window) });
-            return debugger;
-        }
-
-        private static object[] DrawInstructions(Type debugger)
-        {
-            var instruction = typeof(EditorWindow).Assembly.GetType("UnityEditor.IMGUIDrawInstruction", true);
-            var list = (IList)Activator.CreateInstance(typeof(System.Collections.Generic.List<>).MakeGenericType(instruction));
-            var method = debugger.GetMethod("GetDrawInstructions", StaticFlags);
-            Assert.That(method, Is.Not.Null);
-            var parameters = method.GetParameters();
-            Assert.That(parameters.Length, Is.InRange(1, 2));
-            method.Invoke(null, parameters.Length == 2 ? new object[] { list, false } : new object[] { list });
-            return list.Cast<object>().ToArray();
-        }
-
-        private static string[] DrawnText(Type debugger) => DrawInstructions(debugger)
-            .Select(item => (GUIContent)item.GetType().GetField("usedGUIContent").GetValue(item)).Where(content => content != null).Select(content => content.text ?? "").ToArray();
-
-        private static void ClickCurrentButton(HybridCLRWindow window, Type debugger, string label)
-        {
-            object[] MatchingButtons() => DrawInstructions(debugger)
-                .Where(item => ((GUIContent)item.GetType().GetField("usedGUIContent").GetValue(item))?.text == label)
-                .ToArray();
-
-            var matches = MatchingButtons();
-            if (matches.Length == 0)
+            double deadline = EditorApplication.timeSinceStartup + 4;
+            while (!ready() && EditorApplication.timeSinceStartup < deadline)
             {
-                const BindingFlags InstanceFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                var editor = typeof(EditorWindow).Assembly;
-                var view = typeof(EditorWindow).GetField("m_Parent", InstanceFlags).GetValue(window);
-                // 批处理 Editor 偶尔尚未绘制新开的浮窗。立即采集本窗口的真实绘制指令。
-                editor.GetType("UnityEditor.GUIView", true).GetMethod("RepaintImmediately", InstanceFlags).Invoke(view, null);
-                matches = MatchingButtons();
+                yield return null;
             }
+            Assert.That(ready(), Is.True, $"等待 {expected} 超时。");
+        }
 
-            Assert.That(matches.Length, Is.EqualTo(1),
-                $"Expected one '{label}' button at {window.position}. Drawn text: {string.Join(" | ", DrawnText(debugger))}");
-            var area = (Rect)matches[0].GetType().GetField("rect").GetValue(matches[0]);
-            Assert.That(area.width, Is.GreaterThan(0));
-            Assert.That(area.height, Is.GreaterThan(0));
-            window.SendEvent(new Event { type = EventType.MouseDown, button = 0, mousePosition = area.center });
-            window.SendEvent(new Event { type = EventType.MouseUp, button = 0, mousePosition = area.center });
+        private static bool IsVisible(VisualElement element)
+        {
+            if (element?.panel == null || !(element.worldBound.height > 0) || !(element.worldBound.width > 0))
+            {
+                return false;
+            }
+            for (var parent = element; parent != null; parent = parent.hierarchy.parent)
+            {
+                if (parent.resolvedStyle.display == DisplayStyle.None || !parent.visible ||
+                    parent.resolvedStyle.opacity == 0 || !element.worldBound.Overlaps(parent.worldBound))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static string[] VisibleText(HybridCLRWindow window) => window.rootVisualElement.Query<Label>().ToList()
+            .Where(IsVisible).Select(label => label.text ?? "").ToArray();
+
+        private static IEnumerator ClickCurrentButton(HybridCLRWindow window, string name)
+        {
+            var root = window.rootVisualElement;
+            yield return WaitFor(() => IsVisible(root.Q<Button>(name)), name);
+            var button = root.Query<Button>(name).ToList().Single();
+            Assert.That(button.enabledInHierarchy, Is.True);
+            var point = button.worldBound.center;
+            Assert.That(root.worldBound.Contains(point), Is.True);
+            window.SendEvent(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = point });
+            window.SendEvent(new Event { type = EventType.MouseUp, button = 0, clickCount = 1, mousePosition = point });
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator TransientProfileExplainsWhyOnlyInspectionIsAvailable()
+        {
+            RequireOwnedGuiHost();
+            var profile = ScriptableObject.CreateInstance<HybridCLRBuildProfile>();
+            var window = ScriptableObject.CreateInstance<HybridCLRWindow>();
+            try
+            {
+                profile.name = "内存配置";
+                SelectWindowProfile(window, profile);
+                window.ShowUtility();
+                window.position = new Rect(80, 40, 960, 560);
+                window.Focus();
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => IsVisible(root.Q("hybrid-save-row")), "临时配置说明");
+                var hint = root.Q("hybrid-save-row").Q<Label>();
+                Assert.That(hint.text, Does.Contain("不能保存").And.Contain("新建不会保留"));
+                Assert.That(root.Q<Button>("hybrid-save").enabledInHierarchy, Is.False);
+                Assert.That(root.Q<Button>("hybrid-base").enabledInHierarchy, Is.False);
+                Assert.That(root.Q<Button>("hybrid-update").enabledInHierarchy, Is.False);
+                Assert.That(root.Q<Button>("hybrid-inspect").enabledInHierarchy, Is.True);
+                Assert.That(EditorUtility.IsPersistent(profile), Is.False);
+            }
+            finally
+            {
+                window.Close();
+                UnityEngine.Object.DestroyImmediate(profile);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator NarrowWindowEditsOnlyTheSelectedProfileAndSavesExplicitly()
+        {
+            RequireOwnedGuiHost();
+            var folder = NewToolRoot();
+            var profile = HybridCLRProfileTools.Create(folder + "/Game.asset");
+            var path = AssetDatabase.GetAssetPath(profile);
+            var before = File.ReadAllBytes(path);
+            var window = ScriptableObject.CreateInstance<HybridCLRWindow>();
+            try
+            {
+                SelectWindowProfile(window, profile);
+                window.ShowUtility();
+                window.position = new Rect(80, 40, 360, 240);
+                window.Focus();
+                var root = window.rootVisualElement;
+                TextField Input() => root.Q("hybrid-field-projectId")?.Q<TextField>();
+                yield return WaitFor(() => IsVisible(Input()), "配置编辑控件");
+                Assert.That(root.ClassListContains("yl-shell"), Is.True);
+                Assert.That(Input().value, Is.EqualTo(profile.projectId));
+                var settings = root.Q("hybrid-field-addressableSettings").Q<ObjectField>();
+                yield return WaitFor(() => settings.labelElement.worldBound.height > 0, "依赖对象字段布局");
+                var input = settings.Q(className: "unity-base-field__input");
+                Assert.That(settings.labelElement.worldBound.xMin, Is.EqualTo(input.worldBound.xMin).Within(1f));
+                var directory = root.Q("hybrid-field-generatedAssetDirectory");
+                var folderField = directory.Q<TextField>();
+                string originalFolder = folderField.value;
+                const string DeepFolder = "Assets/Application/Data/Streaming/Preview/Generated/HotUpdate/Starport";
+                folderField.value = DeepFolder;
+                yield return WaitFor(() => folderField.labelElement.text.Contains("Starport"), "长路径目录名");
+                Assert.That(directory.tooltip, Does.Contain(DeepFolder));
+                Assert.That(profile.generatedAssetDirectory, Is.EqualTo(DeepFolder));
+                folderField.value = originalFolder;
+                yield return WaitFor(() => profile.generatedAssetDirectory == originalFolder &&
+                    !folderField.labelElement.text.Contains("Starport"), "目录已恢复");
+                Assert.That(IsVisible(root.Q("hybrid-inspect")), Is.False);
+                Input().value = "game-revised";
+                yield return WaitFor(() => profile.projectId == "game-revised", "应用编辑");
+                CollectionAssert.AreEqual(before, File.ReadAllBytes(path));
+
+                yield return ClickCurrentButton(window, "hybrid-tab-build");
+                Assert.That(IsVisible(Input()), Is.False);
+                Assert.That(root.Q("hybrid-base").enabledInHierarchy, Is.False);
+                Assert.That(root.Q("hybrid-update").enabledInHierarchy, Is.False);
+                Assert.That(root.Q("hybrid-inspect").enabledInHierarchy, Is.True);
+                Assert.That(root.Q("hybrid-create").tooltip, Is.EqualTo("新建 HybridCLR 构建配置"));
+                var localSave = root.Q<Button>("hybrid-save-before-build");
+                Assert.That(localSave.enabledInHierarchy, Is.True);
+                yield return WaitFor(() => IsVisible(localSave), "窄窗口构建页显示保存入口");
+                Assert.That(root.panel.Pick(localSave.worldBound.center), Is.SameAs(localSave));
+                yield return ClickCurrentButton(window, "hybrid-inspect");
+                yield return WaitFor(() => IsVisible(root.Q("hybrid-copy")), "完整报告");
+                yield return ClickCurrentButton(window, "hybrid-tab-profile");
+                Assert.That(Input().value, Is.EqualTo("game-revised"));
+                yield return ClickCurrentButton(window, "hybrid-save");
+                Assert.That(EditorUtility.IsDirty(profile), Is.False);
+                CollectionAssert.AreNotEqual(before, File.ReadAllBytes(path));
+
+                Assert.That(root.Q("hybrid-base").enabledInHierarchy, Is.True);
+                Assert.That(root.Q("hybrid-update").enabledInHierarchy, Is.True);
+
+                var owner = HybridCLRProfileTools.Create(folder + "/Base.asset");
+                root.Q("hybrid-field-baseProfile").Q<ObjectField>().value = owner;
+                yield return WaitFor(() => profile.baseProfile == owner && EditorUtility.IsDirty(profile), "应用基座引用");
+                AssetDatabase.SaveAssetIfDirty(profile);
+                yield return WaitFor(() => root.Q("hybrid-update").enabledInHierarchy, "当前配置与基座都已保存");
+                var bytes = File.ReadAllBytes(AssetDatabase.GetAssetPath(owner));
+                owner.projectId = "base-revised";
+                EditorUtility.SetDirty(owner);
+                yield return WaitFor(() => !root.Q("hybrid-update").enabledInHierarchy, "引用的基座尚未保存");
+                Assert.That(root.Q("hybrid-save-row").Q<Label>().text, Does.Contain("单独保存").And.Contain("基座"));
+                Assert.That(root.Q<Button>("hybrid-save").enabledInHierarchy, Is.False);
+                Assert.That(root.Q("hybrid-inspect").enabledInHierarchy, Is.True);
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(AssetDatabase.GetAssetPath(owner)));
+                AssetDatabase.SaveAssetIfDirty(owner);
+                yield return WaitFor(() => root.Q("hybrid-update").enabledInHierarchy, "显式保存基座后可核对内容更新");
+                Assert.That(root.Q("hybrid-base").enabledInHierarchy, Is.False);
+
+                var oldInput = Input();
+                root.Q<ObjectField>("hybrid-profile").value = null;
+                yield return WaitFor(() => IsVisible(root.Q("hybrid-empty")), "取消选择");
+                Assert.That(root.Q<Button>("hybrid-save").enabledInHierarchy, Is.False);
+                Assert.That(oldInput.panel, Is.Null);
+                oldInput.value = "stale";
+                Assert.That(profile.projectId, Is.EqualTo("game-revised"));
+            }
+            finally
+            {
+                Undo.ClearUndo(profile);
+                window.Close();
+                AssetDatabase.DeleteAsset(folder);
+            }
         }
 
         [UnityTest]
@@ -738,18 +929,13 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             var bytes = File.ReadAllBytes(AssetDatabase.GetAssetPath(profile));
             var backend = PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone);
             var window = ScriptableObject.CreateInstance<HybridCLRWindow>();
-            Type debugger = null;
             try
             {
                 SelectWindowProfile(window, profile);
                 window.ShowUtility();
                 window.position = new Rect(80, 40, 950, 800);
                 window.Focus();
-                yield return null;
-                debugger = BeginGuiCapture(window);
-                window.Repaint();
-                yield return null;
-                ClickCurrentButton(window, debugger, "检查原生构建环境");
+                yield return ClickCurrentButton(window, "hybrid-preflight");
                 yield return null;
                 var field = typeof(HybridCLRWindow).GetField("_result", BindingFlags.Instance | BindingFlags.NonPublic);
                 Assert.That(field, Is.Not.Null);
@@ -763,9 +949,8 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 Assert.That(report.Stages[0].HasSucceeded, Is.False);
                 Assert.That(report.Stages[0].Error, Is.TypeOf<InvalidDataException>());
                 Assert.That(report.ResourceBuild, Is.Null);
-                window.Repaint();
-                yield return null;
-                var texts = DrawnText(debugger);
+                yield return WaitFor(() => VisibleText(window).Contains("原生构建环境检查失败"), "预检结果");
+                var texts = VisibleText(window);
                 Assert.That(texts, Has.Some.EqualTo("原生构建环境检查失败"));
                 Assert.That(texts, Has.Some.Contains(report.Stages[0].Error.Message));
                 CollectionAssert.AreEqual(bytes, File.ReadAllBytes(AssetDatabase.GetAssetPath(profile)));
@@ -775,8 +960,6 @@ namespace YLFramework.Tests.Integrations.HybridCLR
             }
             finally
             {
-                if (debugger != null)
-                    debugger.GetMethod("StopDebugging", StaticFlags).Invoke(null, null);
                 window.Close();
                 AssetDatabase.DeleteAsset(root);
             }

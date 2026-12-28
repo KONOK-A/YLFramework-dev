@@ -9,7 +9,8 @@ namespace YLFramework.Editor.Equipment
         /// <summary>仅在 Asset 模式绘制资源项目字段与项目选择菜单。</summary>
         public override void OnPropertyGui(SerializedProperty property)
         {
-            if (property.serializedObject.FindProperty("equipmentType").intValue == (int)EquipmentType.Asset)
+            using var mode = property.serializedObject.FindProperty(nameof(EquipmentConfigData.equipmentType));
+            if (mode.intValue == (int)EquipmentType.Asset)
             {
                 EquipmentAuthoring.DrawProject(property);
             }

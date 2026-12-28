@@ -6,10 +6,11 @@ using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 using static YLFramework.Editor.Resource.ResourceWorkbenchFocus;
 using Bundle = YLFramework.Editor.Resource.ResourceBuildAnalysis.Bundle;
-using Selector = YLFramework.Editor.Resource.ResourceWorkbenchMenu.SelectField<string>;
+using Selector = YLFramework.Editor.Common.YLEditorMenu.SelectField<string>;
 
 namespace YLFramework.Editor.Resource
 {
@@ -52,13 +53,8 @@ namespace YLFramework.Editor.Resource
             _workspace.Add(_results);
             var toolbar = Styled(new VisualElement(), "yl-analysis-tools");
             _results.Add(toolbar);
-            var wrapper = Styled(new VisualElement(), "yl-search-wrapper");
-            _search = new ToolbarSearchField { name = "workbench-analysis-search" };
-            wrapper.Add(_search);
-            _placeholder = Styled(LiteralLabel("搜索资源包或资产…"), "yl-search-placeholder");
-            wrapper.Add(_placeholder);
-            ResourceWorkbenchInteraction.BindSearchFocus(_search, _placeholder);
-            toolbar.Add(wrapper);
+            _search = YLEditorSearch.Add(toolbar, "workbench-analysis-search", "搜索资源包或资产…");
+            _placeholder = _search.parent.Q<Label>(className: "yl-search-placeholder");
             _search.RegisterValueChangedCallback(_ =>
             {
                 _query?.Pause();
@@ -99,7 +95,7 @@ namespace YLFramework.Editor.Resource
             _results.Add(_filtered);
             BuildSelectionBar();
             BuildDetail();
-            ResourceWorkbenchInteraction.BindColumnLayout(_table, width =>
+            YLEditorInteraction.BindColumnLayout(_table, width =>
             {
                 _table.columns["group"].visible = width >= 570;
                 _table.columns["location"].visible = width >= 650;
@@ -119,7 +115,7 @@ namespace YLFramework.Editor.Resource
                 virtualizationMethod = CollectionVirtualizationMethod.FixedHeight,
                 showAlternatingRowBackgrounds = AlternatingRowBackground.ContentOnly
             }, "yl-entry-table");
-            ResourceWorkbenchInteraction.BindCollection(table);
+            YLEditorInteraction.BindCollection(table);
             table.columns.stretchMode = Columns.StretchMode.GrowAndFill;
 #if UNITY_6000_0_OR_NEWER
             table.sortingMode = ColumnSortingMode.Custom;
@@ -164,9 +160,14 @@ namespace YLFramework.Editor.Resource
             return table;
         }
 
+        internal Action<string> WriteClipboard
+        {
+            get; set;
+        }
+
         private void OpenRowMenu(MultiColumnListView table, object row, Vector2 position)
         {
-            var menu = new ResourceWorkbenchMenu();
+            var menu = new YLEditorMenu();
             menu.Add("查看详情", () =>
             {
                 int index = CurrentIndex();
@@ -185,7 +186,7 @@ namespace YLFramework.Editor.Resource
                 {
                     if (CurrentIndex() >= 0)
                     {
-                        ResourceWorkbenchInteraction.CopyToClipboard(Root, value, "已复制" + caption);
+                        YLEditorFeedback.CopyToClipboard(Root, value, "已复制" + caption, WriteClipboard);
                     }
                 });
             }
@@ -223,7 +224,7 @@ namespace YLFramework.Editor.Resource
                 makeCell = () =>
                 {
                     var cell = Styled(LiteralLabel(""), "yl-entry-cell-text", "yl-analysis-cell");
-                    ResourceWorkbenchInteraction.ShowClippedText(cell, cell);
+                    YLEditorInteraction.ShowClippedText(cell, cell);
                     return cell;
                 },
                 bindCell = (element, index) =>
@@ -271,7 +272,7 @@ namespace YLFramework.Editor.Resource
             var secondary = _duplicateMode ? _types : _locations;
             secondary.SetValueWithoutNotify(secondary.Choices[0]);
             _search.SetValueWithoutNotify("");
-            ResourceWorkbenchInteraction.RefreshSearch(_search, _placeholder);
+            YLEditorSearch.Refresh(_search, _placeholder);
             Filter();
             _search.Focus();
         }
@@ -414,13 +415,14 @@ namespace YLFramework.Editor.Resource
             _shade.RegisterCallback<PointerDownEvent>(_ => CloseDetail());
             _detail = Styled(new VisualElement { name = "workbench-analysis-detail" }, "yl-analysis-detail");
             var bar = Styled(new VisualElement(), "yl-analysis-heading");
-            _previous = Button("‹ 返回", "yl-secondary", Previous);
+            _previous = Button("返回", "yl-secondary", Previous);
+            YLEditorIcon.Leading(_previous, "arrow-left");
             _previous.name = "workbench-analysis-previous";
             _detailTitle = Styled(LiteralLabel(""), "yl-card-title", "yl-analysis-title");
             _detailTitle.name = "workbench-analysis-detail-title";
             _detailTitle.focusable = true;
             _detailTitle.tabIndex = -1;
-            ResourceWorkbenchInteraction.ShowClippedText(_detailTitle, _detailTitle);
+            YLEditorInteraction.ShowClippedText(_detailTitle, _detailTitle);
             _dismiss = Button("关闭", "yl-secondary", CloseDetail);
             _dismiss.name = "workbench-analysis-close-detail";
             bar.Add(_previous);
@@ -563,7 +565,7 @@ namespace YLFramework.Editor.Resource
                         EditorGUIUtility.PingObject(group);
                     }
                 });
-                ResourceWorkbenchInteraction.ShowClippedText(groupButton, groupButton);
+                YLEditorInteraction.ShowClippedText(groupButton, groupButton);
                 _detailBody.Add(Styled(groupButton, "yl-analysis-link", "yl-tool-action"));
             }
             else
@@ -637,13 +639,14 @@ namespace YLFramework.Editor.Resource
         private Button BundleLink(Bundle target, string caption, string key)
         {
             string name = "workbench-analysis-" + key;
-            var link = Button(caption + "  ›", "yl-secondary", () =>
+            var link = Button(caption, "yl-secondary", () =>
             {
                 _history.Push((_current, target, name, _detailBody.scrollOffset));
                 Display(target);
                 _detailTitle.Focus();
             });
             link.name = name;
+            YLEditorIcon.Trailing(link, "chevron-right");
             link.tooltip = target.Data.Name;
             link.userData = target;
             return Styled(link, "yl-analysis-link", "yl-tool-action");

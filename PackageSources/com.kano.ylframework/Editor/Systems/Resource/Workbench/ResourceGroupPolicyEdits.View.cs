@@ -5,6 +5,7 @@ using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using CompressionMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundleCompressionMode;
 using PackingMode = UnityEditor.AddressableAssets.Settings.GroupSchemas.BundledAssetGroupSchema.BundlePackingMode;
 
@@ -89,10 +90,16 @@ namespace YLFramework.Editor.Resource
             var discardButton = StyledButton("放弃更改", null, "yl-secondary");
             discardButton.name = "group-policy-discard";
             policyActions.Add(discardButton);
+            var saveRow = new VisualElement();
+            saveRow.AddToClassList("yl-detail-actions");
+            toolbar.Add(saveRow);
+            var saveCount = new Label { name = "group-policy-save-count" };
+            saveCount.AddToClassList("yl-muted");
+            saveRow.Add(saveCount);
             var saveButton = StyledButton("保存资源配置", null, "yl-secondary");
             saveButton.name = "group-policy-save";
             saveButton.tooltip = "仅将当前分组 Schema 中已应用的策略写入磁盘。";
-            policyActions.Add(saveButton);
+            saveRow.Add(saveButton);
             var storageStatus = Help("");
             storageStatus.name = "group-policy-storage";
             toolbar.Add(storageStatus);
@@ -159,7 +166,7 @@ namespace YLFramework.Editor.Resource
                 policyCard.Add(values);
                 AddPathControls(values, policyCard);
 
-                var packing = new ResourceWorkbenchMenu.SelectField<PackingMode>("打包方式",
+                var packing = new YLEditorMenu.SelectField<PackingMode>("打包方式",
                     new List<PackingMode> { PackingMode.PackTogether, PackingMode.PackSeparately, PackingMode.PackTogetherByLabel },
                     draft.Packing, PackingLabel)
                 {
@@ -175,7 +182,7 @@ namespace YLFramework.Editor.Resource
                 packing.AddToClassList("yl-policy-field");
                 values.Add(packing);
 
-                var compression = new ResourceWorkbenchMenu.SelectField<CompressionMode>("压缩方式",
+                var compression = new YLEditorMenu.SelectField<CompressionMode>("压缩方式",
                     new List<CompressionMode> { CompressionMode.LZ4, CompressionMode.LZMA, CompressionMode.Uncompressed },
                     draft.Compression, CompressionLabel)
                 {
@@ -275,7 +282,7 @@ namespace YLFramework.Editor.Resource
                     pathChoices.Insert(0, PathTemplate.Existing);
                 }
 
-                var path = new ResourceWorkbenchMenu.SelectField<PathTemplate>("路径模板", pathChoices, draft.Path, PathLabel)
+                var path = new YLEditorMenu.SelectField<PathTemplate>("路径模板", pathChoices, draft.Path, PathLabel)
                 {
                     name = "group-policy-path",
                     tooltip = "成对选择本地或远端的构建输出与加载路径，实际值由当前 Profile 决定。选择保留当前自定义组合可沿用原路径变量。"
@@ -408,14 +415,15 @@ namespace YLFramework.Editor.Resource
                     storageStatus.text = string.Join("\n", savePreview.Blocked);
                     storageStatus.style.display = savePreview.Blocked.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
                     storageFiles.text = $"待保存文件（{savePreview.Pending.Count}）";
+                    saveCount.text = $"待保存 {savePreview.Pending.Count} 个文件";
                     storagePaths.text = string.Join("\n", savePreview.Pending);
                     storageFiles.style.display = savePreview.Pending.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
                 }
 
                 bool canSave = savePreview?.Pending.Count > 0;
-                saveButton.style.display = canSave ? DisplayStyle.Flex : DisplayStyle.None;
+                saveRow.style.display = canSave ? DisplayStyle.Flex : DisplayStyle.None;
                 saveButton.SetEnabled(canSave);
-                policyActions.style.display = hasChanges || canSave ? DisplayStyle.Flex : DisplayStyle.None;
+                policyActions.style.display = hasChanges ? DisplayStyle.Flex : DisplayStyle.None;
                 if (hadActionFocus && (focused.style.display.value == DisplayStyle.None || !focused.enabledInHierarchy))
                 {
                     if (canSave)
@@ -536,7 +544,7 @@ namespace YLFramework.Editor.Resource
                 }
                 heading.AddToClassList("yl-card-title");
                 card.Add(heading);
-                ResourceWorkbenchWindow.AddSectionHelp(card, heading, helpName, description);
+                YLEditorFeedback.AddSectionHelp(card, heading, helpName, description);
                 scroll.Add(card);
                 return card;
             }

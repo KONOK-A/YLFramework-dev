@@ -4,6 +4,7 @@ using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Resource;
 
 namespace YLFramework.Editor.Resource
@@ -26,6 +27,7 @@ namespace YLFramework.Editor.Resource
             _snapshots = snapshots;
             Root = new VisualElement { name = "workbench-diagnostics" };
             Root.AddToClassList("yl-diagnostics");
+            Root.AddToClassList(YLEditorFeedback.Scope);
             Root.RegisterCallback<GeometryChangedEvent>(HandleResize);
             var segments = new VisualElement();
             segments.AddToClassList("yl-diagnostics-segments");
@@ -49,7 +51,7 @@ namespace YLFramework.Editor.Resource
             var header = new VisualElement();
             header.AddToClassList("yl-diagnostics-heading");
             header.Add(segments);
-            ResourceWorkbenchWindow.AddSectionHelp(header, segments, "workbench-help-diagnostics",
+            YLEditorFeedback.AddSectionHelp(header, segments, "workbench-help-diagnostics",
                 "预约只对下次运行有效。退出运行时清空请求事件和淘汰计数。快照需手动采集，分享前请脱敏。");
             Root.Add(header);
             _body = new VisualElement();
@@ -246,7 +248,8 @@ namespace YLFramework.Editor.Resource
                 _record = AddButton(toolbar, "workbench-event-record", "", ToggleRecording, "yl-primary");
 
                 var filters = Toolbar("workbench-event-filters");
-                _search = AddSearch(filters, "workbench-event-filter", "yl-diagnostics-search", "搜索请求事件", state.Query);
+                _search = YLEditorSearch.Add(filters, "workbench-event-filter", "搜索请求事件", state.Query,
+                    "yl-diagnostics-search");
                 _search.tooltip = "可搜索来源、阶段、类型、状态、编号、指纹或迟到标记。";
                 _search.RegisterValueChangedCallback(HandleQueryChange);
                 var filterTrack = new VisualElement();
@@ -278,9 +281,9 @@ namespace YLFramework.Editor.Resource
                     showAlternatingRowBackgrounds = AlternatingRowBackground.ContentOnly
                 };
                 _list.AddToClassList("yl-diagnostics-event-list");
-                ResourceWorkbenchInteraction.BindCollection(_list);
+                YLEditorInteraction.BindCollection(_list);
                 // 等摘要和原文改变视口高度后按最终选区定位，录制刷新不抢用户的阅读位置。
-                _revealSelection = _list.schedule.Execute(() => ResourceWorkbenchInteraction.RevealSelectedItem(_list));
+                _revealSelection = _list.schedule.Execute(() => YLEditorInteraction.RevealSelectedItem(_list));
                 _revealSelection.Pause();
                 _list.RegisterCallback<GeometryChangedEvent>(HandleListResize);
                 _list.selectionChanged += SelectRow;
@@ -296,10 +299,11 @@ namespace YLFramework.Editor.Resource
                 _overview = new VisualElement();
                 _overview.AddToClassList("yl-event-overview");
                 _summary = LiteralLabel("", "yl-event-summary", "workbench-event-summary");
-                ResourceWorkbenchInteraction.ShowClippedText(_summary, _summary);
+                YLEditorInteraction.ShowClippedText(_summary, _summary);
                 _overview.Add(_summary);
-                _toggleRaw = AddButton(_overview, "workbench-event-toggle-raw", "原文 ▾",
+                _toggleRaw = AddButton(_overview, "workbench-event-toggle-raw", "原文",
                     () => ShowRaw(_raw.style.display == DisplayStyle.None), "yl-secondary");
+                YLEditorIcon.Dropdown(_toggleRaw);
                 _toggleRaw.AddToClassList("yl-tool-action");
                 Root.Add(_overview);
                 _raw = new ScrollView { name = "workbench-event-raw" };
@@ -575,7 +579,8 @@ namespace YLFramework.Editor.Resource
             private void ShowRaw(bool expanded)
             {
                 _raw.style.display = expanded ? DisplayStyle.Flex : DisplayStyle.None;
-                _toggleRaw.text = expanded ? "收起 ▴" : "原文 ▾";
+                _toggleRaw.text = expanded ? "收起" : "原文";
+                _toggleRaw.EnableInClassList("yl-disclosure-open", expanded);
             }
 
             private void HandleListResize(GeometryChangedEvent evt)
@@ -690,23 +695,6 @@ namespace YLFramework.Editor.Resource
             var label = new Label(text) { name = name, enableRichText = false };
             label.AddToClassList(className);
             return label;
-        }
-
-        internal static ToolbarSearchField AddSearch(VisualElement parent, string name, string className,
-            string hint, string value)
-        {
-            var wrapper = new VisualElement();
-            wrapper.AddToClassList("yl-search-wrapper");
-            wrapper.AddToClassList(className);
-            var search = new ToolbarSearchField { name = name };
-            search.AddToClassList("yl-search");
-            search.SetValueWithoutNotify(value);
-            wrapper.Add(search);
-            var placeholder = LiteralLabel(hint, "yl-search-placeholder", name + "-placeholder");
-            wrapper.Add(placeholder);
-            ResourceWorkbenchInteraction.BindSearchFocus(search, placeholder);
-            parent.Add(wrapper);
-            return search;
         }
 
         private static Button AddButton(VisualElement parent, string name, string text, Action clicked, string className)

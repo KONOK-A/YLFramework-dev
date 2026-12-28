@@ -22,42 +22,94 @@ namespace YLFramework.Editor.StateMachine
             controller.Save();
         }
 
-        /// <summary>创建端点存在的非自环过渡，拒绝内置目标及重复边；父层兼容性仍由配置验证检查。</summary>
+        internal enum TargetIssue
+        {
+            None, Missing, InvalidNodes, BuiltIn, Same, Duplicate
+        }
+
+        internal static TargetIssue CheckTarget(RuntimeFsmController controller, string source, string target) =>
+            CheckTarget(controller, source, target, out _);
+
+        private static TargetIssue CheckTarget(RuntimeFsmController controller, string source, string target,
+            out FsmStateNodeData to)
+        {
+            to = null;
+            if (!controller || controller.states == null || controller.transitions == null ||
+                string.IsNullOrEmpty(source) || string.IsNullOrEmpty(target))
+            {
+                return TargetIssue.Missing;
+            }
+
+            // 旧配置可能有重名或空节点。直接核对端点，不在预览时建立可能只填了一半的运行时索引。
+            bool foundSource = false;
+            foreach (var state in controller.states)
+            {
+                if (string.IsNullOrEmpty(state?.name))
+                {
+                    return TargetIssue.InvalidNodes;
+                }
+                if (state.name == source)
+                {
+                    if (foundSource)
+                    {
+                        return TargetIssue.InvalidNodes;
+                    }
+                    foundSource = true;
+                }
+                if (state.name == target)
+                {
+                    if (to != null)
+                    {
+                        return TargetIssue.InvalidNodes;
+                    }
+                    to = state;
+                }
+            }
+            if (!foundSource || to == null)
+            {
+                return TargetIssue.Missing;
+            }
+            if (to.IsAnyState || to.IsEntryState || to.IsUpState)
+            {
+                return TargetIssue.BuiltIn;
+            }
+            if (source == target)
+            {
+                return TargetIssue.Same;
+            }
+            foreach (var item in controller.transitions)
+            {
+                if (item != null && item.fromStateName == source && item.toStateName == target)
+                {
+                    return TargetIssue.Duplicate;
+                }
+            }
+            return TargetIssue.None;
+        }
+
+        /// <summary>创建端点唯一的非自环过渡，拒绝空节点、内置目标及重复边。父层兼容性由画布和配置验证检查。</summary>
         /// <param name="controller">接收过渡的配置。</param>
         /// <param name="fromStateName">来源节点名称。</param>
         /// <param name="toStateName">普通目标节点名称。</param>
         public static void CreateTransition(RuntimeFsmController controller, string fromStateName, string toStateName)
         {
 
-            FsmStateNodeData toNode = controller.GetStateNodeData(toStateName);
-            if (toNode == null || controller.GetStateNodeData(fromStateName) == null)
+            var issue = CheckTarget(controller, fromStateName, toStateName, out var target);
+            if (issue != TargetIssue.None)
             {
-                return;
-            }
-
-            if (toNode.IsAnyState || toNode.IsEntryState || toNode.IsUpState)
-            {
-                string message = string.Format("状态:{0}不能添加过渡!", toNode.DisplayName);
-                Debug.LogWarning(message);
-                FsmEditorWindow.ShowNotification(message);
-                return;
-            }
-
-            if (fromStateName.Equals(toStateName))
-            {
-                return;
-            }
-
-            foreach (var item in controller.transitions)
-            {
-                if (item.fromStateName.Equals(fromStateName) && item.toStateName.Equals(toStateName))
+                if (issue == TargetIssue.BuiltIn)
                 {
-                    string message = string.Format("过渡 {0} -> {1} 已经存在,请勿重复添加!", fromStateName, toStateName);
-
+                    string message = $"状态:{target.DisplayName}不能添加过渡!";
+                    Debug.LogWarning(message);
+                    FsmEditorWindow.ShowNotification(message);
+                }
+                else if (issue == TargetIssue.Duplicate)
+                {
+                    string message = $"过渡 {fromStateName} -> {toStateName} 已经存在,请勿重复添加!";
                     Debug.LogError(message);
                     FsmEditorWindow.ShowNotification(message);
-                    return;
                 }
+                return;
             }
 
             FsmTransitionData transition = new FsmTransitionData();

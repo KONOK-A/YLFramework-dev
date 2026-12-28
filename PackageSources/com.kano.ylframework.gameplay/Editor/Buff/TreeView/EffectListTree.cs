@@ -2,12 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 using YLFramework.Buff;
-using YLFramework.Editor.Domain;
+using static YLFramework.Editor.Buff.EffectAuthoring;
+using static YLFramework.Editor.Buff.EffectGroups;
 
 #if UNITY_6000_2_OR_NEWER
 using EffectTree = UnityEditor.IMGUI.Controls.TreeView<int>;
@@ -45,28 +45,21 @@ namespace YLFramework.Editor.Buff
     public class EffectListTree : EffectTree
     {
         private const string EffectDraggedDataKey = "YLFramework.Buff.EffectList.DraggedItemId";
-        private const string EffectsFolder = "Assets/YLFrameworkData/Buff/Effects";
         private const float DescriptionColumnWidthThreshold = 400;
 
-        private readonly Dictionary<int, EffectData> _effectsById = new Dictionary<int, EffectData>();
+        private readonly EffectGroups _groups = new();
         private readonly Dictionary<int, EffectTreeViewItem> _visibleEffects = new Dictionary<int, EffectTreeViewItem>();
         private string _query = string.Empty;
         private int? _category;
-        private int _groupCount;
         private bool _isContextClickItem;
         private bool? _isCompact;
         private float _lastWidth;
         private int[] _expandedBeforeFilter;
         private GUIStyle _classificationPopup;
 
-        internal event Action DetailsRequested;
-
-        internal string Query => _query;
-        internal int? Category => _category;
         internal bool IsFiltered => !string.IsNullOrWhiteSpace(_query) || _category.HasValue;
-        internal int TotalCount => _effectsById.Count;
+        internal int TotalCount => _groups.ById.Count;
         internal int MatchCount => _visibleEffects.Count;
-        internal int GroupCount => _groupCount;
 
         /// <summary>创建使用当前状态和列头的效果树。</summary>
         /// <param name="state">由调用窗口保存的树状态，供重建时恢复选择和滚动位置。</param>
@@ -176,90 +169,20 @@ namespace YLFramework.Editor.Buff
         public EffectNode CreateView()
         {
             var root = new EffectNode(0, -1) { children = new List<EffectNode>() };
-            _effectsById.Clear();
+            _groups.Refresh(_query, _category);
             _visibleEffects.Clear();
-            _groupCount = 0;
-
-            var settings = BuffSystemSettings.Instance;
-            // 分组和效果共用树节点 ID。先预留所有效果的编号，避免筛选变化后分组占用隐藏条目的选择。
-            var groupIds = new HashSet<int>(settings.AllEffectDatas.Where(effect => effect).Select(effect => effect.id)) { root.id };
-            string query = _query.Trim();
-            foreach (var group in settings.AllEffectDataWithType)
+            foreach (var group in _groups.Visible)
             {
-                if (group == null || group.IsEmpty())
+                var header = new EffectNode(group.Id, 0, group.Title);
+                foreach (var effect in group.Effects)
                 {
-                    continue;
-                }
-
-                string groupName = group.GroupName;
-                var first = group.effectDatas.First(effect => effect);
-                var scriptType = first.GetType();
-                int groupId = (scriptType.FullName ?? scriptType.Name).GetHashCode();
-                while (!groupIds.Add(groupId))
-                {
-                    groupId = unchecked(groupId + 1);
-                }
-
-                var header = new EffectNode(groupId, 0, groupName);
-                int groupCount = 0;
-                foreach (var effect in group.effectDatas)
-                {
-                    if (!effect || !_effectsById.TryAdd(effect.id, effect))
-                    {
-                        continue;
-                    }
-
-                    groupCount++;
-                    if (!Matches(effect, groupName, query))
-                    {
-                        continue;
-                    }
-
-                    var item = new EffectTreeViewItem(group, effect, 1);
+                    var item = new EffectTreeViewItem(group.Source, effect, 1);
                     header.AddChild(item);
                     _visibleEffects.Add(effect.id, item);
                 }
-
-                if (header.hasChildren)
-                {
-                    int count = header.children.Count;
-                    header.displayName = count == groupCount ? $"{groupName}（{count}）" : $"{groupName}（{count}/{groupCount}）";
-                    root.AddChild(header);
-                    _groupCount++;
-                }
+                root.AddChild(header);
             }
-
             return root;
-        }
-
-        private bool Matches(EffectData effect, string groupName, string query)
-        {
-            if (_category.HasValue && effect.type != _category.Value)
-            {
-                return false;
-            }
-            return query.Length == 0 || Contains(effect.effectName, query) || Contains(effect.id.ToString(), query) ||
-                Contains(groupName, query) || Contains(effect.GetType().FullName, query) ||
-                Contains(CategoryName(effect.type), query);
-        }
-
-        private static bool Contains(string value, string query) =>
-            value != null && value.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
-
-        internal static string CategoryName(int category)
-        {
-            if (category == 0)
-            {
-                return "未分类";
-            }
-
-            var registered = BuffSystemSettings.Instance.AllEffectType.FirstOrDefault(item => item != null && item.type == category);
-            if (registered == null)
-            {
-                return $"未登记（{category}）";
-            }
-
-            return string.IsNullOrEmpty(registered.name) ? category.ToString() : $"{registered.name}（{category}）";
         }
 
         internal bool SelectEffect(EffectData effect)
@@ -278,21 +201,20 @@ namespace YLFramework.Editor.Buff
         /// <returns>效果行返回 true，分组节点返回 false。</returns>
         protected override bool CanMultiSelect(EffectNode item) => item is EffectTreeViewItem;
 
-        /// <summary>选中双击的可见效果并请求显示详情，分组不触发编辑。</summary>
+        /// <summary>双击可见效果时设为唯一选择，分组不触发编辑。</summary>
         /// <param name="id">双击行的节点 ID。</param>
         protected override void DoubleClickedItem(int id)
         {
             if (GetVisibleEffectData(id))
             {
                 SetSelection(new[] { id });
-                DetailsRequested?.Invoke();
             }
         }
 
         /// <summary>按 ID 查询整张效果表，查询结果不受编辑器筛选影响。</summary>
         /// <param name="id">要查找的效果 ID。</param>
         /// <returns>上次构建视图时收录的效果定义，未收录时为 null。</returns>
-        public EffectData GetEffectData(int id) => _effectsById.TryGetValue(id, out var effect) ? effect : null;
+        public EffectData GetEffectData(int id) => _groups.ById.TryGetValue(id, out var effect) ? effect : null;
 
         internal EffectData GetVisibleEffectData(int id) =>
             _visibleEffects.TryGetValue(id, out var item) ? item.EffectData : null;
@@ -369,45 +291,47 @@ namespace YLFramework.Editor.Buff
             }
         }
 
-        internal static bool CanEditAsset(EffectData effect)
-        {
-            if (!effect)
-            {
-                return false;
-            }
-
-            string path = AssetDatabase.GetAssetPath(effect);
-            return path.StartsWith("Assets/", StringComparison.Ordinal) && AssetDatabase.IsOpenForEdit(path);
-        }
-
         internal static void ShowCategoryMenu(Rect rect, EffectData effect, Action onChanged)
         {
             var menu = new GenericMenu();
-            menu.AddItem(new GUIContent("未分类"), effect.type == 0, () => SetCategory(effect, 0, onChanged));
+            var owner = EditorWindow.focusedWindow;
+            int original = effect.type;
+            AddCategory(0);
             foreach (var item in BuffSystemSettings.Instance.AllEffectType.Where(item => item != null && item.type != 0))
             {
-                int id = item.type;
-                menu.AddItem(new GUIContent(CategoryName(id).Replace('/', '／')), effect.type == id,
-                    () => SetCategory(effect, id, onChanged));
+                AddCategory(item.type);
             }
 
             menu.AddSeparator(string.Empty);
             menu.AddItem(new GUIContent("编辑效果分类"), false, BuffSettingsProvider.Open);
             menu.DropDown(rect);
-        }
 
-        private static void SetCategory(EffectData effect, int category, Action onChanged)
-        {
-            if (!CanEditAsset(effect) || effect.type == category)
+            void AddCategory(int id)
             {
-                return;
+                string caption = CategoryName(id);
+                menu.AddItem(new GUIContent(caption.Replace('/', '／')), original == id, () =>
+                {
+                    if (!effect || effect.type != original)
+                    {
+                        return;
+                    }
+                    try
+                    {
+                        SetCategory(effect, id, onChanged, caption);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+                    {
+                        if (owner)
+                        {
+                            owner.ShowNotification(new GUIContent(error.Message));
+                        }
+                        else
+                        {
+                            Debug.LogWarning(error.Message);
+                        }
+                    }
+                });
             }
-
-            Undo.RecordObject(effect, "修改效果分类");
-            effect.type = category;
-            EditorUtility.SetDirty(effect);
-            AssetDatabase.SaveAssetIfDirty(effect);
-            onChanged();
         }
 
         /// <summary>处理列表空白处的右击，避免重复弹出条目菜单。</summary>
@@ -460,152 +384,45 @@ namespace YLFramework.Editor.Buff
             menu.ShowAsContext();
         }
 
-        internal void ShowCreateMenu(Rect rect)
-        {
-            var menu = new GenericMenu();
-            AddCreationItems(menu, string.Empty);
-            menu.DropDown(rect);
-        }
-
         private void AddCreationItems(GenericMenu menu, string prefix)
         {
-            var names = new HashSet<string> { "基础效果" };
-            menu.AddItem(new GUIContent(prefix + "基础效果"), false, () => CreateAndSelect(typeof(EffectData)));
-            foreach (var type in GetAllBuffTypes().Where(DomainTypeRules.IsConcrete))
+            foreach (var (caption, type) in CreationOptions())
             {
-                string name = type.GetCustomAttribute<EffectName>()?.Name;
-                if (string.IsNullOrEmpty(name) || !names.Add(name))
-                {
-                    name = type.FullName ?? type.Name;
-                }
-                menu.AddItem(new GUIContent(prefix + name.Replace('/', '／')), false, () => CreateAndSelect(type));
-            }
-        }
-
-        private void CreateAndSelect(Type type)
-        {
-            if (ScriptableObject.CreateInstance(type) is EffectData data)
-            {
-                CreateEffect(data, null);
-                SelectChanges(new[] { data });
+                menu.AddItem(new GUIContent(prefix + caption), false, () => SelectChanges(new[] { Create(type) }));
             }
         }
 
         private void CopyEffects(EffectData[] effects)
         {
-            var copies = new List<EffectData>();
-            foreach (var source in effects)
-            {
-                if (source && GetVisibleEffectData(source.id) == source &&
-                    BuffSystemSettings.Instance.AllEffectDatas.Contains(source))
-                {
-                    var copy = UnityEngine.Object.Instantiate(source);
-                    CreateEffect(copy, source.effectName);
-                    copies.Add(copy);
-                }
-            }
-
+            var copies = EffectAuthoring.Copy(effects, IsVisible);
             if (copies.Count > 0)
             {
                 SelectChanges(copies);
             }
         }
 
-        private static void CreateEffect(EffectData effect, string name)
-        {
-            var settings = BuffSystemSettings.Instance;
-            var effects = settings.AllEffectDatas;
-            int previousId = effects.Where(item => item).Select(item => item.id).DefaultIfEmpty().Max();
-            effect.id = Math.Max(0, previousId) + 1;
-            if (!string.IsNullOrWhiteSpace(name) && name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            {
-                name = null;
-            }
-
-            EffectsDataController.CreateAsset(effect, EffectsFolder, true, name);
-            effect.effectName = effect.name;
-            EditorUtility.SetDirty(effect);
-            AssetDatabase.SaveAssetIfDirty(effect);
-            settings.ClearCache();
-        }
+        private bool IsVisible(EffectData effect) => effect && GetVisibleEffectData(effect.id) == effect;
 
         private void SelectChanges(IReadOnlyList<EffectData> effects)
         {
             ClearFilters();
             Reload();
             SetSelection(effects.Select(effect => effect.id).ToArray(), TreeViewSelectionOptions.RevealAndFrame);
-            if (effects.Count == 1)
-            {
-                DetailsRequested?.Invoke();
-            }
-        }
-
-        private static bool CanDeleteFile(EffectData effect)
-        {
-            if (!CanEditAsset(effect) || !AssetDatabase.IsMainAsset(effect))
-            {
-                return false;
-            }
-
-            return AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(effect)).Length == 1;
         }
 
         internal void ConfirmDelete(EffectData[] targets, Func<string, string, string, string, bool> confirm)
         {
-            if (targets.Length == 0 || !targets.All(effect => CanDeleteFile(effect) && GetVisibleEffectData(effect.id) == effect))
+            if (EffectAuthoring.ConfirmDelete(targets, IsVisible, confirm))
             {
-                return;
-            }
-
-            string names = string.Join("\n", targets.Take(8).Select(effect =>
-                $"• {effect.effectName}（ID {effect.id}）\n  {AssetDatabase.GetAssetPath(effect)}"));
-            if (targets.Length > 8)
-            {
-                names += $"\n另有 {targets.Length - 8} 项";
-            }
-            if (!confirm("删除效果资产",
-                $"即将删除 {targets.Length} 项效果。删除后无法通过 Undo 恢复，Buff 中已有的引用可能失效。\n\n{names}",
-                "删除资产", "取消"))
-            {
-                return;
-            }
-
-            var settings = BuffSystemSettings.Instance;
-            var registered = settings.AllEffectDatas;
-            var failed = new List<string>();
-            foreach (var effect in targets)
-            {
-                if (!CanDeleteFile(effect) || GetVisibleEffectData(effect.id) != effect || !registered.Contains(effect))
-                {
-                    continue;
-                }
-
-                string path = AssetDatabase.GetAssetPath(effect);
-                if (AssetDatabase.DeleteAsset(path))
-                {
-                    registered.RemoveAll(item => ReferenceEquals(item, effect));
-                }
-                else
-                {
-                    failed.Add(path);
-                }
-            }
-
-            settings.UpdateAllEffectDataWithType();
-            settings.ClearCache();
-            BuffSystemSettings.Save();
-            Reload();
-            SetSelection(Array.Empty<int>());
-            if (failed.Count > 0)
-            {
-                EditorUtility.DisplayDialog("部分效果未删除", string.Join("\n", failed), "确定");
+                Reload();
+                SetSelection(Array.Empty<int>());
             }
         }
 
         /// <summary>扫描 EffectData 的派生脚本类型。</summary>
         /// <returns>扫描到的派生类型新列表，不含 EffectData 本身，可能包含抽象类型。</returns>
         public static List<Type> GetAllBuffTypes() =>
-            DomainScriptIndex.DerivedTypes(typeof(EffectData));
+            EffectAuthoring.DerivedTypes();
 
         private void SortChanged(MultiColumnHeader header)
         {
@@ -623,97 +440,10 @@ namespace YLFramework.Editor.Buff
                 return;
             }
 
-            var settings = BuffSystemSettings.Instance;
-            var all = settings.AllEffectDatas;
-            bool hasFilter = IsFiltered || hasSearch;
             var searchRows = hasSearch ? new HashSet<EffectData>(GetRows().OfType<EffectTreeViewItem>()
                 .Select(row => row.EffectData)) : null;
-            var changes = new List<GroupOrder>();
-            foreach (var group in settings.AllEffectDataWithType)
-            {
-                var order = group.effectDatas.ToArray();
-                // 筛选时只排列匹配的资产，隐藏资产保留自己的槽位。
-                var slots = Enumerable.Range(0, order.Length).Where(index => !hasFilter ||
-                    (order[index] && GetVisibleEffectData(order[index].id) == order[index] &&
-                    (searchRows == null || searchRows.Contains(order[index])))).ToArray();
-                var visible = slots.Select(index => order[index]);
-                var sorted = column switch
-                {
-                    0 => Sort(visible, effect => effect ? effect.effectName : null, ascending, StringComparer.OrdinalIgnoreCase),
-                    1 => Sort(visible, effect => effect ? effect.id : 0, ascending),
-                    _ => Sort(visible, effect => effect ? effect.type : 0, ascending)
-                };
-                int next = 0;
-                foreach (var effect in sorted)
-                {
-                    order[slots[next++]] = effect;
-                }
-                var change = PrepareGroupOrder(all, group, order);
-                if (change != null)
-                {
-                    changes.Add(change);
-                }
-            }
-
-            if (changes.Count > 0)
-            {
-                CommitGroupOrders(settings, all, changes, BuffSystemSettings.SortEffectUndoName);
-            }
-        }
-
-        private static IOrderedEnumerable<EffectData> Sort<TKey>(IEnumerable<EffectData> effects,
-            Func<EffectData, TKey> select, bool ascending, IComparer<TKey> comparer = null) =>
-            ascending ? effects.OrderBy(select, comparer) : effects.OrderByDescending(select, comparer);
-
-        private sealed class GroupOrder
-        {
-            internal GroupEffectData Group;
-            internal IReadOnlyList<EffectData> Effects;
-            internal int[] Slots;
-        }
-
-        private static GroupOrder PrepareGroupOrder(List<EffectData> all, GroupEffectData group, IReadOnlyList<EffectData> order)
-        {
-            if (order.SequenceEqual(group.effectDatas))
-            {
-                return null;
-            }
-
-            // 同一脚本类型的效果在总表中可能不相邻。先定位其原始槽位，再同步改写总表和分组，才能在重建分组时保留顺序。
-            var members = new HashSet<EffectData>(group.effectDatas);
-            var slots = Enumerable.Range(0, all.Count).Where(index => members.Contains(all[index])).ToArray();
-            if (slots.Length != order.Count || members.Count != order.Count || members.Any(effect => !effect))
-            {
-                return null;
-            }
-
-            return new GroupOrder { Group = group, Effects = order, Slots = slots };
-        }
-
-        private void CommitGroupOrders(BuffSystemSettings settings, List<EffectData> all, IEnumerable<GroupOrder> changes,
-            string undoName)
-        {
-            settings.RecordEffectOrderUndo(undoName);
-            try
-            {
-                foreach (var change in changes)
-                {
-                    for (int i = 0; i < change.Slots.Length; i++)
-                    {
-                        all[change.Slots[i]] = change.Effects[i];
-                    }
-                    change.Group.effectDatas.Clear();
-                    change.Group.effectDatas.AddRange(change.Effects);
-                }
-
-                settings.ClearCache();
-                BuffSystemSettings.Save();
-            }
-            finally
-            {
-                Undo.IncrementCurrentGroup();
-            }
-
+            EffectAuthoring.SortEffects(column, ascending, effect => (!IsFiltered && !hasSearch) ||
+                (IsVisible(effect) && (searchRows == null || searchRows.Contains(effect))));
             Reload();
         }
 
@@ -805,21 +535,8 @@ namespace YLFramework.Editor.Buff
         // 拖拽入口已按快照校验分组、目标槽位及升序源索引。
         internal void MoveEffects(GroupEffectData group, int[] indices, int insertAtIndex)
         {
-            var ordered = new List<EffectData>(group.effectDatas);
-            var moved = indices.Select(index => ordered[index]).ToArray();
-            for (int i = indices.Length - 1; i >= 0; i--)
-            {
-                ordered.RemoveAt(indices[i]);
-            }
-
-            ordered.InsertRange(insertAtIndex - indices.Count(index => index < insertAtIndex), moved);
-            var settings = BuffSystemSettings.Instance;
-            var all = settings.AllEffectDatas;
-            var change = PrepareGroupOrder(all, group, ordered);
-            if (change != null)
-            {
-                CommitGroupOrders(settings, all, new[] { change }, BuffSystemSettings.MoveEffectUndoName);
-            }
+            EffectAuthoring.MoveEffects(group, indices, insertAtIndex);
+            Reload();
         }
 
         private void ClearDrag()

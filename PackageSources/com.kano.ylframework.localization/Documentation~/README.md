@@ -7,7 +7,7 @@
 | 接入项 | 说明 |
 | --- | --- |
 | 所属包与依赖 | `com.kano.ylframework.localization` 依赖 `com.kano.ylframework`、`com.unity.ugui`、`com.unity.localization`（1.5.14）。配置表校验选装 `com.kano.ylframework.data-assets`，工作簿再装 `com.kano.ylframework.excel`。 |
-| 程序集 | 引用 `YLFramework.Localization`。下文的计数器还需 `YLFramework.Runtime`、`Unity.Localization`、`UnityEngine.UI`。使用 TMP 组件另引 `YLFramework.Localization.TMP`。 |
+| 程序集 | 引用 `YLFramework.Localization`。下文的计数器还需 `YLFramework.Runtime`、`Unity.Localization`、`UnityEngine.UI`。使用 TMP 组件另引 `YLFramework.Localization.TMP`。导入 Basic UI 后，样例生成器 `YLFramework.Localization.Sample.Editor` 引用 `YLFramework.Editor`，运行时代码无需引用这两个程序集。 |
 | 命名空间 | 组件与会话用 `YLFramework.Localization`，官方表项用 `UnityEngine.Localization`，UGUI 用 `UnityEngine.UI`，绑定和面板分别用 `YLFramework.Binding`、`YLFramework.Core`。 |
 | 初始化 | 先配置官方 Localization Settings 和表项。在 Unity 主线程启用组件时创建 `LocalizationSession`，或在面板打开时调用 `LocalizationGroup.BeginSession`。 |
 | 生命周期与释放 | 手动创建的会话由创建方在停用时 `Dispose`。独立组件和组管理各自的会话，面板移除时组结束所属轮次，保留官方全局系统。 |

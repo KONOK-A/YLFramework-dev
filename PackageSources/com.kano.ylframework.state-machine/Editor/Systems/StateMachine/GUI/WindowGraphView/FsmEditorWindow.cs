@@ -1,65 +1,66 @@
 using System;
-using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.StateMachine;
 
 namespace YLFramework.Editor.StateMachine
 {
     /// <summary>编辑配置式状态机，显示画布、参数以及所选状态或过渡的详情。</summary>
-    public class FsmEditorWindow : EditorWindow
+    public partial class FsmEditorWindow : EditorWindow
     {
-        private const float Padding = 8;
-        private const float ToolbarPadding = 6;
-        private const float ControlHeight = 20;
-        private const float ToolbarHeight = ControlHeight + ToolbarPadding * 2;
-        private const float FooterHeight = 22;
         private const float WideWidth = 720;
         private const float CanvasMinWidth = 420;
         private const float SidebarMinWidth = 240;
         private const float DividerWidth = 8;
 
-        private static readonly string[] _pageLabels = { "画布", "参数", "详情" };
-        private static readonly string[] _sidebarLabels = { "参数", "详情" };
+        private enum Page
+        {
+            Canvas,
+            Parameters,
+            Details
+        }
 
         private static FsmEditorWindow _instance;
-        private IMGUIContainer _toolbar;
-        private IMGUIContainer _diagnosticBar;
-        private IMGUIContainer _diagnosticDetails;
-        private IMGUIContainer _pageTabs;
+        private VisualElement _pageTabs;
         private VisualElement _canvas;
-        private IMGUIContainer _canvasToolbar;
         private FsmStateGraphView _graphGui;
-        private IMGUIContainer _empty;
-        private IMGUIContainer _splitter;
+        private VisualElement _empty;
+        private Button _newController;
+        private VisualElement _splitter;
         private VisualElement _sidebar;
-        private IMGUIContainer _sidebarTabs;
-        private IMGUIContainer _parameters;
-        private IMGUIContainer _details;
-        private IMGUIContainer _footer;
+        private VisualElement _sidebarTabs;
+        private VisualElement _parameters;
+        private VisualElement _details;
+        private VisualElement _detailHeader;
+        private ScrollView _detailScroll;
+        private Label _detailTitle;
+        private Label _detailHint;
         private ParamLayer _paramLayer;
+        private VisualElement _diagnosticBar;
+        private VisualElement _diagnosticDetails;
+        private Label _diagnosticSummary;
+        private Label _diagnosticMessage;
+        private Button _diagnosticToggle;
+        private ScrollView _diagnosticScroll;
+        private VisualElement _footer;
+        private Label _summary;
+        private Label _readOnly;
+        private Label _invalid;
+        private Label _dirty;
 
         private Page _page;
         private Page _sidebarPage = Page.Parameters;
+        private bool _keepParameters;
         private Page _lastActivePage;
         private bool _isWide;
-        private float _sidebarWidth = 280;
+        private bool _collapsed;
+        private float _sidebarWidth = 300;
         private float _appliedSidebarWidth;
-        private bool _isSplitterHovered;
         private int _resizePointer = -1;
         private float _resizeStartX;
         private float _resizeStartWidth;
-        private GUIStyle _toolbarStyle;
-        private GUIStyle _clippedLabel;
-        private GUIStyle _footerErrorStyle;
-        private GUIStyle _breadcrumbStyle;
-        private GUIStyle _breadcrumbCurrentStyle;
-        private Color _breadcrumbBackground;
-        private Color _breadcrumbBorder;
-        private Color _breadcrumbDivider;
-        private Color _breadcrumbCurrentBackground;
-        private bool _isDarkSkin;
 
         private RuntimeFsmController _controller;
         private RuntimeFsmController _sourceAsset;
@@ -69,8 +70,6 @@ namespace YLFramework.Editor.StateMachine
         private bool _showDiagnostics;
         private double _nextValidation;
         private double _nextRepaint;
-        private Vector2 _diagnosticScroll;
-        private Vector2 _detailScroll;
         private int _selectionCount;
         private FsmStateNodeData _selectedState;
         private FsmTransitionData _selectedTransition;
@@ -79,8 +78,8 @@ namespace YLFramework.Editor.StateMachine
         private UnityEditor.Editor _detailEditor;
         private ScriptableObject _inspectorSelection;
 
-        /// <summary>参数和详情侧栏占窗口宽度的比例。窄窗或窗口宽度无效时为零。</summary>
-        public float PercentOfParam => _isWide && WindowWidth > 0 ? _appliedSidebarWidth / WindowWidth : 0;
+        /// <summary>参数和详情侧栏占窗口宽度的比例。窄窗、侧栏收起或窗口宽度无效时为零。</summary>
+        public float PercentOfParam => _isWide && !_collapsed && WindowWidth > 0 ? _appliedSidebarWidth / WindowWidth : 0;
 
         internal bool IsCanvasVisible => _isWide || _page == Page.Canvas;
 
@@ -114,111 +113,107 @@ namespace YLFramework.Editor.StateMachine
 
         private void CreateGUI()
         {
+            ReleaseView();
             var root = rootVisualElement;
-            root.UnregisterCallback<GeometryChangedEvent>(HandleWindowGeometry);
-            root.UnregisterCallback<PointerDownEvent>(BeginResize, TrickleDown.TrickleDown);
-            root.UnregisterCallback<MouseDownEvent>(HandleResizeMouseDown, TrickleDown.TrickleDown);
-            CommitNameEdits();
-            ClearInspectorSelection();
-            ClearDetails();
             root.Clear();
-            root.style.flexDirection = FlexDirection.Column;
+            if (!YLEditorTheme.Apply(root))
+            {
+                return;
+            }
+            const string Styles = "Editor/Systems/StateMachine/GUI/WindowGraphView/FsmEditorWindow.uss";
+            string path = FrameworkPackagePaths.AssetPath(typeof(FsmEditorWindow).Assembly, Styles);
+            var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(path);
+            if (!sheet)
+            {
+                root.Add(new HelpBox($"未导入状态机窗口样式，请检查 {path}。", HelpBoxMessageType.Error));
+                return;
+            }
+            if (!root.styleSheets.Contains(sheet))
+            {
+                root.styleSheets.Add(sheet);
+            }
 
-            _toolbar = CreateStrip("fsm-toolbar", ToolbarHeight, DrawToolbar);
-            _diagnosticBar = CreateStrip("fsm-diagnostics", 28, DrawDiagnosticBar);
-            _diagnosticDetails = CreateStrip("fsm-diagnostic-details", 90, DrawDiagnosticDetails);
-            _pageTabs = CreateStrip("fsm-page-tabs", 30, DrawPageTabs);
+            BuildToolbar(root);
+            BuildDiagnostics(root);
+            _pageTabs = BuildTabs(root, includeCanvas: true);
             var body = CreatePane("fsm-body");
             body.style.flexDirection = FlexDirection.Row;
+            root.Add(body);
 
             _canvas = CreatePane("fsm-canvas");
             TrackActivePage(_canvas, Page.Canvas);
-            _canvasToolbar = CreateStrip("fsm-breadcrumbs", ToolbarHeight, DrawCanvasToolbar);
             _graphGui = new FsmStateGraphView { name = "fsm-graph", Window = this };
             _graphGui.style.flexGrow = 1;
             _graphGui.style.minHeight = 0;
             _graphGui.style.minWidth = 0;
-            _canvas.Add(_canvasToolbar);
             _canvas.Add(_graphGui);
-            _empty = CreateCanvasEmptyState();
+            _empty = new VisualElement { name = "fsm-empty" };
+            _empty.Add(new Label("请选择状态机配置"));
+            _newController = AddButton(_empty, "fsm-new-controller", "新建控制器", CreateController);
+            _newController.AddToClassList("yl-primary");
             _canvas.Add(_empty);
+            body.Add(_canvas);
 
-            _splitter = new IMGUIContainer(DrawDivider) { name = "fsm-splitter" };
+            _splitter = new VisualElement { name = "fsm-splitter" };
             _splitter.style.width = DividerWidth;
-            _splitter.style.flexShrink = 0;
-            _splitter.RegisterCallback<PointerEnterEvent>(_ => SetSplitterHover(true));
-            _splitter.RegisterCallback<PointerLeaveEvent>(_ => SetSplitterHover(false));
+            _splitter.Add(new VisualElement { name = "fsm-divider", pickingMode = PickingMode.Ignore });
             _splitter.RegisterCallback<PointerMoveEvent>(ResizeSidebar);
             _splitter.RegisterCallback<PointerUpEvent>(EndResize);
             _splitter.RegisterCallback<PointerCaptureOutEvent>(HandleResizeCaptureLost);
+            _splitter.RegisterCallback<PointerCancelEvent>(_ => CancelResize());
+            body.Add(_splitter);
 
             _sidebar = CreatePane("fsm-sidebar");
-            _sidebarTabs = CreateStrip("fsm-sidebar-tabs", 30, DrawSidebarTabs);
-            _paramLayer = new ParamLayer(this);
-            _parameters = new IMGUIContainer(DrawParameters) { name = "fsm-parameters" };
-            _parameters.style.flexGrow = 1;
-            _parameters.style.minHeight = 0;
+            _sidebarTabs = BuildTabs(_sidebar, includeCanvas: false);
+            _paramLayer = new ParamLayer();
+            _parameters = CreatePane("fsm-parameters");
+            _parameters.Add(_paramLayer.Root);
+            _linkScroll = new ScrollView { name = "fsm-parameter-links" };
+            _parameterLinks = DetailSection(_linkScroll.contentContainer, "fsm-param-relations");
+            _parameters.Add(_linkScroll);
             TrackActivePage(_parameters, Page.Parameters);
             _parameters.RegisterCallback<FocusOutEvent>(evt =>
             {
-                if (evt.relatedTarget != null)
+                if (evt.relatedTarget is VisualElement next && !_parameters.Contains(next))
                 {
-                    _paramLayer.ClearSelection();
+                    if (_keepParameters && _isWide && (_canvas == next || _canvas.Contains(next)))
+                    {
+                        // 观察参数时在图上导航仍需提交改名，但不移动参数列表的选区。
+                        _paramLayer?.CommitNameEdit();
+                    }
+                    else
+                    {
+                        _paramLayer?.ClearSelection();
+                    }
                 }
-                else
+                else if (evt.relatedTarget == null)
                 {
-                    _paramLayer.CommitNameEdit();
+                    _paramLayer?.CommitNameEdit();
                 }
             });
-            _details = new IMGUIContainer(DrawDetails) { name = "fsm-details" };
-            _details.style.flexGrow = 1;
-            _details.style.minHeight = 0;
-            TrackActivePage(_details, Page.Details);
-            _details.RegisterCallback<FocusOutEvent>(_ => CommitStateNameEdit());
-            _sidebar.Add(_sidebarTabs);
             _sidebar.Add(_parameters);
-            _sidebar.Add(_details);
-            body.Add(_canvas);
-            body.Add(_splitter);
+            BuildDetailsPane();
             body.Add(_sidebar);
-
-            _footer = CreateStrip("fsm-footer", FooterHeight, DrawFooter);
-            root.Add(_toolbar);
-            root.Add(_diagnosticBar);
-            root.Add(_diagnosticDetails);
-            root.Add(_pageTabs);
-            root.Add(body);
-            root.Add(_footer);
+            BuildFooter(root);
             root.RegisterCallback<GeometryChangedEvent>(HandleWindowGeometry);
             root.RegisterCallback<PointerDownEvent>(BeginResize, TrickleDown.TrickleDown);
             root.RegisterCallback<MouseDownEvent>(HandleResizeMouseDown, TrickleDown.TrickleDown);
-
             ApplyLayout();
             RefreshContext(true);
         }
 
-        private IMGUIContainer CreateCanvasEmptyState()
+        private void ReleaseView()
         {
-            var empty = new IMGUIContainer(() =>
-            {
-                var size = _graphGui.layout.size;
-                var label = new Rect(Padding, Mathf.Max(8, size.y * 0.5f - 28), Mathf.Max(0, size.x - 16), 20);
-                GUI.Label(label, "请选择状态机配置", EditorStyles.centeredGreyMiniLabel);
-                using var disabled = new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode);
-                if (GUI.Button(new Rect(label.center.x - 64, label.yMax + 6, 128, ControlHeight), "新建控制器"))
-                {
-                    EditorApplication.ExecuteMenuItem("Assets/Create/YLFramework/玩法/状态机控制器");
-                }
-            })
-            {
-                name = "fsm-empty"
-            };
-            empty.style.position = Position.Absolute;
-            empty.style.top = ToolbarHeight;
-            empty.style.left = 0;
-            empty.style.right = 0;
-            empty.style.bottom = 0;
-            return empty;
+            rootVisualElement.UnregisterCallback<GeometryChangedEvent>(HandleWindowGeometry);
+            rootVisualElement.UnregisterCallback<PointerDownEvent>(BeginResize, TrickleDown.TrickleDown);
+            rootVisualElement.UnregisterCallback<MouseDownEvent>(HandleResizeMouseDown, TrickleDown.TrickleDown);
+            CancelResize();
+            CommitNameEdits();
+            ClearInspectorSelection();
+            ClearDetails();
+            _paramLayer?.Dispose();
+            _paramLayer = null;
+            _graphGui = null;
         }
 
         private static VisualElement CreatePane(string name)
@@ -230,12 +225,55 @@ namespace YLFramework.Editor.StateMachine
             return element;
         }
 
-        private static IMGUIContainer CreateStrip(string name, float height, Action draw)
+        private static Button AddButton(VisualElement parent, string name, string text, Action clicked)
         {
-            var strip = new IMGUIContainer(draw) { name = name };
-            strip.style.height = height;
-            strip.style.flexShrink = 0;
-            return strip;
+            var button = new Button(clicked) { name = name, text = text, enableRichText = false };
+            parent.Add(button);
+            return button;
+        }
+
+        private VisualElement BuildTabs(VisualElement parent, bool includeCanvas)
+        {
+            string prefix = includeCanvas ? "fsm-page-" : "fsm-sidebar-";
+            var tabs = new VisualElement { name = prefix + "tabs" };
+            tabs.AddToClassList("yl-tab-strip");
+            if (includeCanvas)
+            {
+                AddTab(Page.Canvas, "canvas", "画布");
+            }
+            AddTab(Page.Parameters, "parameters", "参数");
+            AddTab(Page.Details, "details", "详情");
+            if (!includeCanvas)
+            {
+                IconButton(tabs, "fsm-collapse", "panel-right-close", "收起侧栏", () => ToggleSidebar(true));
+            }
+            parent.Add(tabs);
+            return tabs;
+
+            void AddTab(Page page, string name, string caption)
+            {
+                var item = new VisualElement { userData = page };
+                item.AddToClassList("yl-tab-item");
+                var tab = AddButton(item, prefix + name, caption, () =>
+                {
+                    _lastActivePage = page;
+                    if (includeCanvas)
+                    {
+                        _page = page;
+                    }
+                    if (page != Page.Canvas)
+                    {
+                        _sidebarPage = page;
+                        _keepParameters = page == Page.Parameters;
+                    }
+                    ApplyLayout();
+                });
+                tab.AddToClassList("yl-tab-key-target");
+                var line = new VisualElement { pickingMode = PickingMode.Ignore };
+                line.AddToClassList("yl-tab-underline");
+                item.Add(line);
+                tabs.Add(item);
+            }
         }
 
         private void HandleWindowGeometry(GeometryChangedEvent evt)
@@ -252,9 +290,29 @@ namespace YLFramework.Editor.StateMachine
             pane.RegisterCallback<PointerDownEvent>(_ => _lastActivePage = page, TrickleDown.TrickleDown);
         }
 
+        private void ToggleSidebar(bool collapsed)
+        {
+            CancelResize();
+            _collapsed = collapsed;
+            if (_collapsed)
+            {
+                CommitNameEdits();
+                _lastActivePage = Page.Canvas;
+            }
+            ApplyLayout();
+            if (collapsed)
+            {
+                _expand.Focus();
+            }
+            else
+            {
+                _sidebarTabs.Q<Button>("fsm-collapse").Focus();
+            }
+        }
+
         private void ApplyLayout()
         {
-            if (_pageTabs == null)
+            if (_graphGui == null)
             {
                 return;
             }
@@ -278,7 +336,6 @@ namespace YLFramework.Editor.StateMachine
             else
             {
                 CancelResize();
-                SetSplitterHover(false);
                 _appliedSidebarWidth = 0;
                 _sidebar.style.width = StyleKeyword.Auto;
                 _sidebar.style.flexGrow = 1;
@@ -286,8 +343,16 @@ namespace YLFramework.Editor.StateMachine
             }
 
             Page sidePage = _isWide ? _sidebarPage : _page;
+            var tabs = _isWide ? _sidebarTabs : _pageTabs;
+            foreach (var item in tabs.Children())
+            {
+                if (item.userData is Page page)
+                {
+                    item.EnableInClassList("yl-tab-active", page == sidePage);
+                }
+            }
             SetVisible(_pageTabs, !_isWide);
-            SetVisible(_splitter, _isWide);
+            SetVisible(_splitter, _isWide && !_collapsed);
             SetVisible(_sidebarTabs, _isWide);
             if (!IsCanvasVisible && _canvas.style.display.value != DisplayStyle.None)
             {
@@ -306,9 +371,10 @@ namespace YLFramework.Editor.StateMachine
             }
 
             SetVisible(_canvas, IsCanvasVisible);
-            SetVisible(_sidebar, _isWide || _page != Page.Canvas);
+            SetVisible(_sidebar, _isWide ? !_collapsed : _page != Page.Canvas);
             SetVisible(_parameters, sidePage == Page.Parameters);
             SetVisible(_details, sidePage == Page.Details);
+            ArrangeTools();
             Repaint();
         }
 
@@ -318,7 +384,7 @@ namespace YLFramework.Editor.StateMachine
         private void BeginResize(PointerDownEvent evt)
         {
             // 缩放或拖动分栏后，面板的上次鼠标命中可能仍指向旧元素。
-            if (!_isWide || evt.button != 0 || _resizePointer >= 0 || !_splitter.worldBound.Contains(evt.position))
+            if (!_isWide || _collapsed || evt.button != 0 || _resizePointer >= 0 || !_splitter.worldBound.Contains(evt.position))
             {
                 return;
             }
@@ -327,7 +393,7 @@ namespace YLFramework.Editor.StateMachine
             _resizeStartX = evt.position.x;
             _resizeStartWidth = _appliedSidebarWidth;
             _splitter.CapturePointer(evt.pointerId);
-            _splitter.MarkDirtyRepaint();
+            _splitter.AddToClassList("yl-split-dragging");
             evt.StopImmediatePropagation();
         }
 
@@ -367,7 +433,7 @@ namespace YLFramework.Editor.StateMachine
             if (evt.pointerId == _resizePointer)
             {
                 _resizePointer = -1;
-                _splitter.MarkDirtyRepaint();
+                _splitter.RemoveFromClassList("yl-split-dragging");
             }
         }
 
@@ -385,736 +451,164 @@ namespace YLFramework.Editor.StateMachine
                 _splitter.ReleasePointer(pointer);
             }
 
-            _splitter.MarkDirtyRepaint();
+            _splitter.RemoveFromClassList("yl-split-dragging");
         }
 
-        private void SetSplitterHover(bool isHovered)
+        private void BuildDiagnostics(VisualElement root)
         {
-            if (_isSplitterHovered != isHovered)
-            {
-                _isSplitterHovered = isHovered;
-                _splitter.MarkDirtyRepaint();
-            }
-        }
-
-        private void DrawDivider()
-        {
-            var rect = LocalRect(_splitter);
-            EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeHorizontal);
-            if (Event.current.type == EventType.Repaint)
-            {
-                bool isDragging = _resizePointer >= 0;
-                bool isHighlighted = isDragging || _isSplitterHovered;
-                var color = new Color(0, 0, 0, EditorGUIUtility.isProSkin ? 0.45f : 0.22f);
-                if (isHighlighted)
-                {
-                    color = GUI.skin.settings.selectionColor;
-                    color.a = isDragging ? 1f : 0.55f;
-                }
-
-                float width = isHighlighted ? 2f : 1f;
-                EditorGUI.DrawRect(new Rect(Mathf.Floor((rect.width - width) * 0.5f), 0, width, rect.height), color);
-            }
-        }
-
-        private void DrawPageTabs()
-        {
-            var rect = ControlRow(_pageTabs, 22, 4);
-            var page = (Page)GUI.Toolbar(rect, (int)_page, _pageLabels);
-            if (page != _page)
-            {
-                _page = page;
-                _lastActivePage = page;
-                if (page != Page.Canvas)
-                {
-                    _sidebarPage = page;
-                }
-
-                ApplyLayout();
-                GUIUtility.ExitGUI();
-            }
-        }
-
-        private void DrawSidebarTabs()
-        {
-            var rect = ControlRow(_sidebarTabs, 22, 4);
-            var page = (Page)(GUI.Toolbar(rect, (int)_sidebarPage - 1, _sidebarLabels) + 1);
-            if (page != _sidebarPage)
-            {
-                _sidebarPage = page;
-                _lastActivePage = page;
-                ApplyLayout();
-                GUIUtility.ExitGUI();
-            }
-        }
-
-        private static Rect LocalRect(VisualElement element) => new Rect(Vector2.zero, element.contentRect.size);
-
-        private static Rect ControlRow(VisualElement element, float height = ControlHeight, float top = ToolbarPadding) =>
-            new Rect(Padding, top, Mathf.Max(0, element.contentRect.width - Padding * 2), height);
-
-        private void EnsureStyles()
-        {
-            bool isDark = EditorGUIUtility.isProSkin;
-            if (_toolbarStyle != null && isDark == _isDarkSkin)
-            {
-                return;
-            }
-
-            _isDarkSkin = isDark;
-            _toolbarStyle = new GUIStyle(EditorStyles.toolbar) { fixedHeight = 0 };
-            _clippedLabel = new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip };
-            _footerErrorStyle = new GUIStyle(_clippedLabel);
-            _footerErrorStyle.normal.textColor = isDark ? new Color32(244, 154, 144, 255) :
-                new Color32(152, 44, 34, 255);
-            _breadcrumbStyle = new GUIStyle(EditorStyles.label)
-            {
-                alignment = TextAnchor.MiddleLeft,
-                clipping = TextClipping.Clip,
-                padding = new RectOffset(8, 8, 0, 0)
-            };
-            _breadcrumbStyle.normal.textColor = EditorStyles.miniLabel.normal.textColor;
-            _breadcrumbStyle.hover.textColor = EditorStyles.label.normal.textColor;
-            _breadcrumbStyle.active.textColor = EditorStyles.label.normal.textColor;
-            _breadcrumbStyle.focused.textColor = EditorStyles.label.normal.textColor;
-            _breadcrumbCurrentStyle = new GUIStyle(_breadcrumbStyle) { fontStyle = FontStyle.Bold };
-            _breadcrumbCurrentStyle.normal.textColor = isDark ? new Color32(226, 237, 249, 255) :
-                new Color32(29, 57, 83, 255);
-            _breadcrumbBackground = isDark ? new Color32(48, 48, 48, 255) : new Color32(203, 203, 203, 255);
-            _breadcrumbBorder = isDark ? new Color32(39, 39, 39, 255) : new Color32(165, 165, 165, 255);
-            _breadcrumbDivider = isDark ? new Color32(127, 127, 127, 255) : new Color32(117, 117, 117, 255);
-            _breadcrumbCurrentBackground = isDark ? new Color32(61, 81, 103, 255) : new Color32(172, 199, 225, 255);
-        }
-
-        private enum Page
-        {
-            Canvas,
-            Parameters,
-            Details
-        }
-
-        private void DrawToolbar()
-        {
-            EnsureStyles();
-            GUI.Box(LocalRect(_toolbar), GUIContent.none, _toolbarStyle);
-            var row = ControlRow(_toolbar);
-            bool isCompact = WindowWidth < 330;
-            const float LabelWidth = 40;
-            const float ActionWidth = 48;
-            const float Gap = 6;
-            float actionsWidth = isCompact ? ActionWidth + Gap : 2 * (ActionWidth + Gap);
-            var label = new Rect(row.x, row.y, LabelWidth, row.height);
-            GUI.Label(label, "配置", EditorStyles.boldLabel);
-
-            float lineHeight = EditorGUIUtility.singleLineHeight;
-            var field = new Rect(label.xMax, row.center.y - lineHeight / 2,
-                Mathf.Max(0, row.width - LabelWidth - actionsWidth), lineHeight);
-            if (_host)
-            {
-                string caption = GetHostCaption(_host, Context.Instance.FsmControllerIndex);
-                if (EditorGUI.DropdownButton(field, new GUIContent(caption, caption), FocusType.Keyboard))
-                {
-                    ShowControllerMenu(field);
-                }
-            }
-            else
-            {
-                var selection = (RuntimeFsmController)EditorGUI.ObjectField(field, _sourceAsset, typeof(RuntimeFsmController),
-                    false);
-                if (selection != _sourceAsset)
-                {
-                    SelectConfigurationAsset(selection);
-                    GUIUtility.ExitGUI();
-                }
-            }
-
-            var action = new Rect(field.xMax + Gap, row.y, ActionWidth, row.height);
-            if (isCompact)
-            {
-                if (EditorGUI.DropdownButton(action, new GUIContent("操作"), FocusType.Keyboard))
-                {
-                    ShowToolbarMenu(action, true);
-                }
-
-                return;
-            }
-
-            using (new EditorGUI.DisabledScope(!_sourceAsset && !_host))
-            {
-                if (GUI.Button(action, "定位"))
-                {
-                    if (_host)
-                    {
-                        ShowToolbarMenu(action, false);
-                    }
-                    else
-                    {
-                        EditorGUIUtility.PingObject(_sourceAsset);
-                    }
-                }
-            }
-
-            action.x += ActionWidth + Gap;
-            using (new EditorGUI.DisabledScope(!CanSave(_sourceAsset)))
-            {
-                if (GUI.Button(action, "保存"))
-                {
-                    SaveConfiguration(_sourceAsset);
-                }
-            }
-        }
-
-        private void ShowControllerMenu(Rect anchor)
-        {
-            var context = Context.Instance;
-            var host = _host;
-            var source = _sourceAsset;
-            var menu = new GenericMenu { allowDuplicateNames = true };
-            int index = 0;
-            foreach (var layer in host.RuntimeFsmControllerLayers)
-            {
-                var controller = layer.controller;
-                if (!controller)
-                {
-                    continue;
-                }
-
-                int selectedIndex = index++;
-                string label = GetControllerLabel(layer.name, controller);
-                menu.AddItem(new GUIContent(label.Replace('/', '／')), selectedIndex == context.FsmControllerIndex, () =>
-                {
-                    if (context.FsmController != host)
-                    {
-                        return;
-                    }
-
-                    var controllers = context.RuntimeFsmControllers;
-                    if (selectedIndex < controllers.Count && controllers[selectedIndex] == controller)
-                    {
-                        context.FsmControllerIndex = selectedIndex;
-                        RefreshContext(true);
-                    }
-                });
-            }
-
-            if (index > 0)
-            {
-                menu.AddSeparator(string.Empty);
-            }
-
-            menu.AddItem(new GUIContent("转到配置资产"), false, () =>
-            {
-                if (context.FsmController == host)
-                {
-                    SelectConfigurationAsset(source);
-                }
-            });
-            menu.DropDown(anchor);
-        }
-
-        private void ShowToolbarMenu(Rect anchor, bool includeSave)
-        {
-            var menu = new GenericMenu();
-            var source = _sourceAsset;
-            var host = _host;
-            AddMenuItem(menu, "定位配置资产", source, () => EditorGUIUtility.PingObject(source));
-            if (host)
-            {
-                AddMenuItem(menu, "定位宿主", true, () =>
-                {
-                    if (host)
-                    {
-                        EditorGUIUtility.PingObject(host.gameObject);
-                    }
-                });
-            }
-
-            if (includeSave)
-            {
-                AddMenuItem(menu, "保存配置", CanSave(source), () => SaveConfiguration(source));
-            }
-
-            menu.DropDown(anchor);
-        }
-
-        private static void AddMenuItem(GenericMenu menu, string label, bool canExecute, GenericMenu.MenuFunction action)
-        {
-            var content = new GUIContent(label);
-            if (canExecute)
-            {
-                menu.AddItem(content, false, action);
-            }
-            else
-            {
-                menu.AddDisabledItem(content);
-            }
-        }
-
-        private static string GetHostCaption(FsmController host, int currentIndex)
-        {
-            int index = 0;
-            foreach (var layer in host.RuntimeFsmControllerLayers)
-            {
-                if (layer.controller && index++ == currentIndex)
-                {
-                    return host.name + " · " + GetControllerLabel(layer.name, layer.controller);
-                }
-            }
-
-            return host.name + " · 无可用配置";
-        }
-
-        private static string GetControllerLabel(string layer, RuntimeFsmController controller)
-        {
-            string name = controller.name;
-            return string.IsNullOrEmpty(layer) ? name : layer + " · " + name;
-        }
-
-        private void SelectConfigurationAsset(RuntimeFsmController asset)
-        {
-            if (asset && !EditorUtility.IsPersistent(asset))
-            {
-                return;
-            }
-
-            var context = Context.Instance;
-            context.FsmControllerInstanceId = 0;
-            context.FsmControllerIndex = 0;
-            context.RuntimeFsmControllerGuid = asset ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(asset)) :
-                string.Empty;
-            RefreshContext(true);
-        }
-
-        private static bool CanSave(RuntimeFsmController asset) =>
-            asset && !EditorApplication.isPlayingOrWillChangePlaymode && EditorUtility.IsPersistent(asset) &&
-            EditorUtility.IsDirty(asset);
-
-        private static void SaveConfiguration(RuntimeFsmController asset)
-        {
-            if (CanSave(asset))
-            {
-                AssetDatabase.SaveAssetIfDirty(asset);
-            }
-        }
-
-        private void DrawCanvasToolbar()
-        {
-            EnsureStyles();
-            GUI.Box(LocalRect(_canvasToolbar), GUIContent.none, _toolbarStyle);
-            var row = ControlRow(_canvasToolbar);
-            const float ActionWidth = 68;
-            const float ActionGap = 7;
-            var fit = new Rect(row.xMax - ActionWidth, row.y, ActionWidth, row.height);
-            var create = new Rect(fit.x - ActionWidth - ActionGap, row.y, ActionWidth, row.height);
-            var path = new Rect(row.x, row.y, Mathf.Max(0, create.x - row.x - ActionGap), row.height);
-            DrawBreadcrumbs(path);
-
-            using (new EditorGUI.DisabledScope(!_controller || EditorApplication.isPlayingOrWillChangePlaymode))
-            {
-                if (EditorGUI.DropdownButton(create, new GUIContent("创建 ▾"), FocusType.Keyboard, GUI.skin.button))
-                {
-                    ShowCreateMenu(create);
-                }
-            }
-
-            using (new EditorGUI.DisabledScope(_graphGui.StateNodes.Count == 0))
-            {
-                if (GUI.Button(fit, "适应画布"))
-                {
-                    _graphGui.FrameAll();
-                }
-            }
-        }
-
-        private void ShowCreateMenu(Rect anchor)
-        {
-            var controller = _controller;
-            var layer = Context.Instance.LayerParent;
-            var menu = new GenericMenu();
-            menu.AddItem(new GUIContent("创建状态"), false, () => Create(false));
-            menu.AddItem(new GUIContent("创建子状态机"), false, () => Create(true));
-            menu.DropDown(anchor);
-
-            void Create(bool isSubStateMachine)
-            {
-                var context = Context.Instance;
-                if (context.RuntimeFsmController == controller && context.LayerParent == layer)
-                {
-                    _graphGui.CreateAtViewCenter(isSubStateMachine);
-                }
-            }
-        }
-
-        private void DrawBreadcrumbs(Rect path)
-        {
-            if (path.width <= 0f)
-            {
-                return;
-            }
-
-            const float SeparatorWidth = 10f;
-            const float OverflowWidth = 28f;
-            const float MinimumCurrentWidth = 42f;
-            var layers = Context.Instance.Layers;
-            string fullPath = layers.Count == 0 ? "基础层" : "基础层 › " + string.Join(" › ", layers);
-            var contents = new GUIContent[layers.Count + 1];
-            var widths = new float[contents.Length];
-            float totalWidth = SeparatorWidth * layers.Count;
-            for (int i = 0; i < contents.Length; i++)
-            {
-                contents[i] = new GUIContent(i == 0 ? "基础层" : layers[i - 1], fullPath);
-                var style = i == layers.Count ? _breadcrumbCurrentStyle : _breadcrumbStyle;
-                widths[i] = Mathf.Ceil(style.CalcSize(contents[i]).x);
-                totalWidth += widths[i];
-            }
-
-            if (totalWidth <= path.width)
-            {
-                DrawBreadcrumbBackground(new Rect(path.x, path.y, totalWidth, path.height), widths[layers.Count]);
-                for (int i = 0; i < contents.Length; i++)
-                {
-                    var rect = TakeBreadcrumbSpace(ref path, widths[i]);
-                    if (i == layers.Count)
-                    {
-                        GUI.Label(rect, contents[i], _breadcrumbCurrentStyle);
-                        return;
-                    }
-
-                    if (DrawBreadcrumbLink(rect, contents[i]))
-                    {
-                        NavigateTo(i);
-                        return;
-                    }
-
-                    DrawBreadcrumbSeparator(TakeBreadcrumbSpace(ref path, SeparatorWidth));
-                }
-
-                return;
-            }
-
-            float collapsedWidth = layers.Count > 1 ? OverflowWidth + SeparatorWidth : 0f;
-            bool showRoot = layers.Count > 0 &&
-                path.width >= widths[0] + SeparatorWidth + collapsedWidth + MinimumCurrentWidth;
-            bool showOverflow = layers.Count > (showRoot ? 1 : 0);
-            float prefixWidth = showRoot ? widths[0] + SeparatorWidth : 0f;
-            if (showOverflow)
-            {
-                prefixWidth += OverflowWidth + SeparatorWidth;
-            }
-
-            bool showCurrent = !showOverflow || path.width - prefixWidth >= MinimumCurrentWidth;
-            float currentWidth = showCurrent ? Mathf.Min(widths[layers.Count], path.width - prefixWidth) : 0f;
-            float trackWidth = showCurrent ? prefixWidth + currentWidth : Mathf.Min(OverflowWidth, path.width);
-            DrawBreadcrumbBackground(new Rect(path.x, path.y, trackWidth, path.height), currentWidth);
-
-            if (showRoot)
-            {
-                if (DrawBreadcrumbLink(TakeBreadcrumbSpace(ref path, widths[0]), contents[0]))
-                {
-                    NavigateTo(0);
-                    return;
-                }
-
-                DrawBreadcrumbSeparator(TakeBreadcrumbSpace(ref path, SeparatorWidth));
-            }
-
-            if (showOverflow)
-            {
-                var overflow = TakeBreadcrumbSpace(ref path, OverflowWidth);
-                if (DrawBreadcrumbLink(overflow, new GUIContent("…", fullPath)))
-                {
-                    ShowBreadcrumbMenu(overflow, showRoot ? 1 : 0);
-                }
-
-                if (!showCurrent)
-                {
-                    return;
-                }
-
-                DrawBreadcrumbSeparator(TakeBreadcrumbSpace(ref path, SeparatorWidth));
-            }
-
-            var current = StateStyles.FitLabel(contents[layers.Count].text, _breadcrumbCurrentStyle,
-                currentWidth, fullPath);
-            GUI.Label(TakeBreadcrumbSpace(ref path, currentWidth), current, _breadcrumbCurrentStyle);
-        }
-
-        private void DrawBreadcrumbBackground(Rect track, float currentWidth)
-        {
-            if (Event.current.type != EventType.Repaint || track.width <= 2f)
-            {
-                return;
-            }
-
-            var texture = Texture2D.whiteTexture;
-            GUI.DrawTexture(track, texture, ScaleMode.StretchToFill, true, 0f, _breadcrumbBorder, 0f, 5f);
-            var inside = new Rect(track.x + 1f, track.y + 1f, track.width - 2f, track.height - 2f);
-            GUI.DrawTexture(inside, texture, ScaleMode.StretchToFill, true, 0f, _breadcrumbBackground, 0f, 4f);
-
-            const float CurrentInset = 2f;
-            if (currentWidth > CurrentInset * 2f)
-            {
-                // 当前层的底色只绘制在自身范围内，分隔箭头始终留在底槽上。
-                var current = new Rect(track.xMax - currentWidth + CurrentInset, track.y + CurrentInset,
-                    currentWidth - CurrentInset * 2f, track.height - CurrentInset * 2f);
-                GUI.DrawTexture(current, texture, ScaleMode.StretchToFill, true, 0f,
-                    _breadcrumbCurrentBackground, 0f, 3f);
-            }
-        }
-
-        private static Rect TakeBreadcrumbSpace(ref Rect remaining, float width)
-        {
-            var rect = new Rect(remaining.x, remaining.y, Mathf.Min(width, remaining.width), remaining.height);
-            remaining.xMin = rect.xMax;
-            return rect;
-        }
-
-        private bool DrawBreadcrumbLink(Rect rect, GUIContent content)
-        {
-            EditorGUIUtility.AddCursorRect(rect, MouseCursor.Link);
-            return GUI.Button(rect, content, _breadcrumbStyle);
-        }
-
-        private void DrawBreadcrumbSeparator(Rect rect)
-        {
-            if (Event.current.type == EventType.Repaint)
-            {
-                using var scope = new Handles.DrawingScope(_breadcrumbDivider);
-                var center = rect.center;
-                Handles.DrawAAPolyLine(1.5f, new Vector3(center.x - 1.5f, center.y - 3.5f),
-                    new Vector3(center.x + 1.5f, center.y), new Vector3(center.x - 1.5f, center.y + 3.5f));
-            }
-        }
-
-        private void ShowBreadcrumbMenu(Rect anchor, int firstDepth)
-        {
-            var context = Context.Instance;
-            var owner = context.RuntimeFsmController;
-            var layers = context.Layers.ToArray();
-            var menu = new GenericMenu { allowDuplicateNames = true };
-            for (int i = firstDepth; i < layers.Length; i++)
-            {
-                int depth = i;
-                string label = i == 0 ? "基础层" : layers[i - 1];
-                menu.AddItem(new GUIContent(label.Replace('/', '／')), false, () =>
-                {
-                    if (context.RuntimeFsmController == owner && layers.SequenceEqual(context.Layers))
-                    {
-                        NavigateTo(depth);
-                    }
-                });
-            }
-
-            menu.DropDown(anchor);
-        }
-
-        private void NavigateTo(int depth)
-        {
-            var context = Context.Instance;
-            if (depth < 0 || depth >= context.Layers.Count)
-            {
-                return;
-            }
-
-            context.RemoveLayer(depth, context.Layers.Count - depth);
-            _graphGui.RefreshNodes();
-            RefreshContext(true);
-        }
-
-        private void DrawParameters() => _paramLayer.OnGUI(LocalRect(_parameters));
-
-        private void DrawDetails()
-        {
-            var panel = Inset(_details);
-            using var area = new GUILayout.AreaScope(panel);
-            if (_detailEditor is FsmTransitionInspector transition)
-            {
-                GUILayout.Space(8);
-                DrawDetailHeading("过渡详情");
-                _detailScroll = transition.DrawDetails(panel.width, _detailScroll);
-                return;
-            }
-
-            using var scroll = new EditorGUILayout.ScrollViewScope(_detailScroll);
-            _detailScroll = scroll.scrollPosition;
-            GUILayout.Space(8);
-            if (_selectionCount > 1)
-            {
-                EditorGUILayout.HelpBox($"已选择 {_selectionCount} 个状态。单选时可编辑详情。", MessageType.Info);
-                return;
-            }
-
-            if (_detailEditor == null)
-            {
-                EditorGUILayout.HelpBox("选择画布中的状态或过渡查看详情。", MessageType.Info);
-                return;
-            }
-
-            if (_detailEditor is FsmStateInspector state)
-            {
-                DrawDetailHeading("状态详情");
-                state.DrawDetails();
-            }
-        }
-
-        private void DrawDetailHeading(string title)
-        {
-            var heading = EditorGUILayout.GetControlRect(false);
-            float actionWidth = Mathf.Min(72, heading.width * 0.5f);
-            var action = new Rect(heading.xMax - actionWidth, heading.y, actionWidth, heading.height);
-            heading.xMax = Mathf.Max(heading.xMin, action.xMin - 6f);
-            GUI.Label(heading, title, EditorStyles.boldLabel);
-            if (GUI.Button(action, new GUIContent("Inspector", "在 Inspector 中查看"), EditorStyles.miniButton))
-            {
-                OpenInInspector();
-            }
-            GUILayout.Space(4);
-        }
-
-        private static Rect Inset(VisualElement element)
-        {
-            var bounds = LocalRect(element);
-            bounds.x = Padding;
-            bounds.width = Mathf.Max(0, bounds.width - Padding * 2);
-            return bounds;
-        }
-
-        private void OpenInInspector()
-        {
-            CommitStateNameEdit();
-            // 每次选择使用新代理，锁定的 Inspector 仍持有原代理。Unity 在解除引用后可回收它。
-            const HideFlags Flags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild;
-            ScriptableObject inspection;
-            if (_controller && _selectedState != null && _controller.states.Contains(_selectedState))
-            {
-                var target = CreateInstance<FsmStateInspectorHelper>();
-                target.hideFlags = Flags;
-                target.name = StateMachineEditorTools.GetStateLabel(_selectedState);
-                target.controller = _controller;
-                target.node = _selectedState;
-                inspection = target;
-            }
-            else if (_controller && _selectedTransition != null && _controller.transitions.Contains(_selectedTransition))
-            {
-                var target = CreateInstance<FsmTransitionInspectorHelper>();
-                target.hideFlags = Flags;
-                target.name = $"{_selectedTransition.fromStateName} → {_selectedTransition.toStateName}";
-                target.controller = _controller;
-                target.transition = _selectedTransition;
-                inspection = target;
-            }
-            else
-            {
-                return;
-            }
-
-            _inspectorSelection = inspection;
-            Selection.activeObject = inspection;
-            EditorApplication.ExecuteMenuItem("Window/General/Inspector");
-        }
-
-        private void DrawDiagnosticBar()
-        {
-            EnsureStyles();
-            var row = ControlRow(_diagnosticBar, ControlHeight, 4);
-            const float ButtonWidth = 55;
-            var action = new Rect(row.xMax - ButtonWidth, row.y, ButtonWidth, row.height);
-            var text = new Rect(row.x, row.y, Mathf.Max(0, action.x - row.x - 6), row.height);
-            string message = _validationError ?? string.Empty;
-            int newline = message.IndexOf('\n');
-            string first = newline < 0 ? message : message.Substring(0, newline);
-            var icon = EditorGUIUtility.IconContent("console.erroricon.sml").image;
-            GUI.Label(text, new GUIContent(first, icon, message), _clippedLabel);
-            if (GUI.Button(action, _showDiagnostics ? "收起" : "展开"))
+            _validationError = null;
+            _diagnosticBar = new VisualElement { name = "fsm-diagnostics" };
+            _diagnosticSummary = new Label { enableRichText = false };
+            _diagnosticBar.Add(_diagnosticSummary);
+            _diagnosticToggle = AddButton(_diagnosticBar, "fsm-diagnostic-toggle", "展开", () =>
             {
                 _showDiagnostics = !_showDiagnostics;
-                SetVisible(_diagnosticDetails, _showDiagnostics);
-                GUIUtility.ExitGUI();
-            }
-        }
-
-        private void DrawDiagnosticDetails()
-        {
-            using var area = new GUILayout.AreaScope(Inset(_diagnosticDetails));
-            using (new EditorGUILayout.HorizontalScope())
+                UpdateDiagnosticsVisibility();
+            });
+            root.Add(_diagnosticBar);
+            _diagnosticDetails = new VisualElement { name = "fsm-diagnostic-details" };
+            _diagnosticScroll = new ScrollView();
+            _diagnosticMessage = new Label { enableRichText = false };
+            _diagnosticScroll.Add(_diagnosticMessage);
+            _diagnosticDetails.Add(_diagnosticScroll);
+            var copy = AddButton(_diagnosticDetails, "fsm-diagnostic-copy", "复制错误", () =>
             {
-                EditorGUILayout.LabelField("配置诊断", EditorStyles.boldLabel);
-                if (GUILayout.Button("复制错误", EditorStyles.miniButton, GUILayout.Width(76)))
+                if (!string.IsNullOrEmpty(_validationError))
                 {
-                    EditorGUIUtility.systemCopyBuffer = _validationError;
+                    YLEditorFeedback.CopyToClipboard(_diagnosticDetails, _validationError, "已复制配置错误");
                 }
-            }
-
-            using var scroll = new EditorGUILayout.ScrollViewScope(_diagnosticScroll);
-            _diagnosticScroll = scroll.scrollPosition;
-            EditorGUILayout.HelpBox(_validationError ?? string.Empty, MessageType.Error);
+            });
+            copy.tooltip = "复制完整错误信息";
+            root.Add(_diagnosticDetails);
         }
 
-        private void DrawFooter()
+        private void RefreshDiagnostics(double now)
         {
-            EnsureStyles();
-            GUI.Box(LocalRect(_footer), GUIContent.none, EditorStyles.toolbar);
-            float lineHeight = EditorGUIUtility.singleLineHeight;
-            var rect = ControlRow(_footer, lineHeight, (FooterHeight - lineHeight) * 0.5f);
+            _nextValidation = now + 0.5;
+            string next = null;
+            if (_controller && !_controller.ValidateConfiguration(out var error))
+            {
+                next = string.IsNullOrEmpty(error) ? "配置校验失败。" : error;
+            }
+
+            if (next != _validationError)
+            {
+                _validationError = next;
+                _diagnosticScroll.scrollOffset = Vector2.zero;
+                string message = next ?? string.Empty;
+                int newline = message.IndexOf('\n');
+                _diagnosticSummary.text = newline < 0 ? message : message.Substring(0, newline);
+                _diagnosticSummary.tooltip = message;
+                _diagnosticMessage.text = message;
+            }
+            UpdateDiagnosticsVisibility();
+        }
+
+        private void UpdateDiagnosticsVisibility()
+        {
+            bool invalid = !string.IsNullOrEmpty(_validationError);
+            SetVisible(_diagnosticBar, invalid);
+            SetVisible(_diagnosticDetails, invalid && _showDiagnostics);
+            _diagnosticToggle.text = _showDiagnostics ? "收起" : "展开";
+        }
+
+        private void BuildFooter(VisualElement root)
+        {
+            var footer = new VisualElement { name = "fsm-footer" };
+            _footer = footer;
+            root.Add(footer);
+            _summary = new Label { name = "fsm-summary", enableRichText = false };
+            YLEditorInteraction.ShowClippedText(_summary, _summary);
+            footer.Add(_summary);
+            _readOnly = new Label("配置只读");
+            footer.Add(_readOnly);
+            _invalid = new Label("配置有错误");
+            _invalid.AddToClassList("yl-error");
+            footer.Add(_invalid);
+            _dirty = new Label("未保存") { name = "fsm-dirty", tooltip = "有未保存的配置修改。" };
+            footer.Add(_dirty);
+            _conditions = AddButton(footer, "fsm-toggle-conditions", "条件", ToggleConditions);
+            YLEditorIcon.Leading(_conditions, "eye");
+            _zoomTools = new VisualElement { name = "fsm-zoom-tools" };
+            footer.Add(_zoomTools);
+            _zoomOut = IconButton(_zoomTools, "fsm-zoom-out", "minus", "缩小画布", () => ZoomBy(1 / 1.2f));
+            _zoomPercent = 0;
+            _zoom = AddButton(_zoomTools, "fsm-zoom", "100%", () => ZoomTo(1));
+            _zoom.tooltip = "恢复 100% 缩放";
+            _zoomIn = IconButton(_zoomTools, "fsm-zoom-in", "plus", "放大画布", () => ZoomBy(1.2f));
+            _fit = IconButton(footer, "fsm-center", "scan", "适应画布  A", () => _graphGui.FitLayer());
+        }
+
+        private void ToggleConditions()
+        {
+            var edges = _graphGui.Transition;
+            edges.ShowConditions = !edges.ShowConditions;
+            RefreshToolbar();
+        }
+
+        private void ZoomBy(float factor) => ZoomTo(_graphGui.scale * factor);
+
+        private void ZoomTo(float zoom)
+        {
+            if (!IsCanvasVisible)
+            {
+                return;
+            }
+
+            var center = _graphGui.contentRect.center;
+            var anchor = _graphGui.ChangeCoordinatesTo(_graphGui.contentViewContainer, center);
+            zoom = Mathf.Clamp(zoom, .1f, 3f);
+            _graphGui.UpdateViewTransform(center - anchor * zoom, new Vector3(zoom, zoom, 1));
+        }
+
+        private void RefreshFooter()
+        {
+            bool playing = EditorApplication.isPlaying;
+            bool preview = IsRuntimePreview(_controller);
+            SetVisible(_dirty, CanSave(_sourceAsset));
+            SetVisible(_invalid, _validationError != null);
+            _invalid.tooltip = _validationError;
+            SetVisible(_readOnly, _controller && playing && !preview);
+            _summary.EnableInClassList("fsm-live", preview && _host.isActiveAndEnabled);
             if (!_controller)
             {
-                GUI.Label(rect, "未选择状态机配置", _clippedLabel);
+                _summary.text = "未选择状态机配置";
+                return;
+            }
+            if (_graphGui.IsMakingTransition)
+            {
+                _summary.text = _graphGui.Transition.PreviewHint();
+                return;
+            }
+            if (!preview && _graphGui.Transition.Hovered is { } edge)
+            {
+                _summary.text = $"{edge.fromStateName} → {edge.toStateName}  ·  {FsmTransitionBackground.ConditionDetails(_controller, edge)}";
                 return;
             }
 
-            bool isPlaying = EditorApplication.isPlaying;
-            bool isPreview = isPlaying && IsRuntimePreview(_controller);
-            if (CanSave(_sourceAsset))
-            {
-                DrawFooterStatus(ref rect, new GUIContent("未保存", "有未保存的配置修改。"), _clippedLabel);
-            }
-
-            if (_validationError != null)
-            {
-                DrawFooterStatus(ref rect, new GUIContent("配置有错误", _validationError), _footerErrorStyle);
-            }
-
-            if (isPlaying && !isPreview)
-            {
-                DrawFooterStatus(ref rect, new GUIContent("配置只读"), _clippedLabel);
-            }
-
-            string mode = !isPlaying ? "编辑模式" : isPreview ? "运行预览" : "运行中";
+            string mode = preview ? ActivePath() : playing ? "运行中" : "编辑模式";
             int edges = Context.Instance.GetCurrentShowTransitionData()?.Count ?? 0;
-            string summary = $"{mode}  ·  {_graphGui.StateNodes.Count} 个节点  ·  {edges} 条过渡";
-            var content = new GUIContent(summary, summary);
-            if (_clippedLabel.CalcSize(content).x > rect.width)
-            {
-                content = StateStyles.FitLabel(mode, _clippedLabel, rect.width, summary);
-            }
-
-            GUI.Label(rect, content, _clippedLabel);
+            _summary.text = $"{mode}  ·  {_graphGui.StateNodes.Count} 个节点  ·  {edges} 条过渡";
         }
 
-        private static void DrawFooterStatus(ref Rect remaining, GUIContent content, GUIStyle style)
+        private string ActivePath()
         {
-            const float Gap = 12f;
-            float width = Mathf.Min(Mathf.Ceil(style.CalcSize(content).x), remaining.width);
-            var label = new Rect(remaining.xMax - width, remaining.y, width, remaining.height);
-            GUI.Label(label, content, style);
-            remaining.xMax = Mathf.Max(remaining.xMin, label.xMin - Gap);
+            int index = _host.RuntimeFsmController.IndexOf(_controller);
+            var state = _host.GetCurrentStateInfo(index)?.Data;
+            if (state == null)
+            {
+                return _host.isActiveAndEnabled ? "等待运行" : "宿主已停用";
+            }
+            string path = state.name;
+            while (state.isSubStateMachine && _host.GetCurrentStateInfo(index, state.name)?.Data is { } child)
+            {
+                path += " / " + child.name;
+                state = child;
+            }
+            return _host.isActiveAndEnabled ? path : "宿主已停用  ·  " + path;
         }
 
-        private void Update()
-        {
-            if (_graphGui == null)
-            {
-                return;
-            }
-
-            RefreshContext(false);
-            double now = EditorApplication.timeSinceStartup;
-            if (now >= _nextRepaint)
-            {
-                _nextRepaint = now + 0.1;
-                Repaint();
-            }
-        }
+        private void Update() => RefreshContext(false);
 
         private void RefreshContext(bool force, bool isUndo = false)
         {
@@ -1129,18 +623,19 @@ namespace YLFramework.Editor.StateMachine
             string parentLayer = context.LayerParent;
             bool controllerChanged = !ReferenceEquals(controller, _controller);
             bool contextChanged = controllerChanged || !ReferenceEquals(host, _host) || parentLayer != _parentLayer;
+            if (isUndo)
+            {
+                _paramLayer.CancelNameEdit();
+            }
             if (contextChanged)
             {
                 // 普通切换先把草稿提交给旧目标。撤销时必须保留 Unity 恢复的数据，不能用输入框内容覆盖它。
-                if (isUndo)
-                {
-                    _paramLayer.CancelNameEdit();
-                }
-                else
+                if (!isUndo)
                 {
                     CommitNameEdits();
                 }
 
+                _keepParameters = false;
                 ClearInspectorSelection();
                 ClearDetails();
                 _controller = controller;
@@ -1162,8 +657,23 @@ namespace YLFramework.Editor.StateMachine
                 RefreshDiagnostics(now);
             }
 
-            if (force || contextChanged)
+            if (force || contextChanged || now >= _nextRepaint)
             {
+                _nextRepaint = now + 0.1;
+                _paramLayer.Refresh(force || contextChanged);
+                RefreshParameterLinks(force || contextChanged);
+                if (_detailEditor is FsmStateInspector state)
+                {
+                    state.RefreshDetails();
+                }
+                else if (_detailEditor is FsmTransitionInspector transition)
+                {
+                    transition.RefreshDetails();
+                }
+                RefreshLinks(force);
+                RefreshToolbar();
+                RefreshBreadcrumbs();
+                RefreshFooter();
                 Repaint();
             }
         }
@@ -1184,127 +694,6 @@ namespace YLFramework.Editor.StateMachine
             var host = Context.Instance.FsmController;
             return EditorApplication.isPlaying && controller && host && host.IsInitialized &&
                 !EditorUtility.IsPersistent(controller) && host.RuntimeFsmController.Contains(controller);
-        }
-
-        private void RefreshDiagnostics(double now)
-        {
-            _nextValidation = now + 0.5;
-            string next = null;
-            if (_controller && !_controller.ValidateConfiguration(out var error))
-            {
-                next = string.IsNullOrEmpty(error) ? "配置校验失败。" : error;
-            }
-
-            if (next != _validationError)
-            {
-                _validationError = next;
-                _diagnosticScroll = Vector2.zero;
-            }
-
-            SetVisible(_diagnosticBar, _validationError != null);
-            SetVisible(_diagnosticDetails, _validationError != null && _showDiagnostics);
-        }
-
-        private void RefreshDetails(bool isUndo)
-        {
-            FsmStateNodeData state = null;
-            FsmTransitionData transition = null;
-            int count = 0;
-            if (_controller)
-            {
-                foreach (var item in _graphGui.selection)
-                {
-                    if (item is FsmNodeView node && _graphGui.GetNode(node.Data.name) == node &&
-                        _controller.states.Contains(node.Data))
-                    {
-                        count++;
-                        state = node.Data;
-                    }
-                }
-
-                if (count != 1)
-                {
-                    state = null;
-                }
-
-                var edge = _graphGui.Transition.Selection;
-                if (count == 0 && edge != null && Context.Instance.GetCurrentShowTransitionData()?.Contains(edge) == true)
-                {
-                    transition = edge;
-                }
-            }
-
-            if (count == _selectionCount && state == _selectedState && transition == _selectedTransition)
-            {
-                return;
-            }
-
-            if (!isUndo)
-            {
-                CommitStateNameEdit();
-            }
-
-            ClearDetails();
-            _selectionCount = count;
-            _selectedState = state;
-            _selectedTransition = transition;
-            if (state != null)
-            {
-                _stateTarget = CreateInstance<FsmStateInspectorHelper>();
-                _stateTarget.hideFlags = HideFlags.HideAndDontSave;
-                _stateTarget.controller = _controller;
-                _stateTarget.node = state;
-                _stateTarget.grap = _graphGui;
-                UnityEditor.Editor.CreateCachedEditor(_stateTarget, null, ref _detailEditor);
-            }
-            else if (transition != null)
-            {
-                _transitionTarget = CreateInstance<FsmTransitionInspectorHelper>();
-                _transitionTarget.hideFlags = HideFlags.HideAndDontSave;
-                _transitionTarget.controller = _controller;
-                _transitionTarget.transition = transition;
-                UnityEditor.Editor.CreateCachedEditor(_transitionTarget, null, ref _detailEditor);
-            }
-
-            if (!isUndo && _isWide && (count > 0 || transition != null))
-            {
-                _sidebarPage = Page.Details;
-                ApplyLayout();
-            }
-
-            Repaint();
-        }
-
-        private void ClearDetails()
-        {
-            if (_detailEditor)
-            {
-                if (_detailEditor is FsmStateInspector state)
-                {
-                    state.CancelNameEdit();
-                }
-
-                _details?.Blur();
-                DestroyImmediate(_detailEditor);
-            }
-
-            if (_stateTarget)
-            {
-                DestroyImmediate(_stateTarget);
-            }
-
-            if (_transitionTarget)
-            {
-                DestroyImmediate(_transitionTarget);
-            }
-
-            _detailEditor = null;
-            _stateTarget = null;
-            _transitionTarget = null;
-            _selectedState = null;
-            _selectedTransition = null;
-            _selectionCount = 0;
-            _detailScroll = Vector2.zero;
         }
 
         private void CommitNameEdits()
@@ -1331,7 +720,13 @@ namespace YLFramework.Editor.StateMachine
             _inspectorSelection = null;
         }
 
-        private void OnLostFocus() => CommitNameEdits();
+        private void OnLostFocus()
+        {
+            CancelResize();
+            _graphGui?.StopMakeTransition(null);
+            _graphGui?.ClearPointerFeedback();
+            CommitNameEdits();
+        }
 
         private void OnUndoRedo()
         {
@@ -1360,13 +755,7 @@ namespace YLFramework.Editor.StateMachine
         {
             Undo.undoRedoPerformed -= OnUndoRedo;
             EditorApplication.playModeStateChanged -= HandlePlayModeChanged;
-            rootVisualElement.UnregisterCallback<GeometryChangedEvent>(HandleWindowGeometry);
-            rootVisualElement.UnregisterCallback<PointerDownEvent>(BeginResize, TrickleDown.TrickleDown);
-            rootVisualElement.UnregisterCallback<MouseDownEvent>(HandleResizeMouseDown, TrickleDown.TrickleDown);
-            CancelResize();
-            CommitNameEdits();
-            ClearInspectorSelection();
-            ClearDetails();
+            ReleaseView();
             if (_instance == this)
             {
                 Context.Instance.ClearViews();

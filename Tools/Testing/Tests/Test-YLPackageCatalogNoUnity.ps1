@@ -70,10 +70,11 @@ try {
         Check ($editor[0].path -ceq 'Editor/YLFramework.RedDots.Editor.asmdef' -and -not $editor[0].player -and
             $editor[0].defineConstraints.Count -eq 0 -and $editor[0].versionDefines.Count -eq 0) 'Only the declared diagnostic Editor may supplement the core and adapter.'
         $editorDefinition = Read-YLPackageEvidenceJson (Join-Path $repository ('PackageSources/com.kano.ylframework.reddot/' + $editor[0].path))
-        Check (($editorDefinition.references -join ',') -ceq 'YLFramework.RedDots' -and
+        Check ($editorDefinition.name -ceq 'YLFramework.RedDots.Editor' -and
+            ($editorDefinition.references -join ',') -ceq 'YLFramework.RedDots,YLFramework.Editor' -and
             ($editorDefinition.includePlatforms -join ',') -ceq 'Editor' -and $editorDefinition.excludePlatforms.Count -eq 0 -and
             $editorDefinition.overrideReferences -and $editorDefinition.precompiledReferences.Count -eq 0 -and
-            $editorDefinition.defineConstraints.Count -eq 0 -and $editorDefinition.versionDefines.Count -eq 0) 'Diagnostics must not force Save, a global define or a Player Editor reference.'
+            $editorDefinition.defineConstraints.Count -eq 0 -and $editorDefinition.versionDefines.Count -eq 0) 'Diagnostics must be Editor-only with just RedDots and the main Editor, without Save, plugins or defines.'
         Check ($adapter[0].path -ceq 'Runtime/Integration/Save/YLFramework.RedDots.Save.asmdef' -and
             ($adapter[0].defineConstraints -join ',') -ceq 'YL_SAVE_PACKAGE' -and $adapter[0].versionDefines.Count -eq 1 -and
             $adapter[0].versionDefines[0].name -ceq 'com.kano.ylframework.save' -and
@@ -107,6 +108,14 @@ try {
         $manifest = Read-YLPackageEvidenceJson (Join-Path $root 'package.json')
         Check ($manifest.dependencies['com.kano.ylframework.data-assets'] -ceq '0.1.0-preview.1' -and
             -not $manifest.dependencies.Contains('com.kano.ylframework.gameplay')) 'Generic Excel must use DataAssets without forcing Gameplay.'
+        $packages = @(Get-YLUpmPackages -Repository $repository -Ids @('com.kano.ylframework.excel') -Catalog $catalog)
+        Check (($packages.id -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.data-assets,com.kano.ylframework.excel') 'Excel must install without Gameplay, Localization or any other feature.'
+        $editor = Read-YLPackageEvidenceJson (Join-Path $root 'Editor/YLFramework.Excel.Editor.asmdef')
+        Check ($editor.name -ceq 'YLFramework.Excel.Editor' -and
+            ($editor.references -join ',') -ceq 'YLFramework.Runtime,YLFramework.Editor,YLFramework.DataAssets,YLFramework.DataAssets.Editor' -and
+            ($editor.includePlatforms -join ',') -ceq 'Editor' -and $editor.excludePlatforms.Count -eq 0 -and
+            $editor.overrideReferences -and ($editor.precompiledReferences -join ',') -ceq 'MiniExcel.dll,Newtonsoft.Json.dll' -and
+            $editor.defineConstraints.Count -eq 0 -and $editor.versionDefines.Count -eq 0) 'Generic Excel must use only the main and DataAssets assemblies, MiniExcel and Json.NET, without a feature gate.'
         $adapter = Read-YLPackageEvidenceJson (Join-Path $root 'Editor/Gameplay/YLFramework.Domain.Excel.Editor.asmdef')
         Check ($adapter.name -ceq 'YLFramework.Domain.Excel.Editor' -and ($adapter.includePlatforms -join ',') -ceq 'Editor' -and
             ($adapter.defineConstraints -join ',') -ceq 'YL_GAMEPLAY_PACKAGE' -and $adapter.versionDefines.Count -eq 1 -and
@@ -142,6 +151,12 @@ try {
             $definition = Read-YLPackageEvidenceJson (Join-Path $repository "PackageSources/com.kano.ylframework.hybridclr/$path")
             $sdkConditions = @($definition.versionDefines | Where-Object name -CEQ $approval.package.name)
             $expectedCount = if ($path.StartsWith('Editor/', [StringComparison]::Ordinal)) { 2 } else { 1 }
+            if ($path -ceq 'Editor/YLFramework.HybridCLR.Editor.asmdef') {
+                Check (($definition.references -join ',') -ceq 'YLFramework.Runtime,YLFramework.Editor,YLFramework.HybridCLR,HybridCLR.Editor,Unity.Addressables,Unity.Addressables.Editor,Unity.ResourceManager' -and
+                    ($definition.includePlatforms -join ',') -ceq 'Editor' -and $definition.excludePlatforms.Count -eq 0 -and
+                    -not $definition.autoReferenced -and $definition.overrideReferences -and
+                    ($definition.precompiledReferences -join ',') -ceq 'Newtonsoft.Json.dll,dnlib.dll') 'HybridCLR Editor must retain its explicit SDK and Addressables references and isolated plugins.'
+            }
             Check ($definition.versionDefines.Count -eq $expectedCount -and $sdkConditions.Count -eq 1 -and
                 $sdkConditions[0].expression -ceq '[9.0.3,9.0.4)' -and
                 $sdkConditions[0].define -ceq 'YL_HYBRIDCLR_9_0_3' -and
@@ -258,10 +273,14 @@ try {
             $relative = [IO.Path]::GetRelativePath((Join-Path $repository 'PackageSources/com.kano.ylframework'), $file).Replace('\', '/')
             if ($relative -cne '.gitattributes') { $main.Add($relative, [IO.File]::ReadAllBytes($file)) }
         }
-        $asmdef = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($main['Runtime/YLFramework.Runtime.asmdef'])) -AsHashtable
-        $asmdef.references += 'YLFramework.Excel.Editor'
-        $main['Runtime/YLFramework.Runtime.asmdef'] = Bytes (ConvertTo-Json -InputObject $asmdef -Depth 20)
-        Reject { Get-YLRegistryPayload -Contents $main } 'optional|reference|dependency|main'
+        foreach ($path in @('Runtime/YLFramework.Runtime.asmdef', 'Editor/YLFramework.Editor.asmdef')) {
+            $original = $main[$path]
+            $asmdef = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($original)) -AsHashtable
+            $asmdef.references += 'YLFramework.Excel.Editor'
+            $main[$path] = Bytes (ConvertTo-Json -InputObject $asmdef -Depth 20)
+            Reject { Get-YLRegistryPayload -Contents $main } 'Missing/optional package assembly dependency'
+            $main[$path] = $original
+        }
     }
     Case 'MainWithoutSdkExcludesOnlyAdapter and refuses extra files under the approved adapter subtree' {
         $main = [Collections.Generic.Dictionary[string, byte[]]]::new([StringComparer]::Ordinal)
@@ -378,6 +397,23 @@ try {
                 Reject { [YLFramework.Testing.PackageCatalogContract]::Validate([Newtonsoft.Json.Linq.JObject]::Parse($content)) } 'catalog|condition|define'
             }
         }
+    }
+    Case 'Localization Basic UI references the main Editor only in the imported sample Editor' {
+        $root = Join-Path $repository 'PackageSources/com.kano.ylframework.localization'
+        $packages = @(Get-YLUpmPackages -Repository $repository -Ids @('com.kano.ylframework.localization') -Catalog $catalog)
+        Check (($packages.id -join ',') -ceq 'com.kano.ylframework,com.kano.ylframework.localization') 'Basic UI must work without additional YL packages.'
+        $editor = Read-YLPackageEvidenceJson (Join-Path $root 'Samples~/BasicUI/Editor/YLFramework.Localization.Sample.Editor.asmdef')
+        Check ($editor.name -ceq 'YLFramework.Localization.Sample.Editor' -and ($editor.includePlatforms -join ',') -ceq 'Editor' -and
+            ($editor.references -join ',') -ceq 'YLFramework.Runtime,YLFramework.Editor,YLFramework.Localization,YLFramework.Localization.Sample,Unity.Localization,Unity.Localization.Editor,UnityEngine.UI,Unity.Addressables.Editor') 'Basic UI must use only its own sample, framework and Unity dependencies.'
+        foreach ($path in @('Runtime/YLFramework.Localization.asmdef', 'Editor/YLFramework.Localization.Editor.asmdef', 'Samples~/BasicUI/Runtime/YLFramework.Localization.Sample.asmdef')) {
+            $definition = Read-YLPackageEvidenceJson (Join-Path $root $path)
+            Check (-not ($definition.references -match '^YLFramework\.(Editor$|.*\.Sample($|\.))')) "Unexpected main Editor or sample dependency in $path."
+        }
+        $inputs = [Newtonsoft.Json.Linq.JArray]::Parse('[{"name":"com.kano.ylframework","version":"0.1.0-preview.1"},{"name":"com.kano.ylframework.localization","version":"0.1.0-preview.1"}]')
+        $json = [Newtonsoft.Json.Linq.JObject]::Parse((ConvertTo-Json -InputObject $catalog -Depth 40))
+        $plan = [YLFramework.Testing.PackageCatalogContract]::Definitions($json, $inputs, 'Package', '')
+        $sample = @($plan | Where-Object { [string]$_['name'] -cin @('YLFramework.Localization.Sample', 'YLFramework.Localization.Sample.Editor') })
+        Check ($sample.Count -eq 2 -and @($sample | Where-Object { [bool]$_['enabled'].Value }).Count -eq 0) 'Neither Basic UI assembly may compile before import.'
     }
     Case 'Compiled catalog retains TMP as a code condition, not a fabricated package gate' {
         $inputs = [Newtonsoft.Json.Linq.JArray]::Parse('[{"name":"com.kano.ylframework","version":"0.1.0-preview.1"},{"name":"com.kano.ylframework.localization","version":"0.1.0-preview.1"}]')

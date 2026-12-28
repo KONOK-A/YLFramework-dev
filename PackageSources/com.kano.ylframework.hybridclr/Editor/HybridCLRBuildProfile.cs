@@ -63,27 +63,27 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             profile.ApplyModifiedProperties();
         }
 
-        // 构建窗口和独立 Inspector 共用字段文案及 Unity 的序列化控件。
-        internal static void DrawProperty(SerializedProperty property)
+        private static void DrawProperty(SerializedProperty property)
         {
-            var label = property.name switch
-            {
-                "m_Script" => "脚本",
-                nameof(HybridCLRBuildProfile.schemaVersion) => "配置格式版本",
-                nameof(HybridCLRBuildProfile.addressableSettings) => "Addressables 设置",
-                nameof(HybridCLRBuildProfile.codeGroup) => "代码分组",
-                nameof(HybridCLRBuildProfile.projectId) => "Project ID",
-                nameof(HybridCLRBuildProfile.target) => "构建目标",
-                nameof(HybridCLRBuildProfile.appContentCompatibilityId) => "内容兼容性 ID",
-                nameof(HybridCLRBuildProfile.development) => "Development Build",
-                nameof(HybridCLRBuildProfile.generatedAssetDirectory) => "生成资产目录",
-                nameof(HybridCLRBuildProfile.baselineDirectory) => "冻结基线目录",
-                nameof(HybridCLRBuildProfile.hotUpdateAssemblies) => "热更新程序集",
-                nameof(HybridCLRBuildProfile.baseProfile) => "基座所属配置",
-                _ => property.displayName
-            };
             using var scriptReadOnly = new EditorGUI.DisabledScope(property.name == "m_Script");
-            EditorGUILayout.PropertyField(property, new GUIContent(label, property.tooltip), true);
+            EditorGUILayout.PropertyField(property, new GUIContent(LabelFor(property), property.tooltip), true);
         }
+
+        internal static string LabelFor(SerializedProperty property) => property.name switch
+        {
+            "m_Script" => "脚本",
+            nameof(HybridCLRBuildProfile.schemaVersion) => "配置格式版本",
+            nameof(HybridCLRBuildProfile.addressableSettings) => "Addressables 设置",
+            nameof(HybridCLRBuildProfile.codeGroup) => "代码分组",
+            nameof(HybridCLRBuildProfile.projectId) => "Project ID",
+            nameof(HybridCLRBuildProfile.target) => "构建目标",
+            nameof(HybridCLRBuildProfile.appContentCompatibilityId) => "内容兼容性 ID",
+            nameof(HybridCLRBuildProfile.development) => "Development Build",
+            nameof(HybridCLRBuildProfile.generatedAssetDirectory) => "生成资产目录",
+            nameof(HybridCLRBuildProfile.baselineDirectory) => "冻结基线目录",
+            nameof(HybridCLRBuildProfile.hotUpdateAssemblies) => "热更新程序集",
+            nameof(HybridCLRBuildProfile.baseProfile) => "基座所属配置",
+            _ => property.displayName
+        };
     }
 }

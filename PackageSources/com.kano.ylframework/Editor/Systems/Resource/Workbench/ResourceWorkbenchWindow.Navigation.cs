@@ -4,6 +4,7 @@ using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Resource
 {
@@ -17,7 +18,7 @@ namespace YLFramework.Editor.Resource
             _searchWrapper.tooltip = "按资源地址、路径、标签或 GUID 搜索";
             _searchPlaceholder = _searchWrapper.Q<Label>("workbench-search-placeholder");
             _search = _searchWrapper.Q<ToolbarSearchField>("workbench-search");
-            ResourceWorkbenchInteraction.BindSearchFocus(_search, _searchPlaceholder);
+            YLEditorSearch.Bind(_search, _searchPlaceholder);
             _search.RegisterValueChangedCallback(evt =>
             {
                 if (_authoringSession != null)
@@ -29,7 +30,7 @@ namespace YLFramework.Editor.Resource
             });
         }
 
-        private void UpdateSearchPlaceholder() => ResourceWorkbenchInteraction.RefreshSearch(_search, _searchPlaceholder);
+        private void UpdateSearchPlaceholder() => YLEditorSearch.Refresh(_search, _searchPlaceholder);
 
         private void OnShellResize(GeometryChangedEvent evt)
         {
@@ -108,22 +109,24 @@ namespace YLFramework.Editor.Resource
             scroll.AddToClassList("yl-tab-scroll");
             scroll.Add(strip);
             parent.Add(scroll);
-            var previous = AddScrollButton("workbench-tabs-previous", "‹", "向左滚动页签", -TabScrollStep);
-            var next = AddScrollButton("workbench-tabs-next", "›", "向右滚动页签", TabScrollStep);
+            var previous = AddScrollButton("workbench-tabs-previous", "向左滚动页签", -TabScrollStep);
+            var next = AddScrollButton("workbench-tabs-next", "向右滚动页签", TabScrollStep);
             parent.RegisterCallback<GeometryChangedEvent>(UpdateOverflow);
             strip.RegisterCallback<GeometryChangedEvent>(UpdateOverflow);
             scroll.contentViewport.RegisterCallback<GeometryChangedEvent>(_ => RevealCurrentTab());
 
-            Button AddScrollButton(string name, string label, string tooltip, float delta)
+            Button AddScrollButton(string name, string tooltip, float delta)
             {
                 var button = new Button(() => scroll.scrollOffset += new Vector2(delta, 0f))
                 {
                     name = name,
-                    text = label,
                     tooltip = tooltip,
                     focusable = false
                 };
                 button.AddToClassList("yl-tab-scroll-button");
+                var icon = new YLEditorIcon("chevron-right", 12);
+                icon.EnableInClassList("yl-tab-scroll-back", delta < 0);
+                button.Add(icon);
                 button.style.display = DisplayStyle.None;
                 parent.Add(button);
                 return button;
@@ -157,7 +160,7 @@ namespace YLFramework.Editor.Resource
         {
             header.AddToClassList("yl-tab-key-target");
             header.focusable = true;
-            ResourceWorkbenchInteraction.BindPress(header);
+            YLEditorInteraction.BindPress(header);
             header.RegisterCallback<FocusInEvent>(_ =>
             {
                 SetTabStop(page);
@@ -277,7 +280,7 @@ namespace YLFramework.Editor.Resource
 
             var owner = settings;
             var snapshot = ResourceActiveProfiles.Read(owner, checkFile: true);
-            var menu = new ResourceWorkbenchMenu();
+            var menu = new YLEditorMenu();
             if (snapshot.ReadOnlyReason != null)
             {
                 menu.Add(snapshot.ReadOnlyReason, null, disabledReason: snapshot.ReadOnlyReason);

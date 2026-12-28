@@ -414,13 +414,45 @@ class DataRows {
                 Assert-That ($guide -cin $full.inputs -and @($full.inputs | Where-Object { $_ -cmatch '/Samples~/' }).Count -gt 0) "$name must keep the full installed package identity."
             }
         }
+        Test-Case 'Package projection preserves compiled inputs and only omits the unused clipboard fixture' {
+            $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+            $config = Get-Content -LiteralPath (Join-Path $root 'Tools/Testing/TestSuites.json') -Raw | ConvertFrom-Json -DateKind String
+            $editor = $config.editors[-1]
+            $clipboard = 'Assets/Tests/YLFramework/Infrastructure/Editor/TestClipboard.cs'
+            foreach ($name in 'DataAssets', 'StateMachine', 'Reddot', 'Audio', 'Utilities', 'ResourceAddressables') {
+                $module = $config.modules | Where-Object name -CEQ $name
+                $unscoped = $module.PSObject.Copy()
+                $unscoped.PSObject.Properties.Remove('executionInputs')
+                $full = Get-SelectedSources $root $unscoped Daily $editor
+                $installed = [Collections.Generic.HashSet[string]]::new([string[]]$full.inputs, [StringComparer]::Ordinal)
+                foreach ($path in $clipboard, ($clipboard + '.meta')) {
+                    Assert-That ($installed.Contains($path)) "Default host lost $path."
+                    if ($name -cne 'ResourceAddressables') { $null = $installed.Remove($path) }
+                }
+                $effective = [Collections.Generic.HashSet[string]]::new($installed, [StringComparer]::Ordinal)
+                $null = $effective.Remove('Tools/Testing/TestSuites.json')
+                foreach ($path in $installed) {
+                    if ($path -cmatch '^PackageSources/[^/]+/(Documentation~|Samples~)/' -and
+                        $path -notmatch '/[^/]*(licen[cs]e|third-?party-?notice)[^/]*$') { $null = $effective.Remove($path) }
+                }
+                foreach ($suite in $module.suites -cne 'Quick') {
+                    $actual = Get-SelectedSources $root $module $suite $editor
+                    Assert-That ($installed.SetEquals([string[]]$actual.hostInputs)) "$suite/$name changed installed packages or shared compilation."
+                    Assert-That ($actual.configurationHash -cmatch '^[0-9a-f]{64}$' -and $effective.SetEquals([string[]]$actual.inputs)) "$suite/$name changed effective inputs."
+                    Assert-That (-not (Compare-Object $full.tests $actual.tests -CaseSensitive)) "$suite/$name changed test sources."
+                }
+            }
+            $module.executionInputs | Add-Member -NotePropertyName omitTestClipboard -NotePropertyValue 'false'
+            Assert-Rejected { Get-YLTestSourceRoots $module -Native } 'omitTestClipboard.*boolean'
+        }
         Test-Case 'Scoped identity follows the selected configuration and its actual package inputs' {
             $root = Join-Path $sandbox 'ScopedConfiguration'
             $configPath = 'Tools/Testing/TestSuites.json'
             $scriptPath = 'PackageSources/P/Runtime/Entry.cs'
             $guide = 'PackageSources/P/Documentation~/Guide.md'
             $index = 'PackageSources/P/Documentation~/README.md'
-            $paths = @($configPath, $scriptPath, ($scriptPath + '.meta'), $guide, $index)
+            $license = 'PackageSources/P/Samples~/Example/LICENSE.md'
+            $paths = @($configPath, $scriptPath, ($scriptPath + '.meta'), $guide, $index, $license, ($license + '.meta'))
             foreach ($relative in $paths) {
                 $path = Join-Path $root $relative
                 $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
@@ -442,7 +474,7 @@ class DataRows {
             $config.modules[1].graphics = $true
             [IO.File]::WriteAllText((Join-Path $root $guide), 'updated')
             Assert-That ((Get-ScopedFixtureHash) -ceq $initial) 'An unrelated module or unused guide invalidated this selection.'
-            foreach ($relative in @($scriptPath, ($scriptPath + '.meta'), $index)) {
+            foreach ($relative in @($scriptPath, ($scriptPath + '.meta'), $index, $license, ($license + '.meta'))) {
                 [IO.File]::WriteAllText((Join-Path $root $relative), 'updated')
                 Assert-That ((Get-ScopedFixtureHash) -cne $initial) "An effective file escaped drift checks: $relative"
                 [IO.File]::WriteAllText((Join-Path $root $relative), 'original')
@@ -2186,6 +2218,7 @@ if ($mode -eq 'failed') { exit 17 }
                 'Assets/Tests/EditMode/EditCase.cs' = 'class EditCase {}'
                 'Assets/Tests/PlayMode/PlayCase.cs' = 'class PlayCase {}'
                 'Assets/Tests/YLFramework/Infrastructure/Editor/YLTestEntry.cs' = 'class Entry {}'
+                'Assets/Tests/YLFramework/Infrastructure/Editor/TestClipboard.cs' = 'class TestClipboard {}'
                 'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerProcess.cs' = 'class PlayerProcess {}'
                 'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerAcceptance.cs' = 'class PlayerAcceptance {}'
                 'Assets/Tests/YLFramework/Infrastructure/Editor/YLFramework.Tests.Infrastructure.Editor.asmdef' = '{"name":"Fixture.Entry"}'
@@ -2489,6 +2522,8 @@ if ($mode -eq 'failed') { exit 17 }
             $toolFiles = @($shared, $NUnitAssembly)
             $runtimeFrameworkReferences = $runtimeReferences = $references = @()
             $dotnetProfile = $KeepArtifacts = $false
+            $focused = $false
+            $TestClass = $TestName = @()
             $Selection = $offlineRunner = ''
             $suiteClock = New-YLTestClock
             $workspace = $runLease = $cacheLease = $null
@@ -2606,6 +2641,7 @@ if ($mode -eq 'failed') { exit 17 }
             $fixture = Invoke-NativePackageFixture -EditorVersion '6000.3.27f1'
             $paths = $fixture.summary.inputIdentity.files.path
             Assert-That ('Assets/Tests/YLFramework/Infrastructure/Editor/PlayerProcess.cs' -cin $paths -and
+                'Assets/Tests/YLFramework/Infrastructure/Editor/TestClipboard.cs' -cin $paths -and
                 'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerAcceptance.cs.meta' -cin $paths -and
                 'Assets/Tests/YLFramework/Infrastructure/Editor.meta' -cnotin $paths) 'Infrastructure sync must preserve existing host-owned folder metadata.'
             $timings = $fixture.summary.timings
@@ -2870,6 +2906,106 @@ if ($mode -eq 'failed') { exit 17 }
             Assert-Rejected { Assert-YLUnityResponseIdentity -Response $response -Request $request -UnityVersion '2022.3.62f3' } 'Unknown native request action'
         }
 
+        Test-Case 'CLI rejects incompatible filters and window requests before creating a workspace' {
+            $never = Join-Path $sandbox 'NoWindowProject'
+            foreach ($attempt in @(
+                @{ options = @('-Action','Run','-Suite','Special','-Module','Gameplay','-TestClass','Shape'); error = 'Special' },
+                @{ options = @('-Action','Run','-Suite','Daily','-Module','Gameplay','-Window'); error = 'focused Daily' },
+                @{ options = @('-Action','Run','-Suite','Daily','-Module','Gameplay','-Capture'); error = 'requires Window' },
+                @{ options = @('-Action','Check','-TestName','Example'); error = 'Focused tests' }
+            )) {
+                $options = $attempt.options
+                $output = @(& pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot '../Invoke-YLTests.ps1') -WorkspaceRoot $never @options 2>&1)
+                Assert-That ($LASTEXITCODE -ne 0 -and ($output -join ' ') -match $attempt.error -and -not (Test-Path $never)) 'Unexpected CLI preflight outcome.'
+            }
+        }
+        Test-Case 'Read-only checks distinguish full evidence, drift and unresolved failures' {
+            $null = & (Join-Path $PSScriptRoot 'Test-YLCheck.ps1') -TemporaryRoot $sandbox
+        }
+        Test-Case 'Graphical host restores only its own default layout' {
+            $null = & (Join-Path $PSScriptRoot 'Test-YLWindowLayout.ps1') -TemporaryRoot $sandbox
+        }
+        Test-Case 'Only declared self-contained editor cases may use the window host' {
+            $rows = @(
+                [pscustomobject]@{ assembly='Demo'; mode='EditMode'; fullName='A.Show'; windowCase=$true }
+                [pscustomobject]@{ assembly='Demo'; mode='EditMode'; fullName='A.WithContent'; windowCase=$false }
+                [pscustomobject]@{ assembly='Demo'; mode='PlayMode'; fullName='A.Play'; windowCase=$true }
+            )
+            Assert-YLWindowSelection @($rows[0]) $rows
+            Assert-Rejected { Assert-YLWindowSelection $rows $rows } 'YL.Window'
+            Assert-Rejected { Assert-YLWindowSelection @($rows[2]) $rows } 'YL.Window'
+            Assert-Rejected { Assert-YLWindowSelection @($rows[0]) @($rows[1]) } 'YL.Window'
+        }
+        Test-Case 'Window runs require an isolated process, clean boundaries and requested capture pairs' {
+            $dir = (New-Item -ItemType Directory (Join-Path $sandbox 'WindowEvidence')).FullName
+            $selection = @{ tests = @(@{ fullName = 'A.First' }, @{ fullName = 'A.Second' }) }
+            $execution = @{ output = $dir; process = @{ pid = 321; isolatedDesktop = $true }; response = @{ unityVersion = '6000.3.27f1' } }
+            $progress = Join-Path $dir 'progress.jsonl'
+            $first = '{"phase":"WindowClean","fullName":"A.First"}'
+            $second = '{"phase":"WindowClean","fullName":"A.Second"}'
+            $capture = '{"phase":"Capture:window-001-test","fullName":"A.First"}'
+            Set-Content $progress $first
+            Assert-Rejected { Read-YLWindowEvidence $execution $selection } 'incomplete'
+            Set-Content $progress $first,$second
+            $result = Read-YLWindowEvidence $execution $selection
+            Assert-That ($result.cases -eq 2 -and $result.captures.Count -eq 0) 'Runs without capture should not require images.'
+            Assert-Rejected { Read-YLWindowEvidence $execution $selection -Capture } 'no capture'
+            Set-Content $progress $capture,$first,$second
+            Assert-Rejected { Read-YLWindowEvidence $execution $selection -Capture } 'capture pair'
+            $prefix = Join-Path $dir 'window-001-test'
+            [IO.File]::WriteAllBytes("$prefix.png", [byte[]](137,80,78,71,13,10,26,10))
+            $metadata = @{ pid = 321; unityVersion = '6000.3.27f1'; width = 12; height = 16; windowType = 'Demo' }
+            Write-YLTestJson "$prefix.json" $metadata
+            Assert-Rejected { Read-YLWindowEvidence $execution $selection -Capture } 'invalid window PNG'
+            $bitmap = [Drawing.Bitmap]::new(12, 16)
+            try { $bitmap.Save("$prefix.png", [Drawing.Imaging.ImageFormat]::Png) }
+            finally { $bitmap.Dispose() }
+            $metadata.width = 11
+            Set-Content "$prefix.json" ($metadata | ConvertTo-Json)
+            Assert-Rejected { Read-YLWindowEvidence $execution $selection -Capture } 'invalid window PNG'
+            $metadata.width = 12
+            Set-Content "$prefix.json" ($metadata | ConvertTo-Json)
+            $result = Read-YLWindowEvidence $execution $selection -Capture
+            Assert-That ($result.captures.Count -eq 1 -and $result.captures[0].test -ceq 'A.First') 'Missing case to capture mapping.'
+            $metadata.pid = 322
+            Set-Content "$prefix.json" ($metadata | ConvertTo-Json)
+            Assert-Rejected { Read-YLWindowEvidence $execution $selection -Capture } 'capture identity'
+            $execution.process.isolatedDesktop = $false
+            Assert-Rejected { Read-YLWindowEvidence $execution $selection -Capture } 'isolated'
+        }
+        Test-Case 'Focus selects exact classes or parameterized methods and keeps full discovery intact' {
+            $fixture = New-ResultFixture
+            $identity = $fixture.identity
+            $leaves = foreach ($name in 'A.ListTests.Edit(1)', 'A.ListTests.Edit(2)', 'A.ListTests.Open', 'B.ListTests.Open', 'A.FilterTests.Exit') {
+                [pscustomobject]@{ assembly = 'Sample.Tests'; fullName = $name; mode = 'EditMode'; runState = 'Runnable' }
+            }
+            $all = New-YLTestSelection $identity $leaves
+            $pair = Select-YLTestFocus $all -TestName Edit
+            Assert-That ($all.tests.Count -eq 5 -and $pair.tests.Count -eq 2 -and $pair.scope -ceq 'Focused') 'A method includes all its cases.'
+            Assert-That ((Select-YLTestFocus $all -TestName 'A.ListTests.Edit(1)').tests.Count -eq 1) 'A full leaf name selects only itself.'
+            Assert-That ((Select-YLTestFocus $all -TestClass A.ListTests,FilterTests).tests.Count -eq 4) 'Multiple classes must keep exactly the selected leaves.'
+            Assert-That ((Select-YLTestFocus $all -TestName Edit,'A.ListTests.Edit(1)').tests.Count -eq 2) 'Overlapping filters cannot duplicate a leaf.'
+            Assert-Rejected { Select-YLTestFocus $all -TestName Edit,Missing } 'No test'
+            Assert-Rejected { Select-YLTestFocus $all -TestName edit } 'No test'
+            Assert-Rejected { Select-YLTestFocus $all -TestName Open } 'Ambiguous'
+            Assert-Rejected { Select-YLTestFocus $all -TestClass ListTests } 'Ambiguous'
+            Assert-Rejected { Select-YLTestFocus $all -TestName Edit -TestClass FilterTests } 'one filter'
+            Assert-Rejected { Select-YLTestFocus $all -TestClass ' ' } 'empty'
+            $allFocused = Select-YLTestFocus $all -TestClass A.ListTests,B.ListTests,FilterTests
+            Assert-Rejected { Assert-YLSavedSelection $allFocused $all } 'scope'
+            Assert-Rejected { Assert-YLSavedSelection $all $allFocused } 'scope'
+            Assert-Rejected { Assert-YLSavedSelection $pair $allFocused } 'discovery'
+            Assert-YLSavedSelection $pair $pair
+            $fixtureCases = New-YLTestSelection $identity @(
+                foreach ($name in 'A.Shape(False).Inspect', 'A.Shape(True).Inspect', 'A.Shape(False).Edit("a.b")') {
+                    [pscustomobject]@{ assembly = 'Sample.Tests'; fullName = $name; mode = 'EditMode'; runState = 'Runnable' }
+                }
+            )
+            Assert-That ((Select-YLTestFocus $fixtureCases -TestClass Shape).tests.Count -eq 3) 'A fixture class includes every parameter set.'
+            Assert-That ((Select-YLTestFocus $fixtureCases -TestName Shape.Inspect).tests.Count -eq 2) 'Fixture arguments cannot hide a method.'
+            Assert-That ((Select-YLTestFocus $fixtureCases -TestName 'A.Shape(False).Edit("a.b")').tests.Count -eq 1) 'A qualified fixture leaf must stay exact.'
+            Assert-Rejected { Select-YLTestFocus $fixtureCases -TestName Shape } 'No test'
+        }
         Test-Case 'Unity selections cannot silently drop an entire declared execution mode' {
             $selection = [pscustomobject]@{ tests = @([pscustomobject]@{ mode = 'EditMode' }) }
             $both = [pscustomobject]@{ name = 'Fixture' }

@@ -10,12 +10,14 @@ namespace YLFramework.Editor.Equipment
         /// <summary>仅在 Asset 模式绘制 GameObject 地址选项，组件数量由运行时创建入口检查。</summary>
         public override void OnPropertyGui(SerializedProperty property)
         {
-            if (property.serializedObject.FindProperty("equipmentType").intValue != (int)EquipmentType.Asset)
+            using var mode = property.serializedObject.FindProperty(nameof(EquipmentConfigData.equipmentType));
+            if (mode.intValue != (int)EquipmentType.Asset)
             {
                 return;
             }
 
-            EquipmentAuthoring.DrawAddress(property.serializedObject.FindProperty("projectName"), property, typeof(GameObject));
+            using var project = property.serializedObject.FindProperty(nameof(EquipmentConfigData.projectName));
+            EquipmentAuthoring.DrawAddress(project, property, typeof(GameObject));
             EditorGUILayout.HelpBox("Prefab 根节点必须有且仅有一个 IEquipment；运行前初始化 ResourceSystem。", MessageType.Info);
         }
     }

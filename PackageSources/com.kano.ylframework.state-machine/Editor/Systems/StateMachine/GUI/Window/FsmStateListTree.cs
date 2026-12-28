@@ -123,21 +123,10 @@ namespace YLFramework.Editor.StateMachine
 
             FsmStateTreeViewItem item = FindItem(id, rootItem) as FsmStateTreeViewItem;
 
-            if (item != null)
+            if (item != null && FsmSelectStateWindow.TryAdd(_controller, _nodeData, item.MonoScript, _editorWindow))
             {
-                try
-                {
-                    Undo.RecordObject(_controller, "添加状态机状态脚本");
-                    _nodeData.AddStateScript(item.MonoScript);
-                }
-                catch (Exception e)
-                {
-                    _editorWindow.editorWindow.ShowNotification(new GUIContent(e.Message));
-                    return;
-                }
+                _editorWindow.Close();
             }
-            _controller.Save();
-            _editorWindow.Close();
         }
 
         /// <summary>绘制脚本图标、类型名和命名空间，并将鼠标悬停行设为当前选择。</summary>

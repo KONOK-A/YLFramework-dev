@@ -1,39 +1,27 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using UnityEditor;
-using UnityEditor.IMGUI.Controls;
 using UnityEngine;
-#if UNITY_6000_2_OR_NEWER
-using TreeView = UnityEditor.IMGUI.Controls.TreeView<int>;
-using TreeViewItem = UnityEditor.IMGUI.Controls.TreeViewItem<int>;
-using TreeViewState = UnityEditor.IMGUI.Controls.TreeViewState<int>;
-#endif
+using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.RedDots.Editor
 {
-    /// <summary>以规范路径维持 TreeView 行身份，从同一份快照投影筛选树和完整的直接子节点。</summary>
-    internal sealed class ReddotDiagnosticTree : TreeView
+    /// <summary>以规范路径维持行身份，从同一份快照投影筛选树和完整的直接子节点。</summary>
+    internal sealed class ReddotDiagnosticTree
     {
-        private const float RowInset = 6f;
-        private readonly Dictionary<int, Node> _nodesById = new();
         private readonly List<Node> _nodes = new();
-        private readonly List<int> _expandedNodeIdsBeforeFilter = new();
-        private readonly GUIContent _pathHint = new();
-        private readonly GUIContent _valueContent = new();
+        private readonly HashSet<int> _expandedBeforeFilter = new();
         private Dictionary<string, Node> _nodesByPath = new(StringComparer.Ordinal);
-        private HashSet<int> _includedNodeIds = new();
-        private HashSet<int> _nextIncludedNodeIds = new();
-        private HashSet<int> _filterBranchIds = new();
-        private HashSet<int> _nextFilterBranchIds = new();
+        private HashSet<int> _included = new();
+        private HashSet<int> _nextIncluded = new();
+        private HashSet<int> _branches = new();
+        private HashSet<int> _nextBranches = new();
         private IReadOnlyList<ReddotDiagnosticNode> _snapshotNodes;
         private string _filter = string.Empty;
         private bool _isPositiveOnly;
         private int _lastId;
-        private int _maxDepth;
-        private float _valueWidth;
-        private GUIStyle _valueStyle;
-        private GUIStyle _zeroStyle;
+        private bool HasFilter => _filter.Length > 0 || _isPositiveOnly;
 
         internal event Action NodeActivated;
 
@@ -42,40 +30,73 @@ namespace YLFramework.RedDots.Editor
             get; private set;
         }
 
-        internal Node SelectedNode
+        internal TreeView View
         {
-            get
+            get;
+        } = new()
+        {
+            name = "reddot-tree",
+            fixedItemHeight = 26,
+            selectionType = SelectionType.Single,
+            showAlternatingRowBackgrounds = AlternatingRowBackground.ContentOnly
+        };
+
+        internal Node SelectedNode => View.selectedIndex < 0 ? null : View.GetItemDataForIndex<Node>(View.selectedIndex);
+
+        internal ReddotDiagnosticTree()
+        {
+            View.makeItem = () => new Row(this);
+            View.bindItem = (element, index) => ((Row)element).Bind(View.GetItemDataForIndex<Node>(index));
+            View.unbindItem = (element, _) => ((Row)element).Unbind();
+            View.SetRootItems(Array.Empty<TreeViewItemData<Node>>());
+            View.RegisterCallback<KeyDownEvent>(evt =>
             {
-                var selection = GetSelection();
-                return selection.Count == 1 && _nodesById.TryGetValue(selection[0], out var node) ? node : null;
-            }
+                if (SelectedNode != null && evt.keyCode is KeyCode.Return or KeyCode.KeypadEnter)
+                {
+                    NodeActivated?.Invoke();
+                    evt.StopPropagation();
+                }
+            }, TrickleDown.TrickleDown);
+            YLEditorInteraction.BindCollection(View);
         }
 
-        private bool HasFilter => _filter.Length > 0 || _isPositiveOnly;
-
-        internal ReddotDiagnosticTree() : base(new TreeViewState())
+        internal void Reset()
         {
-            rowHeight = 22f;
-            showAlternatingRowBackgrounds = true;
-            Reload();
+            _expandedBeforeFilter.Clear();
+            _included.Clear();
+            _branches.Clear();
+            _nodesByPath.Clear();
+            _nodes.Clear();
+            _snapshotNodes = null;
+            _isPositiveOnly = false;
+            _filter = string.Empty;
+            MatchCount = 0;
+            View.SetSelectionWithoutNotify(Array.Empty<int>());
+            View.CollapseAll();
+            View.SetRootItems(Array.Empty<TreeViewItemData<Node>>());
+            View.RefreshItems();
         }
 
         internal void SetSnapshot(IReadOnlyList<ReddotDiagnosticNode> nodes, string filter, bool isPositiveOnly)
         {
             bool hadFilter = HasFilter;
-            bool isQueryChanged = !string.Equals(_filter, filter, StringComparison.Ordinal) ||
-                _isPositiveOnly != isPositiveOnly;
+            bool queryChanged = _filter != filter || _isPositiveOnly != isPositiveOnly;
             _filter = filter;
             _isPositiveOnly = isPositiveOnly;
-            bool hasFilter = HasFilter;
-            // 筛选时临时展开匹配节点的祖先。只在进入筛选时保存原展开状态，连续改词不会覆盖它。
-            if (!hadFilter && hasFilter)
+            // 筛选时临时展开匹配节点的祖先。连续改词不能覆盖进入筛选前的展开状态。
+            if (!hadFilter && HasFilter)
             {
-                _expandedNodeIdsBeforeFilter.AddRange(GetExpanded());
+                foreach (var node in _nodes)
+                {
+                    if (View.IsExpanded(node.Id))
+                    {
+                        _expandedBeforeFilter.Add(node.Id);
+                    }
+                }
             }
 
-            bool isTreeChanged = UpdateNodes(nodes);
-            if (hasFilter)
+            bool structureChanged = UpdateNodes(nodes);
+            if (HasFilter)
             {
                 UpdateFilter();
             }
@@ -84,43 +105,63 @@ namespace YLFramework.RedDots.Editor
                 MatchCount = _nodes.Count;
             }
 
-            if (!isTreeChanged && !isQueryChanged && (!hasFilter || _includedNodeIds.SetEquals(_nextIncludedNodeIds)))
+            if (!structureChanged && !queryChanged && (!HasFilter || _included.SetEquals(_nextIncluded)))
             {
                 return;
             }
 
-            if (hasFilter)
+            int selectedId = SelectedNode?.Id ?? -1;
+            var roots = new List<TreeViewItemData<Node>>();
+            var expanded = new List<int>();
+            foreach (var node in _nodes)
             {
-                var expanded = isQueryChanged ? new HashSet<int>() : new HashSet<int>(GetExpanded());
-                foreach (int branchId in _nextFilterBranchIds)
+                if (HasFilter && !_nextIncluded.Contains(node.Id))
                 {
-                    if (isQueryChanged || !_filterBranchIds.Contains(branchId))
-                    {
-                        expanded.Add(branchId);
-                    }
+                    continue;
                 }
 
-                (_includedNodeIds, _nextIncludedNodeIds) = (_nextIncludedNodeIds, _includedNodeIds);
-                (_filterBranchIds, _nextFilterBranchIds) = (_nextFilterBranchIds, _filterBranchIds);
-                Reload();
-                SetExpanded(new List<int>(expanded));
+                node.ProjectedChildren = node.DirectChildren.Count == 0 ? null : new List<TreeViewItemData<Node>>();
+                var siblings = node.ParentNode?.ProjectedChildren ?? roots;
+                siblings.Add(new TreeViewItemData<Node>(node.Id, node, node.ProjectedChildren));
+                bool expand = !queryChanged && View.IsExpanded(node.Id);
+                if (hadFilter && !HasFilter)
+                {
+                    expand = _expandedBeforeFilter.Contains(node.Id);
+                }
+                else if (HasFilter && _nextBranches.Contains(node.Id) && (queryChanged || !_branches.Contains(node.Id)))
+                {
+                    expand = true;
+                }
+                if (expand)
+                {
+                    expanded.Add(node.Id);
+                }
+            }
+
+            if (HasFilter)
+            {
+                (_included, _nextIncluded) = (_nextIncluded, _included);
+                (_branches, _nextBranches) = (_nextBranches, _branches);
             }
             else
             {
-                _includedNodeIds.Clear();
-                _filterBranchIds.Clear();
-                Reload();
-                if (hadFilter)
-                {
-                    SetExpanded(_expandedNodeIdsBeforeFilter.ToArray());
-                    _expandedNodeIdsBeforeFilter.Clear();
-                }
+                _included.Clear();
+                _branches.Clear();
+                _expandedBeforeFilter.Clear();
             }
 
-            var selected = SelectedNode;
-            if (selected == null || hasFilter && !_includedNodeIds.Contains(selected.id))
+            // 原生集合按可见索引提供选中项。先解除旧索引，再按同代路径 ID 恢复，避免误选插入的新行。
+            View.SetSelectionWithoutNotify(Array.Empty<int>());
+            View.CollapseAll();
+            View.SetRootItems(roots);
+            foreach (int id in expanded)
             {
-                SetSelection(Array.Empty<int>());
+                View.viewController.ExpandItem(id, false, false);
+            }
+            View.RefreshItems();
+            if (selectedId >= 0 && View.viewController.GetIndexForId(selectedId) >= 0)
+            {
+                View.SetSelectionByIdWithoutNotify(new[] { selectedId });
             }
         }
 
@@ -137,9 +178,8 @@ namespace YLFramework.RedDots.Editor
                 int index = 0;
                 for (; index < nodes.Count && nodes[index].Path == _nodes[index].Data.Path; index++)
                 {
-                    _nodes[index].Data = nodes[index];
+                    _nodes[index].Update(nodes[index]);
                 }
-
                 if (index == nodes.Count)
                 {
                     return false;
@@ -148,32 +188,27 @@ namespace YLFramework.RedDots.Editor
 
             var oldNodes = _nodesByPath;
             _nodesByPath = new Dictionary<string, Node>(nodes.Count, StringComparer.Ordinal);
-            _nodesById.Clear();
             _nodes.Clear();
-            _maxDepth = 0;
             // 快照按规范路径排序，父路径一定先于自己的任何子节点。
             foreach (var data in nodes)
             {
-                var path = data.Path;
+                string path = data.Path;
                 int parentEnd = path.LastIndexOf('/', path.Length - 2);
                 var parent = parentEnd >= 0 ? _nodesByPath[path.Substring(0, parentEnd + 1)] : null;
-                var name = path.Substring(parentEnd + 1, path.Length - parentEnd - 2);
-                int id = oldNodes.TryGetValue(path, out var old) ? old.id : ++_lastId;
+                string name = path.Substring(parentEnd + 1, path.Length - parentEnd - 2);
+                int id = oldNodes.TryGetValue(path, out var old) ? old.Id : ++_lastId;
                 var node = new Node(data, id, name, parent);
                 _nodes.Add(node);
                 _nodesByPath.Add(path, node);
-                _nodesById.Add(id, node);
                 parent?.DirectChildren.Add(node);
-                _maxDepth = Math.Max(_maxDepth, node.depth);
             }
-
             return true;
         }
 
         private void UpdateFilter()
         {
-            _nextIncludedNodeIds.Clear();
-            _nextFilterBranchIds.Clear();
+            _nextIncluded.Clear();
+            _nextBranches.Clear();
             MatchCount = 0;
             foreach (var node in _nodes)
             {
@@ -184,101 +219,112 @@ namespace YLFramework.RedDots.Editor
                 }
 
                 MatchCount++;
-                _nextIncludedNodeIds.Add(node.id);
-                for (var parent = node.ParentNode; parent != null && _nextFilterBranchIds.Add(parent.id);
+                _nextIncluded.Add(node.Id);
+                for (var parent = node.ParentNode; parent != null && _nextBranches.Add(parent.Id);
                     parent = parent.ParentNode)
                 {
-                    _nextIncludedNodeIds.Add(parent.id);
+                    _nextIncluded.Add(parent.Id);
                 }
             }
         }
 
-        protected override TreeViewItem BuildRoot()
+        internal sealed class Node
         {
-            var root = new TreeViewItem(0, -1) { children = new List<TreeViewItem>() };
-            foreach (var node in _nodes)
-            {
-                node.children = null;
-                node.parent = null;
-                if (!HasFilter || _includedNodeIds.Contains(node.id))
-                {
-                    (node.ParentNode as TreeViewItem ?? root).AddChild(node);
-                }
-            }
-
-            return root;
-        }
-
-        internal float GetValueRightInset(float viewportHeight) =>
-            RowInset + (totalHeight > viewportHeight ? GUI.skin.verticalScrollbar.fixedWidth : 0f);
-
-        internal void Draw(Rect rect)
-        {
-            _valueStyle ??= new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleRight };
-            _zeroStyle ??= new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight };
-            if (_valueWidth == 0f)
-            {
-                _valueContent.text = long.MaxValue.ToString(CultureInfo.InvariantCulture);
-                _valueWidth = Mathf.Max(74f, Mathf.Ceil(_valueStyle.CalcSize(_valueContent).x));
-            }
-
-            // 深层路径在窄栏也要给折叠箭头、节点名和值各留出可操作区域。
-            depthIndentWidth = Mathf.Min(14f, Mathf.Max(0f, rect.width - _valueWidth - 76f) / Math.Max(1, _maxDepth));
-            OnGUI(rect);
-        }
-
-        protected override void RowGUI(RowGUIArgs args)
-        {
-            var node = (Node)args.item;
-            var row = args.rowRect;
-            var value = new Rect(row.xMax - _valueWidth - RowInset, row.y, _valueWidth, row.height);
-            var name = row;
-            name.xMin += GetContentIndent(node);
-            name.xMax = Mathf.Max(name.xMin, value.xMin - RowInset);
-            DefaultGUI.Label(name, node.displayName, args.selected, args.focused);
-            _pathHint.tooltip = node.Data.Path;
-            GUI.Label(name, _pathHint, GUIStyle.none);
-            _valueContent.text = node.Data.Value.ToString(CultureInfo.InvariantCulture);
-            GUI.Label(value, _valueContent, node.Data.Value == 0 ? _zeroStyle : _valueStyle);
-        }
-
-        protected override bool CanMultiSelect(TreeViewItem item) => false;
-
-        protected override void SingleClickedItem(int id) => NodeActivated?.Invoke();
-
-        protected override void KeyEvent()
-        {
-            var current = Event.current;
-            if (SelectedNode != null && current.type == EventType.KeyDown &&
-                (current.keyCode == KeyCode.Return || current.keyCode == KeyCode.KeypadEnter))
-            {
-                NodeActivated?.Invoke();
-                current.Use();
-                return;
-            }
-
-            base.KeyEvent();
-        }
-
-        internal sealed class Node : TreeViewItem
-        {
+            internal readonly int Id;
+            internal readonly string Name;
+            internal readonly Node ParentNode;
+            internal readonly List<Node> DirectChildren = new();
+            internal List<TreeViewItemData<Node>> ProjectedChildren;
+            internal Row VisibleRow;
             internal ReddotDiagnosticNode Data
             {
-                get; set;
+                get; private set;
             }
-
-            internal Node ParentNode
-            {
-                get;
-            }
-
-            internal List<Node> DirectChildren { get; } = new();
 
             internal Node(ReddotDiagnosticNode data, int id, string name, Node parent)
-                : base(id, parent == null ? 0 : parent.depth + 1, name)
             {
                 Data = data;
+                Id = id;
+                Name = name;
                 ParentNode = parent;
+            }
+
+            internal void Update(ReddotDiagnosticNode data)
+            {
+                bool changed = Data.Value != data.Value;
+                Data = data;
+                if (changed)
+                {
+                    VisibleRow?.UpdateValue(data.Value, changed: true);
+                }
+            }
+        }
+
+        internal sealed class Row : VisualElement
+        {
+            private readonly Label _name = new() { name = "reddot-node", enableRichText = false };
+            private readonly Label _value = new() { name = "reddot-value" };
+            private Node _node;
+            private IVisualElementScheduledItem _stopHighlight;
+
+            internal Row(ReddotDiagnosticTree tree)
+            {
+                AddToClassList("reddot-row");
+                Add(_name);
+                Add(_value);
+                YLEditorInteraction.ShowClippedText(_name, _name, tooltipIncludesFullText: true);
+                YLEditorInteraction.ShowClippedText(_value, _value);
+                RegisterCallback<ClickEvent>(evt =>
+                {
+                    if (evt.button == 0 && _node != null && tree.SelectedNode == _node)
+                    {
+                        tree.NodeActivated?.Invoke();
+                    }
+                });
+            }
+
+            internal void Bind(Node node)
+            {
+                Unbind();
+                _node = node;
+                _name.text = node.Name;
+                _name.tooltip = node.Data.Path;
+                node.VisibleRow = this;
+                UpdateValue(node.Data.Value, changed: false);
+            }
+
+            internal void UpdateValue(long value, bool changed)
+            {
+                _value.text = value.ToString(CultureInfo.InvariantCulture);
+                _value.EnableInClassList("yl-muted", value == 0);
+                // 只在可见行的值改变时短亮。首次绑定、滚动和筛选重建不播放动画。
+                if (!changed || YLEditorInteraction.IsReduced(this))
+                {
+                    ClearHighlight();
+                    return;
+                }
+                _value.AddToClassList("reddot-changed");
+                _stopHighlight ??= _value.schedule.Execute(ClearHighlight);
+                _stopHighlight.ExecuteLater(200);
+            }
+
+            private void ClearHighlight()
+            {
+                _value.RemoveFromClassList("reddot-changed");
+            }
+
+            internal void Unbind()
+            {
+                _stopHighlight?.Pause();
+                ClearHighlight();
+                if (_node?.VisibleRow == this)
+                {
+                    _node.VisibleRow = null;
+                }
+                _node = null;
+                _name.tooltip = null;
+                _name.text = string.Empty;
+                _value.text = string.Empty;
             }
         }
     }

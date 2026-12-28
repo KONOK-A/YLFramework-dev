@@ -4,6 +4,7 @@ using System.Linq;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 
 namespace YLFramework.Editor.Resource
@@ -38,7 +39,8 @@ namespace YLFramework.Editor.Resource
             _modalChanged = modalChanged;
             Root = Styled(new VisualElement { name = "workbench-analysis" }, "yl-analysis");
             var heading = Styled(new VisualElement(), "yl-analysis-heading");
-            _returnButton = Button("‹ 返回构建与交付", "yl-secondary", back);
+            _returnButton = Button("返回构建与交付", "yl-secondary", back);
+            YLEditorIcon.Leading(_returnButton, "arrow-left");
             _returnButton.name = "workbench-analysis-back";
             heading.Add(_returnButton);
             heading.Add(Styled(LiteralLabel("构建分析"), "yl-card-title"));
@@ -91,7 +93,7 @@ namespace YLFramework.Editor.Resource
             var profileName = string.IsNullOrWhiteSpace(profile) ? "Profile 未记录" : profile;
             var context = LiteralLabel($"{source}{target} · {type} · {time} · {profileName}");
             context.name = "workbench-analysis-context";
-            ResourceWorkbenchInteraction.ShowClippedText(context, context);
+            YLEditorInteraction.ShowClippedText(context, context);
             _body.Add(Styled(context, "yl-muted", "yl-analysis-title"));
             if (!analysis.IsLinked)
             {
@@ -159,7 +161,7 @@ namespace YLFramework.Editor.Resource
         private void Reset()
         {
             HasExtracted = false;
-            _returnButton.text = "‹ 返回构建与交付";
+            _returnButton.text = "返回构建与交付";
             EndExtraction();
             _pendingRead?.Pause();
             _pendingRead = null;

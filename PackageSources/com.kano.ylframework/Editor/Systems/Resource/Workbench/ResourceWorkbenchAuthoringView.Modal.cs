@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchFocus;
 
 namespace YLFramework.Editor.Resource
@@ -37,8 +38,8 @@ namespace YLFramework.Editor.Resource
                     return;
                 }
                 hasOpened = true;
-                ResourceWorkbenchInteraction.Enter(shade, "yl-overlay-enter");
-                ResourceWorkbenchInteraction.Enter(dialog, "yl-modal-enter");
+                YLEditorInteraction.Enter(shade, "yl-overlay-enter");
+                YLEditorInteraction.Enter(dialog, "yl-modal-enter");
                 FocusInitialTarget();
                 if (!IsInside(dialog, overlay.focusController?.focusedElement as VisualElement))
                 {
@@ -136,7 +137,7 @@ namespace YLFramework.Editor.Resource
                 }
                 if (evt.currentTarget == inputScope)
                 {
-                    ResourceWorkbenchInteraction.UseKeyboard(overlay);
+                    YLEditorInteraction.UseKeyboard(overlay);
                 }
 
                 ConsumeEditorInput(evt);

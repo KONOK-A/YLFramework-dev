@@ -158,8 +158,17 @@ namespace YLFramework.Editor.Localization
                 return;
             }
             var selected = field;
+            var origin = EditorWindow.focusedWindow;
             menu.AddItem(new GUIContent("YLFramework/本地化/复制 Excel 稳定引用"), false, () =>
-                Run(target, () => GUIUtility.systemCopyBuffer = LocalizationReferenceAuthoring.CopyReference((LocalizedReference)selected.GetValue(target))));
+                Run(target, () =>
+                {
+                    var reference = (LocalizedReference)selected.GetValue(target);
+                    GUIUtility.systemCopyBuffer = LocalizationReferenceAuthoring.CopyReference(reference);
+                    if (origin)
+                    {
+                        origin.ShowNotification(new GUIContent("已复制 Excel 稳定引用"), 1);
+                    }
+                }));
             menu.AddItem(new GUIContent("YLFramework/本地化/定位本地化表"), false, () =>
                 Run(target, () => LocalizationReferenceAuthoring.PingReference((LocalizedReference)selected.GetValue(target))));
         }

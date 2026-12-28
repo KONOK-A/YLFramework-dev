@@ -10,7 +10,7 @@ using YLFramework.Mission;
 
 namespace YLFramework.Editor.Mission
 {
-    /// <summary>在任务详情中编辑条件、显示失效引用，并定位配表中的参数。</summary>
+    /// <summary>为原生扩展绘制任务条件，保留失效引用的修复入口。</summary>
     public class CustomMissionConfigDataCompleteConditionGui : CustomPropertyGui
     {
         private static readonly string[] _boolLabels = { "false", "true" };
@@ -20,8 +20,6 @@ namespace YLFramework.Editor.Mission
         private MissionConfigData _mission;
         private GUIStyle _popupStyle;
         private GUIStyle _labelStyle;
-
-        internal ConfigsWindow Window { get; set; }
 
         /// <summary>绘制可重排的完成条件，按参数类型编辑目标值和比较方式。</summary>
         /// <param name="conditionsProperty">当前任务定义的条件列表。绘制器缓存该列表，切换任务时应更换绘制器。</param>
@@ -57,12 +55,10 @@ namespace YLFramework.Editor.Mission
             using var compareType = condition.FindPropertyRelative(nameof(MissionCondition.compareType));
             using var target = condition.FindPropertyRelative(nameof(MissionCondition.target));
 
-            MissionsConfig root = _mission.parent ? _mission.parent : Window?.CurrentMissionConfig;
+            MissionsConfig root = _mission.parent;
             string name = paramName.stringValue;
             bool hasName = !string.IsNullOrEmpty(name);
-            var parameter = hasName && root
-                ? root.parameters.Find(entry => entry != null && entry.name == name)
-                : null;
+            var parameter = MissionParameters.Resolve(root, name);
             GUIContent parameterLabel;
             if (parameter != null)
             {
@@ -78,9 +74,7 @@ namespace YLFramework.Editor.Mission
             }
 
             float line = EditorGUIUtility.singleLineHeight;
-            bool canLocate = parameter != null && Window;
-            float locateWidth = canLocate ? 60 : 0;
-            var selector = new Rect(rect.x, rect.y + 2, Mathf.Max(0, rect.width - locateWidth - (canLocate ? 4 : 0)), line);
+            var selector = new Rect(rect.x, rect.y + 2, rect.width, line);
             _popupStyle ??= new GUIStyle(EditorStyles.popup) { fixedHeight = 0 };
             using (new EditorGUI.DisabledScope(!root))
             {
@@ -88,11 +82,6 @@ namespace YLFramework.Editor.Mission
                 {
                     PopupWindow.Show(selector, new SelectParamPopWindow(Mathf.Max(240, selector.width), root, condition));
                 }
-            }
-            if (canLocate && GUI.Button(new Rect(selector.xMax + 4, selector.y, locateWidth, line),
-                new GUIContent("定位参数", $"在参数列表中定位「{name}」。")))
-            {
-                Window.LocateParameter(name);
             }
 
             var value = new Rect(rect.x, selector.yMax + 3, rect.width, line);
@@ -111,8 +100,11 @@ namespace YLFramework.Editor.Mission
                 {
                     EditorGUIUtility.labelWidth = 45;
                     EditorGUI.BeginChangeCheck();
-                    int choice = EditorGUI.Popup(value, "目标值", (int)target.floatValue == 1 ? 1 : 0, _boolLabels);
-                    if (EditorGUI.EndChangeCheck())
+                    bool valid = MissionParameters.IsBooleanTarget(target.floatValue);
+                    var options = valid ? _boolLabels : new[] { "false", "true", $"原值 {target.floatValue:R}（无效）" };
+                    int current = valid ? Mathf.RoundToInt(target.floatValue) : 2;
+                    int choice = EditorGUI.Popup(value, "目标值", current, options);
+                    if (EditorGUI.EndChangeCheck() && choice is 0 or 1)
                     {
                         target.floatValue = choice;
                     }
@@ -133,7 +125,7 @@ namespace YLFramework.Editor.Mission
                 EditorGUIUtility.labelWidth = 45;
                 EditorGUI.BeginChangeCheck();
                 float valueEntered = parameter.type == MissionParamType.Int
-                    ? EditorGUI.IntField(value, "目标值", (int)target.floatValue)
+                    ? EditorGUI.IntField(value, "目标值", Mathf.RoundToInt(target.floatValue))
                     : EditorGUI.FloatField(value, "目标值", target.floatValue);
                 if (EditorGUI.EndChangeCheck())
                 {
@@ -155,15 +147,32 @@ namespace YLFramework.Editor.Mission
             }
 
             // 新的浮点条件只提供大小比较。旧资产仍可能保存相等或不等，保留当前选项，避免仅查看就改写条件。
+            var indices = ComparisonChoices(compareType, type, out var options, out int selected,
+                out bool showExistingEquality);
+            int next = EditorGUI.Popup(rect, selected, options.ToArray());
+            if (showExistingEquality)
+            {
+                GUI.Label(rect, _existingFloatEqualityTooltip, GUIStyle.none);
+            }
+            if (next >= 0 && next < indices.Count && next != selected)
+            {
+                compareType.enumValueIndex = indices[next];
+            }
+        }
+
+        internal static List<int> ComparisonChoices(SerializedProperty compareType, MissionParamType type,
+            out List<string> options, out int selected, out bool showExistingEquality)
+        {
             var names = compareType.enumNames;
             var labels = compareType.enumDisplayNames;
             var indices = new List<int>();
-            var options = new List<string>();
-            int selected = -1;
-            bool showExistingEquality = false;
+            options = new List<string>();
+            selected = -1;
+            showExistingEquality = false;
             for (int i = 0; i < names.Length; i++)
             {
-                bool isEquality = names[i] == nameof(CompareType.Equals) || names[i] == nameof(CompareType.NotEquals);
+                bool isEquality = type == MissionParamType.Float &&
+                    (names[i] == nameof(CompareType.Equals) || names[i] == nameof(CompareType.NotEquals));
                 if (isEquality && i != compareType.enumValueIndex)
                 {
                     continue;
@@ -176,15 +185,7 @@ namespace YLFramework.Editor.Mission
                 indices.Add(i);
                 options.Add(isEquality ? labels[i] + "（已有条件）" : labels[i]);
             }
-            int next = EditorGUI.Popup(rect, selected, options.ToArray());
-            if (showExistingEquality)
-            {
-                GUI.Label(rect, _existingFloatEqualityTooltip, GUIStyle.none);
-            }
-            if (next >= 0 && next < indices.Count && next != selected)
-            {
-                compareType.enumValueIndex = indices[next];
-            }
+            return indices;
         }
     }
 }

@@ -14,6 +14,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.U2D;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 using Object = UnityEngine.Object;
 
@@ -206,6 +207,92 @@ namespace YLFramework.Tests.Resource
         }
 
         [UnityTest]
+        public IEnumerator AtlasWizardRegistersInTheFilteredGroupEvenWhenItsNameMatchesADisambiguatedLabel()
+        {
+            yield return WaitForEditor();
+            var selection = Selection.objects;
+            ResourceWorkbenchWindow window = null;
+            try
+            {
+                var placeholder = CreateGroup("选择目标分组");
+                var target = CreateGroup($"选择目标分组 [{placeholder.Guid}]");
+                _settings.CreateGroup("Locked", false, true, false, null, typeof(BundledAssetGroupSchema));
+                int count = _settings.groups.Count(group => ResourceEntryEdits.IsAtlasTarget(_settings, group));
+                for (int i = count; i < 9; i++)
+                {
+                    CreateGroup($"Atlas_{i}");
+                }
+
+                ResourceWorkbenchWindow.OpenForSelection(_group);
+                window = Resources.FindObjectsOfTypeAll<ResourceWorkbenchWindow>().Single();
+                var root = window.rootVisualElement;
+                root.style.width = 1400;
+                root.style.height = 700;
+                yield return WaitFor(() => root.Q<Button>("workbench-create-atlas")?.resolvedStyle.display == DisplayStyle.Flex);
+                Selection.objects = new Object[] { _texture };
+                Submit(root.Q<Button>("workbench-create-atlas"));
+                var dialog = root.Q("workbench-atlas-create-dialog");
+                var field = dialog.Q<YLEditorMenu.SelectField<string>>("workbench-atlas-group");
+                Assert.That(field.Choices, Has.Count.EqualTo(10));
+                Assert.That(field.Choices, Does.Not.Contain("Locked"));
+                Assert.That(field.Choices.Distinct().Count(), Is.EqualTo(field.Choices.Count));
+                dialog.Q<TextField>("workbench-atlas-path").value = _output;
+                yield return ChooseGroupFromMenu(field, target.Name);
+                Assert.That(File.Exists(_output), Is.False);
+
+                var submit = dialog.Q<Button>("workbench-atlas-submit");
+                yield return WaitFor(() => submit.enabledInHierarchy);
+                Submit(submit);
+                var guid = AssetDatabase.AssetPathToGUID(_output);
+                Assert.That(guid, Has.Length.EqualTo(32));
+                Assert.That(target.GetAssetEntry(guid), Is.Not.Null);
+                Assert.That(placeholder.GetAssetEntry(guid), Is.Null);
+                Assert.That(_group.GetAssetEntry(guid), Is.Null);
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Selection.objects = selection;
+            }
+
+            AddressableAssetGroup CreateGroup(string name) =>
+                _settings.CreateGroup(name, false, false, false, null, typeof(BundledAssetGroupSchema));
+        }
+
+        internal static IEnumerator ChooseGroupFromMenu(YLEditorMenu.SelectField<string> field, string name)
+        {
+            yield return WaitFor(() => field.worldBound.height > 0);
+            field.Focus();
+            Submit(field);
+            var menu = field.panel.visualTree.Q("workbench-menu");
+            var search = menu.Q<ToolbarSearchField>("workbench-menu-group-search");
+            Assert.That(search, Is.Not.Null);
+            yield return WaitFor(() => ResourceWorkbenchFocus.IsInside(search, field.focusController.focusedElement as VisualElement));
+            var initial = field.value;
+            search.value = "missing-" + Guid.NewGuid().ToString("N");
+            var enter = new Event { type = EventType.KeyDown, keyCode = KeyCode.Return, character = '\n' };
+            using (var key = KeyDownEvent.GetPooled(enter))
+            {
+                key.target = search;
+                search.SendEvent(key);
+            }
+            yield return null;
+            Assert.That(menu.panel, Is.Not.Null);
+            Assert.That(field.value, Is.EqualTo(initial));
+
+            search.value = name;
+            var row = menu.Query(className: "yl-workbench-menu-row").ToList().Single(item =>
+                item.Q<Label>(className: "yl-workbench-menu-caption").text == name);
+            yield return WaitFor(() => row.worldBound.height > 0 &&
+                ResourceWorkbenchFocus.IsInside(row, row.panel?.Pick(row.worldBound.center)));
+            ResourceWorkbenchViewTests.SendPointerClick(row, 0);
+            yield return WaitFor(() => menu.panel == null && field.value == name);
+        }
+
+        [UnityTest]
         public IEnumerator AtlasWizardRechecksAnExternallyOccupiedPathOnFocusWithoutLosingInput()
         {
             yield return WaitForEditor();
@@ -260,7 +347,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(dialog.Q<TextField>("workbench-atlas-path").value, Is.EqualTo(_output));
                 Assert.That(dialog.Q<TextField>("workbench-atlas-address").value, Is.EqualTo(AtlasAddress));
                 Assert.That(dialog.Q<ObjectField>("workbench-atlas-source-0").value, Is.SameAs(_texture));
-                var group = dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-atlas-group");
+                var group = dialog.Q<YLEditorMenu.SelectField<string>>("workbench-atlas-group");
                 Assert.That(group.value, Is.EqualTo(_group.Name));
                 Submit(dialog.Q<Button>("workbench-atlas-cancel"));
                 Assert.That(File.ReadAllBytes(_output), Is.EqualTo(atlasBytes));
@@ -485,7 +572,7 @@ namespace YLFramework.Tests.Resource
                 window.Show();
                 var dialog = ResourceAtlasCreateView.Create(_settings, null, (_, _) => Assert.Fail(), () => { });
                 window.rootVisualElement.Add(dialog);
-                var group = dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-atlas-group");
+                var group = dialog.Q<YLEditorMenu.SelectField<string>>("workbench-atlas-group");
                 Assert.That(group.value, Is.EqualTo(_group.Name));
                 Assert.That(dialog.Q<ObjectField>(), Is.Null);
                 var submit = dialog.Q<Button>("workbench-atlas-submit");
@@ -535,7 +622,7 @@ namespace YLFramework.Tests.Resource
         private static IEnumerator VerifyWizardLayout(VisualElement dialog)
         {
             var path = dialog.Q<TextField>("workbench-atlas-path");
-            var group = dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-atlas-group");
+            var group = dialog.Q<YLEditorMenu.SelectField<string>>("workbench-atlas-group");
             var address = dialog.Q<TextField>("workbench-atlas-address");
             var pathBox = path.Q(className: "unity-base-field__input");
             var groupBox = group.Q(className: "yl-select-box");
@@ -589,13 +676,13 @@ namespace YLFramework.Tests.Resource
             }
         }
 
-        private static void Submit(Button button)
+        private static void Submit(VisualElement target)
         {
-            Assert.That(button, Is.Not.Null);
-            Assert.That(button.enabledInHierarchy, Is.True, button.name);
+            Assert.That(target, Is.Not.Null);
+            Assert.That(target.enabledInHierarchy, Is.True, target.name);
             using var evt = NavigationSubmitEvent.GetPooled();
-            evt.target = button;
-            button.SendEvent(evt);
+            evt.target = target;
+            target.SendEvent(evt);
         }
     }
 }

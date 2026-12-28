@@ -7,6 +7,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using YLFramework.Editor.Common;
+using YLFramework.Testing.Editor;
 
 namespace YLFramework.Core.Editor.Tests
 {
@@ -37,20 +38,17 @@ namespace YLFramework.Core.Editor.Tests
 
         private Fixture _first;
         private Fixture _second;
-        private string _clipboard;
 
         [SetUp]
         public void SetUp()
         {
             _first = ScriptableObject.CreateInstance<Fixture>();
             _second = ScriptableObject.CreateInstance<Fixture>();
-            _clipboard = EditorGUIUtility.systemCopyBuffer;
         }
 
         [TearDown]
         public void TearDown()
         {
-            EditorGUIUtility.systemCopyBuffer = _clipboard;
             Undo.ClearUndo(_first);
             Undo.ClearUndo(_second);
             UnityEngine.Object.DestroyImmediate(_first);
@@ -64,8 +62,10 @@ namespace YLFramework.Core.Editor.Tests
             using var destination = new SerializedObject(_second);
             var property = source.FindProperty("reference");
             Assert.That(property.GetValueText(), Is.EqualTo("None"));
-            property.CopyToClipboard();
+            using var guard = new TestClipboard();
+            guard.Write(() => property.CopyToClipboard());
             Assert.That(destination.FindProperty("reference").IsCanPaste(), Is.True);
+            guard.RequireCurrent();
             destination.FindProperty("reference").PasteFromClipboard();
             Assert.That(_second.reference, Is.Null);
         }
@@ -77,9 +77,11 @@ namespace YLFramework.Core.Editor.Tests
             using var destination = new SerializedObject(_second);
             _first.reference = _first;
             source.Update();
-            source.FindProperty("reference").CopyToClipboard();
+            using var guard = new TestClipboard();
+            guard.Write(() => source.FindProperty("reference").CopyToClipboard());
             var property = destination.FindProperty("texture");
             Assert.That(property.IsCanPaste(), Is.False);
+            guard.RequireCurrent();
             Assert.Throws<InvalidOperationException>(() => property.PasteFromClipboard());
             Assert.That(_second.texture, Is.Null);
             Assert.That(destination.hasModifiedProperties, Is.False);
@@ -88,8 +90,9 @@ namespace YLFramework.Core.Editor.Tests
             {
                 _first.reference = texture;
                 source.Update();
-                source.FindProperty("reference").CopyToClipboard();
+                guard.Write(() => source.FindProperty("reference").CopyToClipboard());
                 Assert.That(property.IsCanPaste(), Is.True);
+                guard.RequireCurrent();
                 property.PasteFromClipboard();
                 Assert.That(_second.texture, Is.SameAs(texture));
             }
@@ -120,9 +123,11 @@ namespace YLFramework.Core.Editor.Tests
             using var destination = new SerializedObject(_second);
             foreach (var pair in new[] { new[] { "number", "text" }, new[] { "data", "other" } })
             {
-                source.FindProperty(pair[0]).CopyToClipboard();
+                using var guard = new TestClipboard();
+                guard.Write(() => source.FindProperty(pair[0]).CopyToClipboard());
                 var property = destination.FindProperty(pair[1]);
                 Assert.That(property.IsCanPaste(), Is.False);
+                guard.RequireCurrent();
                 Assert.Throws<InvalidOperationException>(() => property.PasteFromClipboard());
                 Assert.That(destination.hasModifiedProperties, Is.False);
                 Assert.That(_second.text, Is.EqualTo("original"));
@@ -139,14 +144,30 @@ namespace YLFramework.Core.Editor.Tests
             var property = serialized.FindProperty("number");
             foreach (string payload in new[] { "GenericPropertyJSON:{", "GenericPropertyJSON:{}" })
             {
-                EditorGUIUtility.systemCopyBuffer = payload;
+                using var guard = new TestClipboard();
+                guard.Write(() => EditorGUIUtility.systemCopyBuffer = payload);
                 Assert.That(property.IsCanPaste(), Is.False);
+                guard.RequireCurrent();
                 Assert.Throws<InvalidOperationException>(() => property.PasteFromClipboard());
                 Assert.That(_first.number, Is.EqualTo(1));
                 Assert.That(_first.text, Is.EqualTo("original"));
                 Assert.That(serialized.FindProperty("text").stringValue, Is.EqualTo("pending"));
-                Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(payload));
+                Assert.That(guard.ReadText() == payload, Is.True);
             }
+        }
+
+        [Test]
+        [Category("YL.NativeClipboard")]
+        public void EmptyTextIsAValidClipboardBaselineAndReadingItDoesNotWrite()
+        {
+            using var owner = new TestClipboard();
+            owner.WriteText("empty-baseline-sentinel");
+            owner.WriteText(string.Empty);
+            using (var snapshot = new TestClipboard())
+            {
+                snapshot.RequireCurrent();
+            }
+            Assert.That(string.IsNullOrEmpty(owner.ReadText()), Is.True);
         }
 
         [Test]
@@ -158,16 +179,20 @@ namespace YLFramework.Core.Editor.Tests
             using var multiple = new SerializedObject(new UnityEngine.Object[] { _first, _second });
             var mixed = multiple.FindProperty("number");
             Assert.That(mixed.hasMultipleDifferentValues, Is.True);
-            single.FindProperty("number").CopyToClipboard();
-            string before = EditorGUIUtility.systemCopyBuffer;
+            using var guard = new TestClipboard();
+            guard.Write(() => single.FindProperty("number").CopyToClipboard());
+            string before = guard.ReadText();
             const string expected = "GenericPropertyJSON:{\"name\":\"number\",\"type\":0,\"val\":1}";
             ObserveClipboardRead("mixed-before", before, expected);
-            Assert.That(before, Is.EqualTo(expected), "Native copy did not establish the owned clipboard baseline before mixed rejection.");
+            Assert.That(before == expected, Is.True,
+                "Native copy did not establish the owned clipboard baseline before mixed rejection.");
+            guard.RequireCurrent();
             Assert.Throws<InvalidOperationException>(() => mixed.CopyToClipboard());
-            string after = EditorGUIUtility.systemCopyBuffer;
+            string after = guard.ReadText();
             ObserveClipboardRead("mixed-after", after, expected);
-            Assert.That(after, Is.EqualTo(before));
+            Assert.That(after == before, Is.True);
             Assert.That(mixed.IsCanPaste(), Is.False);
+            guard.RequireCurrent();
             Assert.Throws<InvalidOperationException>(() => mixed.PasteFromClipboard());
             Assert.That(_first.number, Is.EqualTo(1));
             Assert.That(_second.number, Is.EqualTo(2));
@@ -187,25 +212,23 @@ namespace YLFramework.Core.Editor.Tests
             using var source = new SerializedObject(_first);
             const string SeedPayload = "GenericPropertyJSON:{}";
             const string Expected = "GenericPropertyJSON:{\"name\":\"number\",\"type\":0,\"val\":1}";
-            EditorGUIUtility.systemCopyBuffer = SeedPayload;
+            using var guard = new TestClipboard();
+            guard.Write(() => EditorGUIUtility.systemCopyBuffer = SeedPayload);
             bool hasPayload = (bool)has.Invoke(null, null);
             var state = clipboard.GetField("m_State", flags).GetValue(null);
             string nativeSnapshot = (string)state.GetType().GetField("m_RawContents", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).GetValue(state);
-            string snapshotObservation = CaptureClipboardRead("native-has-snapshot", nativeSnapshot, SeedPayload);
-            EditorGUIUtility.systemCopyBuffer = string.Empty;
-            string cleared = EditorGUIUtility.systemCopyBuffer;
-            string clearedObservation = CaptureClipboardRead("native-cleared", cleared, string.Empty);
-            copy.Invoke(null, new object[] { source.FindProperty("number") });
-            string actual = EditorGUIUtility.systemCopyBuffer;
-            string copyObservation = CaptureClipboardRead("native-copy", actual, Expected);
-            TestContext.Out.WriteLine(snapshotObservation);
-            TestContext.Out.WriteLine(clearedObservation);
-            TestContext.Out.WriteLine(copyObservation);
+            bool hasOwnedSnapshot = nativeSnapshot == SeedPayload;
+            guard.Write(() => EditorGUIUtility.systemCopyBuffer = string.Empty);
+            string cleared = guard.ReadText();
+            guard.Write(() => copy.Invoke(null, new object[] { source.FindProperty("number") }));
+            string actual = guard.ReadText();
+            TestContext.Out.WriteLine($"YL_CLIPBOARD_READ snapshot={hasOwnedSnapshot} " +
+                $"cleared={cleared == string.Empty} copied={actual == Expected}");
             // NUnit 3.5 has no Assert.Multiple; booleans also keep unknown clipboard text out of failure output.
             Assert.That(new[]
             {
                 hasPayload,
-                nativeSnapshot == SeedPayload,
+                hasOwnedSnapshot,
                 cleared == string.Empty,
                 actual == Expected
             }, Is.All.True, "Native clipboard checks in order: Has=true, cached owned payload, empty cleared buffer, copied owned number=1.");
@@ -240,52 +263,24 @@ namespace YLFramework.Core.Editor.Tests
             Assert.That(actual["name"], Is.EqualTo("number"));
         }
 
-        private static string CaptureClipboardRead(string phase, string value, string ownedValue)
+        private static void ObserveClipboardRead(string phase, string value, string ownedValue)
         {
-            bool owned = value == ownedValue;
-            string state = value == string.Empty ? "Empty" : owned ? "KnownExpected" : "Other";
-            int length = owned || value == string.Empty ? value.Length : -1;
-            string native = "not-windows";
-#if UNITY_EDITOR_WIN
-            var window = GetOpenClipboardWindow();
-            GetWindowThreadProcessId(window, out uint process);
-            native = $"sequence={GetClipboardSequenceNumber()} openWindow={window.ToInt64()} openPid={process}";
-#endif
-            return $"YL_CLIPBOARD_READ phase={phase} state={state} ownedLength={length} {native}";
+            TestContext.Out.WriteLine(
+                $"YL_CLIPBOARD_READ phase={phase} owned={value == ownedValue} empty={value == string.Empty}");
         }
-
-        internal static void ObserveClipboardRead(string phase, string value, string ownedValue)
-        {
-            bool owned = value == ownedValue;
-            int length = owned || value == string.Empty ? value.Length : -1;
-            string native = "not-windows";
-#if UNITY_EDITOR_WIN
-            var window = GetOpenClipboardWindow();
-            GetWindowThreadProcessId(window, out uint process);
-            native = $"sequence={GetClipboardSequenceNumber()} openWindow={window.ToInt64()} openPid={process}";
-#endif
-            TestContext.Out.WriteLine($"YL_CLIPBOARD_READ phase={phase} owned={owned} empty={value == string.Empty} ownedLength={length} {native}");
-        }
-
-#if UNITY_EDITOR_WIN
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        private static extern uint GetClipboardSequenceNumber();
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        private static extern IntPtr GetOpenClipboardWindow();
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-#endif
 
         [Test]
         public void SameValueMultiObjectPasteSupportsActualUndoAndRedo()
         {
             using var source = new SerializedObject(_first);
             source.FindProperty("number").intValue = 42;
-            source.FindProperty("number").CopyToClipboard();
+            using var guard = new TestClipboard();
+            guard.Write(() => source.FindProperty("number").CopyToClipboard());
             using var multiple = new SerializedObject(new UnityEngine.Object[] { _first, _second });
             Undo.IncrementCurrentGroup();
             var destination = multiple.FindProperty("number");
             Assert.That(destination.IsCanPaste(), Is.True);
+            guard.RequireCurrent();
             destination.PasteFromClipboard();
             Undo.FlushUndoRecordObjects();
             Assert.That(_first.number, Is.EqualTo(42));
@@ -308,8 +303,10 @@ namespace YLFramework.Core.Editor.Tests
             _first.array = new[] { 3, 4, 5 };
             using var source = new SerializedObject(_first);
             using var destination = new SerializedObject(_second);
-            source.FindProperty(path).CopyToClipboard();
+            using var guard = new TestClipboard();
+            guard.Write(() => source.FindProperty(path).CopyToClipboard());
             Assert.That(destination.FindProperty(path).IsCanPaste(), Is.True);
+            guard.RequireCurrent();
             destination.FindProperty(path).PasteFromClipboard();
             if (path == "data")
             {
@@ -335,11 +332,13 @@ namespace YLFramework.Core.Editor.Tests
                 source.FindProperty("array").GetArrayElementAtIndex(i).intValue = i + 3;
             }
 
-            source.FindProperty(path).CopyToClipboard();
+            using var guard = new TestClipboard();
+            guard.Write(() => source.FindProperty(path).CopyToClipboard());
             using var multiple = new SerializedObject(new UnityEngine.Object[] { _first, _second });
             Undo.IncrementCurrentGroup();
             var property = multiple.FindProperty(path);
             Assert.That(property.IsCanPaste(), Is.True);
+            guard.RequireCurrent();
             property.PasteFromClipboard();
             Undo.FlushUndoRecordObjects();
             foreach (var target in new[] { _first, _second })
@@ -384,9 +383,11 @@ namespace YLFramework.Core.Editor.Tests
                 collider = instance.GetComponent<BoxCollider>();
                 using var source = new SerializedObject(go.GetComponent<BoxCollider>());
                 source.FindProperty("m_Center").vector3Value = new Vector3(2, 3, 4);
-                source.FindProperty("m_Center").CopyToClipboard();
+                using var guard = new TestClipboard();
+                guard.Write(() => source.FindProperty("m_Center").CopyToClipboard());
                 using var destination = new SerializedObject(collider);
                 Undo.IncrementCurrentGroup();
+                guard.RequireCurrent();
                 destination.FindProperty("m_Center").PasteFromClipboard();
                 Undo.FlushUndoRecordObjects();
                 destination.Update();

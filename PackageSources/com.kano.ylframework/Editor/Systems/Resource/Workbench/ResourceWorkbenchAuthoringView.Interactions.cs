@@ -2,6 +2,7 @@ using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchFocus;
 
 namespace YLFramework.Editor.Resource
@@ -158,8 +159,8 @@ namespace YLFramework.Editor.Resource
             _isDrawerOpen = true;
             UpdateDrawer();
             DrawerOpened?.Invoke();
-            ResourceWorkbenchInteraction.Enter(_detailsShade, "yl-overlay-enter");
-            ResourceWorkbenchInteraction.Enter(_drawer, "yl-drawer-enter");
+            YLEditorInteraction.Enter(_detailsShade, "yl-overlay-enter");
+            YLEditorInteraction.Enter(_drawer, "yl-drawer-enter");
             if (!_isDetailsWindowUnfocused)
             {
                 _closeDetails.Focus();
@@ -214,10 +215,10 @@ namespace YLFramework.Editor.Resource
             _focusDrawer?.Pause();
             _focusInlineControl?.Pause();
             _restoreAddressSelection?.Pause();
-            ResourceWorkbenchInteraction.CancelEnter(_drawer, "yl-drawer-enter");
-            ResourceWorkbenchInteraction.CancelEnter(_detailsShade, "yl-overlay-enter");
+            YLEditorInteraction.CancelEnter(_drawer, "yl-drawer-enter");
+            YLEditorInteraction.CancelEnter(_detailsShade, "yl-overlay-enter");
             _isDrawerClosing = animate && _isNarrow &&
-                ResourceWorkbenchInteraction.IsPointer(Root) && !ResourceWorkbenchInteraction.IsReduced(Root);
+                YLEditorInteraction.IsPointer(Root) && !YLEditorInteraction.IsReduced(Root);
             if (_isDrawerClosing)
             {
                 _drawer.AddToClassList("yl-drawer-exit");
@@ -258,9 +259,9 @@ namespace YLFramework.Editor.Resource
         {
             _finishDrawerExit.Pause();
             _isDrawerClosing = false;
-            ResourceWorkbenchInteraction.CancelEnter(_drawer, "yl-drawer-enter");
+            YLEditorInteraction.CancelEnter(_drawer, "yl-drawer-enter");
             _drawer.RemoveFromClassList("yl-drawer-exit");
-            ResourceWorkbenchInteraction.CancelEnter(_detailsShade, "yl-overlay-enter");
+            YLEditorInteraction.CancelEnter(_detailsShade, "yl-overlay-enter");
             _detailsShade.RemoveFromClassList("yl-drawer-exit");
             _drawer.BringToFront();
             if (_editor != null)
@@ -334,7 +335,7 @@ namespace YLFramework.Editor.Resource
 
             if (evt.currentTarget == _inputScope)
             {
-                ResourceWorkbenchInteraction.UseKeyboard(Root);
+                YLEditorInteraction.UseKeyboard(Root);
             }
             ConsumeEditorInput(evt);
             if (isEscape)

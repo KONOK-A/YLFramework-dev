@@ -47,6 +47,14 @@ namespace YLFramework.Editor.Audio
 
         private void DrawWeightedColumns(Rect rect)
         {
+            // 原生列表给行内容两侧各留 1 pt 边框，拖柄占用的宽度已包含左内边距。
+            const float RowBorder = 1f;
+            rect.xMin += RowBorder;
+            rect.xMax -= RowBorder;
+            if (_weightedClips.draggable)
+            {
+                rect.xMin += ReorderableList.Defaults.dragHandleWidth - ReorderableList.Defaults.padding;
+            }
             var weight = WeightColumn(rect);
             rect.xMax = weight.x - 4f;
             var clipLabel = new GUIContent("AudioClip",
@@ -79,6 +87,14 @@ namespace YLFramework.Editor.Audio
                 {
                     AudioInspectorUtility.Field(serializedObject, "clips", "AudioClip 列表");
                 }
+            }
+
+            // 素材折叠时仍可见，不必展开其它配置才能找到无法播放的原因。
+            var diagnostics = new AudioInspectorUtility.Diagnostics();
+            foreach (var selected in targets)
+            {
+                using var serialized = new SerializedObject(selected);
+                DrawWarnings(serialized, diagnostics);
             }
 
             if (AudioInspectorUtility.Section("播放", ref _isPlaybackOpen))
@@ -139,12 +155,6 @@ namespace YLFramework.Editor.Audio
             }
 
             serializedObject.ApplyModifiedProperties();
-            var diagnostics = new AudioInspectorUtility.Diagnostics();
-            foreach (var selected in targets)
-            {
-                using var serialized = new SerializedObject(selected);
-                DrawWarnings(serialized, diagnostics);
-            }
         }
 
         /// <summary>检查音效配置、可选 Clip 和空间目标，不随机选曲、播放或自动修复字段。</summary>

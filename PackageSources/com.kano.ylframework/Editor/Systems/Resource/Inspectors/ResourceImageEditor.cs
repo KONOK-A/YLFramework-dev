@@ -242,20 +242,27 @@ namespace YLFramework.Editor.Resource
                 }
             }
 
-            using GUI.Scope actions = EditorGUIUtility.currentViewWidth >= 340f
-                ? new EditorGUILayout.HorizontalScope() : new EditorGUILayout.VerticalScope();
-            using (new EditorGUI.DisabledScope(!image.isActiveAndEnabled))
+            bool canReload = image.isActiveAndEnabled;
+            using (new EditorGUI.DisabledScope(!canReload))
             {
-                if (GUILayout.Button(new GUIContent("重新加载", "根据当前来源重新发起请求。")))
+                var reload = canReload ? "重新加载" : "启用物体和组件后可重新加载";
+                if (GUILayout.Button(new GUIContent(reload, "根据当前来源重新发起请求。")))
                 {
                     image.Refresh();
                 }
             }
 
-            if (GUILayout.Button(new GUIContent("清空图片输入",
-                "清空 URL / 本地文件、Address 和 AssetReference。释放当前请求与图片，目标仍显示该图片时恢复占位图。")))
+            EditorGUILayout.Space(6f);
+            EditorGUILayout.LabelField("清空所有来源会释放当前请求与图片。", EditorStyles.wordWrappedMiniLabel);
+            using (new EditorGUILayout.HorizontalScope())
             {
-                image.Clear();
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button(new GUIContent("清空所有图片输入",
+                        "清空 URL、本地文件、Address 和 AssetReference。仍显示当前图片时恢复占位图。"),
+                        EditorStyles.miniButton))
+                {
+                    image.Clear();
+                }
             }
         }
     }

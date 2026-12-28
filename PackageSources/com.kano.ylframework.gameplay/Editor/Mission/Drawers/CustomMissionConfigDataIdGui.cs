@@ -32,18 +32,7 @@ namespace YLFramework.Editor.Mission
             int id = EditorGUI.DelayedIntField(rect, scope.content, serializedProperty.intValue);
             if (EditorGUI.EndChangeCheck())
             {
-                var mission = (MissionConfigData)serializedProperty.serializedObject.targetObject;
-                if (ContainsId(id, mission))
-                {
-                    _validationMessage = $"任务 ID {id} 已被占用，请输入其他 ID。";
-                }
-                else
-                {
-                    _validationMessage = null;
-                    serializedProperty.intValue = id;
-                    serializedProperty.serializedObject.ApplyModifiedProperties();
-                    mission.Rename();
-                }
+                _validationMessage = SetId(serializedProperty, id);
             }
 
             if (!string.IsNullOrEmpty(_validationMessage))
@@ -52,10 +41,32 @@ namespace YLFramework.Editor.Mission
             }
         }
 
+        internal static string SetId(SerializedProperty property, int id, ScriptableObject owner = null)
+        {
+            var mission = (MissionConfigData)property.serializedObject.targetObject;
+            if (ContainsId(id, mission))
+            {
+                return $"任务 ID {id} 已被占用，请输入其他 ID。";
+            }
+            if (!DomainInspectorFields.EnsureParent(property.serializedObject, owner))
+            {
+                return "所属配表缺失，无法修改 ID。";
+            }
+
+            property.intValue = id;
+            property.serializedObject.ApplyModifiedProperties();
+            mission.Rename();
+            return null;
+        }
+
         private static bool ContainsId(int id, MissionConfigData source)
         {
             foreach (var root in GetAllConfigs())
             {
+                if (root.missions == null)
+                {
+                    continue;
+                }
                 foreach (var mission in root.missions)
                 {
                     if (mission && mission != source && mission.id == id)

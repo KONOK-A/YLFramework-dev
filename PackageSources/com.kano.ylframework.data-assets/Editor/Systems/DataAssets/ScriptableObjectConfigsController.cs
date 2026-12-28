@@ -434,24 +434,7 @@ namespace YLFramework.Editor.DataAssets
             var sorted = root.configs.Select((item, index) => new { item, index }).ToList();
             sorted.Sort((left, right) =>
             {
-                // 缺失引用始终排在有效条目之后，两个缺失项仍按原槽位排序。
-                if (!left.item || !right.item)
-                {
-                    if (left.item)
-                    {
-                        return -1;
-                    }
-                    return right.item ? 1 : left.index.CompareTo(right.index);
-                }
-
-                int comparison = field == DataAssetSort.Id
-                    ? left.item.id.CompareTo(right.item.id)
-                    : StringComparer.Ordinal.Compare(left.item.configName, right.item.configName);
-                if (!ascending)
-                {
-                    comparison = -comparison;
-                }
-
+                int comparison = CompareEntries(left.item, right.item, field, ascending);
                 return comparison == 0 ? left.index.CompareTo(right.index) : comparison;
             });
             if (sorted.Select(row => row.item).SequenceEqual(root.configs))
@@ -464,6 +447,25 @@ namespace YLFramework.Editor.DataAssets
             root.configs = sorted.Select(row => row.item).ToList();
             root.ClearCache();
             EditorUtility.SetDirty(root);
+        }
+
+        // 排序与表头共用比较规则。缺失引用始终在最后，同键时由调用方保持原顺序。
+        internal static int CompareEntries(ScriptableObjectData left, ScriptableObjectData right,
+            DataAssetSort field, bool ascending)
+        {
+            if (!left || !right)
+            {
+                if (left)
+                {
+                    return -1;
+                }
+                return right ? 1 : 0;
+            }
+
+            int comparison = field == DataAssetSort.Id
+                ? left.id.CompareTo(right.id)
+                : StringComparer.Ordinal.Compare(left.configName, right.configName);
+            return ascending ? comparison : -comparison;
         }
 
         /// <summary>收集绑定、缺失引用、重复 ID、父根与类型问题，不修复数据。</summary>
@@ -548,7 +550,15 @@ namespace YLFramework.Editor.DataAssets
         private static bool IsWritableAssetPath(string path) => !string.IsNullOrEmpty(path) && path.StartsWith("Assets/", StringComparison.Ordinal);
 
         internal static bool CanEditRoot(ScriptableObjectConfigs root) =>
-            root && IsWritableAssetPath(AssetDatabase.GetAssetPath(root)) && AssetDatabase.IsMainAsset(root);
+            root && IsWritableAssetPath(AssetDatabase.GetAssetPath(root)) && AssetDatabase.IsMainAsset(root) &&
+            CanWriteAsset(root);
+
+        // 归属由路径与引用决定，不随检出状态改变。编辑条目还需配表与条目都可写。
+        internal static bool CanEditEntry(ScriptableObjectConfigs root, ScriptableObjectData data) =>
+            CanEditRoot(root) && IsOwned(root, data) && CanWriteAsset(data);
+
+        private static bool CanWriteAsset(Object asset) =>
+            (asset.hideFlags & HideFlags.NotEditable) == 0 && AssetDatabase.IsOpenForEdit(asset);
 
         /// <summary>要求目标为 Assets 下已保存的根主资产，并返回其路径。</summary>
         private static string RequireRoot(ScriptableObjectConfigs root)

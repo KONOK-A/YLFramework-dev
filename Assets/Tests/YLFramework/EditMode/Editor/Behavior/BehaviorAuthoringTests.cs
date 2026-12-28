@@ -18,6 +18,7 @@ using YLFramework.Overlap;
 using YLFramework.Platform2D;
 using YLFramework.StateMachine;
 using YLFramework.Editor.StateMachine;
+using YLFramework.Testing.EditorFixtures;
 
 namespace YLFramework.Tests.Extensions.Behavior
 {
@@ -996,7 +997,8 @@ namespace YLFramework.Tests.Extensions.Behavior
                 graph.AddToSelection(graph.GetNode("Idle"));
                 graph.AddToSelection(graph.GetNode("Nested"));
                 graph.Focus();
-                var keyTarget = graph.GetNode("Idle").Q<IMGUIContainer>();
+                var keyTarget = graph.GetNode("Idle").Q<Label>("fsm-node-name");
+                Assert.That(keyTarget, Is.Not.Null);
                 using (var key = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, keyCode = KeyCode.Delete }))
                 {
                     keyTarget.SendEvent(key);
@@ -1088,22 +1090,13 @@ namespace YLFramework.Tests.Extensions.Behavior
             private Context _localContext;
             private RuntimeFsmController _source;
             private System.Reflection.FieldInfo _contextField;
-            private readonly string[] _integerKeys = { "YL.AssetFSMControllerInstanceID", "FSMControllerIndex" };
-            private bool[] _hadIntegerKeys;
-            private int[] _previousIntegers;
-            private bool _hadGuid;
-            private string _previousGuid;
+            private GraphSelectionSnapshot _previousSelection;
 
             public void Initialize()
             {
-                _hadIntegerKeys = _integerKeys.Select(EditorPrefs.HasKey).ToArray();
-                _previousIntegers = _integerKeys.Select(key => EditorPrefs.GetInt(key)).ToArray();
-                _hadGuid = EditorPrefs.HasKey("YL.AssetFSMRuntimeFSMControllerGUID");
-                _previousGuid = EditorPrefs.GetString("YL.AssetFSMRuntimeFSMControllerGUID");
-                foreach (string key in _integerKeys)
-                {
-                    EditorPrefs.SetInt(key, 0);
-                }
+                Assert.That(FsmPreferences.SessionOnly, Is.True, "图测试必须在会话隔离的宿主运行。");
+                _previousSelection = new GraphSelectionSnapshot();
+                GraphSelectionSnapshot.SetHost(0, 0);
 
                 _contextField = typeof(Context).GetField("_instance", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
                 _previous = (Context)_contextField.GetValue(null);
@@ -1125,7 +1118,7 @@ namespace YLFramework.Tests.Extensions.Behavior
             public void RestoreUserContextBetweenInputEvents()
             {
                 _contextField.SetValue(null, _previous);
-                RestorePreferences();
+                _previousSelection.Restore();
             }
 
             public bool SendNativeGraphEvent(Event input)
@@ -1142,65 +1135,17 @@ namespace YLFramework.Tests.Extensions.Behavior
             private void InGraphContext(Action operation)
             {
                 var current = _contextField.GetValue(null);
-                int host = EditorPrefs.GetInt(_integerKeys[0]);
-                int index = EditorPrefs.GetInt(_integerKeys[1]);
-                bool hadHost = EditorPrefs.HasKey(_integerKeys[0]), hadIndex = EditorPrefs.HasKey(_integerKeys[1]);
+                var original = new GraphSelectionSnapshot();
                 try
                 {
-                    EditorPrefs.SetInt(_integerKeys[0], 0);
-                    EditorPrefs.SetInt(_integerKeys[1], 0);
+                    GraphSelectionSnapshot.SetHost(0, 0);
                     _contextField.SetValue(null, _localContext);
                     operation();
                 }
                 finally
                 {
                     _contextField.SetValue(null, current);
-                    if (hadHost)
-                    {
-                        EditorPrefs.SetInt(_integerKeys[0], host);
-                    }
-                    else
-                    {
-                        EditorPrefs.DeleteKey(_integerKeys[0]);
-                    }
-
-                    if (hadIndex)
-                    {
-                        EditorPrefs.SetInt(_integerKeys[1], index);
-                    }
-                    else
-                    {
-                        EditorPrefs.DeleteKey(_integerKeys[1]);
-                    }
-                }
-            }
-
-            private void RestorePreferences()
-            {
-                if (_hadIntegerKeys == null)
-                {
-                    return;
-                }
-
-                for (int i = 0; i < _integerKeys.Length; i++)
-                {
-                    if (_hadIntegerKeys[i])
-                    {
-                        EditorPrefs.SetInt(_integerKeys[i], _previousIntegers[i]);
-                    }
-                    else
-                    {
-                        EditorPrefs.DeleteKey(_integerKeys[i]);
-                    }
-                }
-
-                if (_hadGuid)
-                {
-                    EditorPrefs.SetString("YL.AssetFSMRuntimeFSMControllerGUID", _previousGuid);
-                }
-                else
-                {
-                    EditorPrefs.DeleteKey("YL.AssetFSMRuntimeFSMControllerGUID");
+                    original.Restore();
                 }
             }
 
@@ -1217,7 +1162,7 @@ namespace YLFramework.Tests.Extensions.Behavior
                     DestroyImmediate(_source);
                 }
 
-                RestorePreferences();
+                _previousSelection?.Restore();
             }
         }
 
@@ -1337,12 +1282,8 @@ namespace YLFramework.Tests.Extensions.Behavior
         [Test]
         public void GraphPreviewDoesNotResolveThePreviouslySelectedUserHost()
         {
-            string[] keys = { "YL.AssetFSMControllerInstanceID", "FSMControllerIndex" };
-            var had = keys.Select(EditorPrefs.HasKey).ToArray();
-            var values = keys.Select(key => EditorPrefs.GetInt(key)).ToArray();
-            string guidKey = "YL.AssetFSMRuntimeFSMControllerGUID";
-            bool hadGuid = EditorPrefs.HasKey(guidKey);
-            string guid = EditorPrefs.GetString(guidKey);
+            Assert.That(FsmPreferences.SessionOnly, Is.True, "图测试必须在会话隔离的宿主运行。");
+            var original = new GraphSelectionSnapshot();
             var hostObject = new GameObject("OwnedPreviousGraphHost");
             _owned.Add(hostObject);
             var asset = CreateAsset();
@@ -1352,15 +1293,14 @@ namespace YLFramework.Tests.Extensions.Behavior
             var window = ScriptableObject.CreateInstance<GraphPreviewWindow>();
             try
             {
-                EditorPrefs.SetInt(keys[0], hostObject.GetInstanceID());
-                EditorPrefs.SetInt(keys[1], 3);
+                GraphSelectionSnapshot.SetHost(hostObject.GetInstanceID(), 3);
                 window.ShowUtility();
                 window.Initialize();
                 Assert.That(Context.Instance.RuntimeFsmController, Is.SameAs(window.Source));
                 Assert.That(window.Graph.StateNodes.ContainsKey("DoNotSnap"), Is.False);
                 window.Close();
-                Assert.That(EditorPrefs.GetInt(keys[0]), Is.EqualTo(hostObject.GetInstanceID()));
-                Assert.That(EditorPrefs.GetInt(keys[1]), Is.EqualTo(3));
+                Assert.That(SessionState.GetInt(GraphSelectionSnapshot.HostKey, 0), Is.EqualTo(hostObject.GetInstanceID()));
+                Assert.That(SessionState.GetInt(GraphSelectionSnapshot.LayerKey, 0), Is.EqualTo(3));
                 Assert.That(asset.states[0].rect, Is.EqualTo(new Rect(3, 7, 173, 37)));
             }
             finally
@@ -1370,26 +1310,7 @@ namespace YLFramework.Tests.Extensions.Behavior
                     window.Close();
                 }
 
-                for (int i = 0; i < keys.Length; i++)
-                {
-                    if (had[i])
-                    {
-                        EditorPrefs.SetInt(keys[i], values[i]);
-                    }
-                    else
-                    {
-                        EditorPrefs.DeleteKey(keys[i]);
-                    }
-                }
-
-                if (hadGuid)
-                {
-                    EditorPrefs.SetString(guidKey, guid);
-                }
-                else
-                {
-                    EditorPrefs.DeleteKey(guidKey);
-                }
+                original.Restore();
             }
         }
 
@@ -1454,7 +1375,9 @@ namespace YLFramework.Tests.Extensions.Behavior
                 Assert.That(overlay.parent, Is.SameAs(graph));
                 var width = typeof(FsmTransitionBackground).GetProperty("LineWidth", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
                 Assert.That(width, Is.Not.Null, "Transition widths need a bounded screen-space stroke instead of a wide feathered band.");
-                foreach (float zoom in new[] { 0.1f, 0.5f, 1f, 3f })
+                // Handles 接收物理像素。分别核对缩小下限、原始比例和放大上限，避免 DPI 被忽略或重复换算。
+                var strokes = new[] { (0.1f, 1.25f), (0.5f, 1.25f), (1f, 2.25f), (3f, 2.6f) };
+                foreach (var (zoom, points) in strokes)
                 {
                     graph.UpdateViewTransform(new Vector3(20, 10), Vector3.one * zoom);
                     for (int i = 0; i < 4; i++)
@@ -1464,7 +1387,10 @@ namespace YLFramework.Tests.Extensions.Behavior
                     }
                     Assert.That(overlay.layout.width, Is.EqualTo(graph.layout.width).Within(1));
                     Assert.That(overlay.layout.height, Is.EqualTo(graph.layout.height).Within(1));
-                    Assert.That((float)width.GetValue(overlay), Is.InRange(1f, 2.5f));
+                    Assert.That(graph.scale, Is.EqualTo(zoom).Within(0.001f));
+                    float pixels = (float)width.GetValue(overlay);
+                    Assert.That(pixels, Is.EqualTo(points * EditorGUIUtility.pixelsPerPoint).Within(0.01f),
+                        $"缩放 {zoom} 倍时，普通过渡线的绘制宽度应为 {points} 个逻辑点。");
                 }
             }
             finally

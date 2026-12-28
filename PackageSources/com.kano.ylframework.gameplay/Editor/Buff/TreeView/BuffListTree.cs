@@ -165,13 +165,6 @@ namespace YLFramework.Editor.Buff
             menu.ShowAsContext();
         }
 
-        internal void ShowCreateMenu(Rect button)
-        {
-            var menu = new GenericMenu();
-            AddCreationItems(menu, string.Empty);
-            menu.DropDown(button);
-        }
-
         private void AddCreationItems(GenericMenu menu, string prefix)
         {
             DomainScriptField.AddCreationItems(menu, prefix, () => BuffsConfig.GetDataType(),
@@ -185,55 +178,21 @@ namespace YLFramework.Editor.Buff
                 });
         }
 
-        private bool StillInTable(BuffConfigData[] targets) => BuffsConfig && targets.Length > 0 &&
-            targets.All(data => data && BuffsConfig.buffs.Contains(data) && BuffsConfig.GetBuffData(data.id) == data);
-
         internal void Duplicate(BuffConfigData[] targets)
         {
-            if (!StillInTable(targets))
+            if (BuffAuthoring.ContainsTargets(BuffsConfig, targets))
             {
-                return;
+                SelectAndReveal(BuffsConfigController.Copy(BuffsConfig, targets));
             }
-
-            SelectAndReveal(BuffsConfigController.Copy(BuffsConfig, targets));
         }
 
         internal void ConfirmDelete(BuffConfigData[] targets, Func<string, string, string, string, bool> confirm)
         {
-            if (!StillInTable(targets))
+            if (BuffAuthoring.ConfirmDelete(BuffsConfig, targets, confirm))
             {
-                return;
+                Reload();
+                SetSelection(Array.Empty<int>());
             }
-
-            var names = string.Join("\n", targets.Take(8).Select(data => $"• {DisplayName(data)}（ID {data.id}）"));
-            if (targets.Length > 8)
-            {
-                names += $"\n另有 {targets.Length - 8} 项";
-            }
-            string message = $"从「{BuffsConfig.name}」移除以下 {targets.Length} 项 Buff？\n\n{names}\n\n" +
-                "配表内的子资产和受管目录下的独占Buff文件会被删除，外部资产仅解除引用。删除文件无法撤销，其他引用可能失效。";
-            if (!confirm("删除 Buff", message, "删除", "取消") || !StillInTable(targets))
-            {
-                return;
-            }
-
-            foreach (var data in targets)
-            {
-                DeleteBuff(data.id);
-            }
-            SetSelection(Array.Empty<int>());
-        }
-
-        private void DeleteBuff(int id)
-        {
-            var data = BuffsConfig.GetBuffData(id);
-            if (!data)
-            {
-                return;
-            }
-
-            DomainAssetOwnership.DeleteEntry(BuffsConfig, BuffsConfig.buffs, data, BuffsConfigController.GetBuffConfigDataPath(BuffsConfig));
-            Reload();
         }
 
         /// <summary>返回给定配置基类及扫描到的派生脚本类型，不过滤抽象类型。</summary>

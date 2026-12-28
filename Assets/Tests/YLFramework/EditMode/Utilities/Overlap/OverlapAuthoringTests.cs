@@ -407,6 +407,10 @@ namespace YLFramework.Tests.Extensions.Behavior
             try
             {
                 Assert.That(inspector.GetType().Assembly.GetName().Name, Is.EqualTo("YLFramework.Overlap.Editor"));
+                // SceneView 从具体编辑器类型查找零参数回调，找不到基类的私有方法。
+                const BindingFlags SceneCallback = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic |
+                    BindingFlags.FlattenHierarchy;
+                Assert.That(inspector.GetType().GetMethod("OnSceneGUI", SceneCallback, null, Type.EmptyTypes, null), Is.Not.Null);
                 Assert.That(_threeD ? _root.GetComponent<OverlapDetector3D>().BufferCapacity :
                     _root.GetComponent<OverlapDetector2D>().BufferCapacity, Is.Zero, "Creating an inspector is not consent to query physics.");
             }
@@ -585,7 +589,12 @@ namespace YLFramework.Tests.Extensions.Behavior
                 Selection.objects = Array.Empty<Object>();
                 inspector.SamplePreview();
                 Assert.That(PreviewCount(inspector, "_rawCount"), Is.Zero, "An unselected inspector cannot sample even through its preview action.");
-                Selection.activeGameObject = _root;
+                Selection.objects = new Object[] { _root, ignored.gameObject };
+                Assert.That(Selection.count, Is.EqualTo(2));
+                inspector.SamplePreview();
+                Assert.That(PreviewCount(inspector, "_rawCount"), Is.Zero, "A single locked inspector must respect multi-selection.");
+
+                Selection.objects = new Object[] { _root };
                 inspector.SamplePreview();
                 Assert.That(PreviewCount(inspector, "_rawCount"), Is.EqualTo(2));
                 Assert.That(PreviewCount(inspector, "_acceptedCount"), Is.EqualTo(1));

@@ -41,14 +41,15 @@ Packages/
 | `YLFramework.Editor` | 主 Runtime、UGUI、Json.NET 和官方 Addressables Editor，仅 Editor；Help 共用该主体 |
 | `YLFramework.DataAssets` / `.Editor` | 主包与自身 Runtime，Editor 不引用 Excel |
 | `YLFramework.Localization` / `.Editor` | 主包、UGUI、官方 Localization/Addressables；TMP 及 DataAssets/Excel 作者适配分开编译，不强装选装包 |
+| `YLFramework.Localization.Sample` / `.Editor` | 导入 Basic UI 样例后才编译。仅样例 Editor 引用 `YLFramework.Editor`，无需其他样例 |
 | `YLFramework.Save` | Json.NET 与 UnityEngine，不依赖主包；普通 DTO/BCL 存储与主包字典组合可分别使用 |
 | `YLFramework.StateMachine` / `.Editor` | 主包与自身 Runtime，配置式执行内核独立于主包轻量 FSM |
 | `YLFramework.Character2D` / `YLFramework.Platform2D` | 同属 Movement2D，各引用主 Runtime，不互相引用；作者工具归 `YLFramework.Movement2D.Editor` |
 | `YLFramework.Overlap` / `.Editor` | Runtime 使用 Unity 物理模块，Editor 引用主包 Editor，不依赖 Movement2D、Gameplay 或 Save |
 | `YLFramework.Skill` / `YLFramework.Buff` / `YLFramework.Mission` / `YLFramework.Equipment` | 同属 Gameplay，各引用主 Runtime，Buff/Mission 引用 Json.NET；统一作者工具为 `YLFramework.Gameplay.Editor` |
-| `YLFramework.RedDots` / `.Editor` | 主包、红点核心与只读诊断工具，不强装 Save |
-| `YLFramework.Excel.Editor` | 主 Runtime、DataAssets Runtime/Editor、MiniExcel、Json.NET，仅 Editor |
-| `YLFramework.HybridCLR` / `.Editor` | 主包与官方 HybridCLR SDK；dnlib 仅 Editor，业务显式引用，主体不反向依赖 |
+| `YLFramework.RedDots` / `.Editor` | 红点核心引用主 Runtime，诊断工具只引用红点核心和 `YLFramework.Editor`，无需 Save |
+| `YLFramework.Excel.Editor` | 主包和 DataAssets 的 Runtime / Editor、MiniExcel、Json.NET，仅 Editor |
+| `YLFramework.HybridCLR` / `.Editor` | 主包与官方 HybridCLR SDK，编辑器工具另引用 `YLFramework.Editor` 和 dnlib，业务显式引用，主体不反向依赖 |
 | `YLFramework.Resource.Encryption` / `.Editor` | 选装包依赖主包；加密程序集与 Windows x64 原生插件不进入主包，普通资源继续由 Addressables 管理 |
 | `YLFramework.Actions.DOTween` | 主包内的条件程序集，外置 DOTween.dll 与 `DOTWEEN` 同时成立才启用，需显式引用 |
 | `YLFramework.RedDots.Save` | RedDots 包内条件适配，由真实 Save 包的 Version Define 启用 |
@@ -137,6 +138,8 @@ Foundation 的 Unity 挂载/销毁直接使用原生 API。ColorSelector 是消�
 ## Editor 与生成内容
 
 Editor 按 Runtime 所有者组织。`YLFramework.Editor.Common` 提供中立资产、Inspector、Scene、Settings、TreeView 和 Window 支撑；领域作者策略归所属选装包，例如 Gameplay 的 `Editor/Shared` 与 Overlap 的 `Editor/OverlapDetectorInspector.cs`。
+
+共用主题和交互位于主包 `Editor/Common/UI`。复用内部实现的工具直接引用 `YLFramework.Editor`，由主包按程序集名声明 `InternalsVisibleTo`。友元能访问整个程序集的内部成员。主包无需安装这些工具，业务脚本也无需引用其内部 UI 实现。
 
 Module 生成器在作者指定的可写业务目录生成脚本，默认复用所在程序集，显式选择时才生成独立 asmdef。SO 创建助手默认为 `Assets/YLFrameworkData/ScriptableObjects`。作者工具须尊重 Undo、Prefab、只读包输入、未知输出与脏场景，不自动覆盖项目内容。详见 [Editor](Modules/Editor.md)和[UI 资产准备](Modules/UI.md#资产准备)。
 

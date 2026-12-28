@@ -187,8 +187,7 @@ namespace YLFramework.Editor.Common
 
             var datas = Data;
             // 同一对象可出现在多个槽位，故按整列引用和长度核对，不能只检查待移动对象是否仍存在。
-            if (datas.IsReadOnly || datas.Count != drag.Snapshot.Length ||
-                Enumerable.Range(0, datas.Count).Any(i => !ReferenceEquals(datas[i], drag.Snapshot[i])))
+            if (datas.IsReadOnly || !EntryOrder.Matches(datas, drag.Snapshot))
             {
                 return DragAndDropVisualMode.Rejected;
             }
@@ -206,32 +205,14 @@ namespace YLFramework.Editor.Common
             }
 
             ClearOwnedDrag();
-            var moves = drag.Indices.Select(i => datas[i]).ToArray();
-            var reordered = new List<T>(datas);
-            for (var i = drag.Indices.Length - 1; i >= 0; i--)
-            {
-                reordered.RemoveAt(drag.Indices[i]);
-            }
-
-            // 插入位置来自移除前的列表，先减去其前方已抽走的槽位数，才能落到原定边界。
-            var destination = insertion - drag.Indices.Count(i => i < insertion);
-            reordered.InsertRange(destination, moves);
-            if (!Enumerable.Range(0, datas.Count).Any(i => !ReferenceEquals(datas[i], reordered[i])))
+            int destination = EntryOrder.Move(_owner, datas, drag.Indices, insertion);
+            if (destination < 0)
             {
                 return DragAndDropVisualMode.Move;
             }
 
-            Undo.IncrementCurrentGroup();
-            Undo.RegisterCompleteObjectUndo(_owner, "调整列表顺序");
-            datas.Clear();
-            foreach (var item in reordered)
-            {
-                datas.Add(item);
-            }
-
-            EditorUtility.SetDirty(_owner);
             Reload();
-            var movedIndices = new HashSet<int>(Enumerable.Range(destination, moves.Length));
+            var movedIndices = new HashSet<int>(Enumerable.Range(destination, drag.Indices.Length));
             SetSelection(rootItem.children.Where(item => movedIndices.Contains(GetItemIndex(item.id))).Select(item => item.id).ToArray());
             OnDragEnd();
             return DragAndDropVisualMode.Move;
@@ -265,13 +246,7 @@ namespace YLFramework.Editor.Common
         private bool RefreshChangedRows()
         {
             var datas = Data;
-            var changed = _rowData == null || _rowData.Length != datas.Count;
-            for (var i = 0; !changed && i < datas.Count; i++)
-            {
-                changed = !ReferenceEquals(_rowData[i], datas[i]);
-            }
-
-            if (!changed)
+            if (EntryOrder.Matches(datas, _rowData))
             {
                 return false;
             }

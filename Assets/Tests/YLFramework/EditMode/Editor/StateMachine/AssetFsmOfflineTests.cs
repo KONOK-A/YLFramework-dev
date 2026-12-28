@@ -12,6 +12,7 @@ using UnityEngine;
 using YLFramework.Editor.StateMachine;
 using YLFramework.StateMachine;
 using YLFramework.StateMachine.Acceptance;
+using YLFramework.Testing.EditorFixtures;
 using YLFramework.Tests.Extensions.Shared;
 using Object = UnityEngine.Object;
 
@@ -26,6 +27,59 @@ namespace YLFramework.Tests.Extensions.Behavior
             var type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("YLFramework.StateMachine." + name)).FirstOrDefault(t => t != null);
             Assert.That(type, Is.Not.Null, name + " has not been integrated.");
             return type;
+        }
+
+        public class ExtendedConfiguration : RuntimeFsmController
+        {
+            [InspectorFieldProbe.Track] public int patrolRadius = 2;
+        }
+
+        public sealed class CustomConfiguration : ExtendedConfiguration
+        {
+        }
+
+        [CustomEditor(typeof(CustomConfiguration))]
+        public sealed class CustomConfigurationEditor : UnityEditor.Editor
+        {
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public IEnumerator DerivedGraphShowsOneEditableFieldInItsNativeInspector()
+        {
+            var asset = ScriptableObject.CreateInstance<ExtendedConfiguration>();
+            try
+            {
+                yield return InspectorFieldProbe.Check(asset, typeof(FsmConfigurationInspector),
+                    nameof(asset.patrolRadius), editable: true);
+            }
+            finally
+            {
+                Object.DestroyImmediate(asset);
+            }
+        }
+
+        [TestCase(typeof(ExtendedConfiguration), typeof(FsmConfigurationInspector))]
+        [TestCase(typeof(CustomConfiguration), typeof(CustomConfigurationEditor))]
+        public void DerivedConfigurationKeepsGraphInspectorUnlessItHasItsOwnEditor(Type type, Type expected)
+        {
+            var asset = (ExtendedConfiguration)ScriptableObject.CreateInstance(type);
+            UnityEditor.Editor editor = null;
+            try
+            {
+                editor = UnityEditor.Editor.CreateEditor(asset);
+                Assert.That(editor, Is.TypeOf(expected));
+                using var field = editor.serializedObject.FindProperty(nameof(ExtendedConfiguration.patrolRadius));
+                field.intValue = 5;
+                Assert.That(editor.serializedObject.ApplyModifiedProperties(), Is.True);
+                Assert.That(asset.patrolRadius, Is.EqualTo(5));
+                Assert.That(asset.states, Is.Empty);
+            }
+            finally
+            {
+                Object.DestroyImmediate(editor);
+                Undo.ClearUndo(asset);
+                Object.DestroyImmediate(asset);
+            }
         }
 
         [Test]

@@ -4,6 +4,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -96,7 +97,7 @@ namespace YLFramework.Editor.Buff
     }
 
     /// <summary>保存 Editor 的效果分类、资产登记与 C# 类型分组，并提供 ID 查询缓存。</summary>
-    public class BuffSystemSettings : ProjectSettingsScriptableObject<BuffSystemSettings>
+    public class BuffSystemSettings : ProjectSettingsScriptableObject<BuffSystemSettings>, IProjectSettingsFileGuard
     {
         internal const string SortEffectUndoName = "排序 Buff 效果";
         internal const string MoveEffectUndoName = "调整 Buff 效果顺序";
@@ -104,17 +105,54 @@ namespace YLFramework.Editor.Buff
         private static readonly HashSet<int> _effectOrderUndoGroups = new HashSet<int>();
         private static WeakReference<BuffSystemSettings> _effectOrderUndoOwner;
 
-        /// <summary>读取当前文件的字节，用于确认保存重试仍针对原有设置。</summary>
-        internal static byte[] ReadPersistedSettings()
+        // 缓存身份与其读取或最后一次写入的版本同寿命，不能被设置页切换、序列化或 Undo 替换。
+        [NonSerialized] private byte[] _savedContents;
+        [field: NonSerialized] internal bool HasFileConflict { get; private set; }
+
+        internal const string FileConflictMessage = "磁盘上的 Buff 设置已变化。请在项目设置的 YLFramework / Buff 中核对后重新读取。";
+
+        void IProjectSettingsFileGuard.RecordFileVersion(byte[] contents)
+        {
+            _savedContents = contents;
+            HasFileConflict = contents == null;
+        }
+
+        void IProjectSettingsFileGuard.VerifyFileVersion() => VerifyFileVersion();
+
+        internal void VerifyFileVersion()
         {
             string path = GetFilePath();
+            byte[] current;
             try
             {
-                return File.ReadAllBytes(path);
+                current = File.ReadAllBytes(path);
             }
             catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
             {
-                return null;
+                current = null;
+            }
+            HasFileConflict = current == null ? _savedContents != null :
+                _savedContents == null || !current.SequenceEqual(_savedContents);
+            if (HasFileConflict)
+            {
+                throw new IOException(FileConflictMessage);
+            }
+        }
+
+        private void SaveAfterRefresh()
+        {
+            if (HasFileConflict)
+            {
+                return;
+            }
+            try
+            {
+                Save();
+            }
+            catch (IOException error) when (HasFileConflict)
+            {
+                // 自动重扫只报告一次。设置页会展示冲突及恢复操作。
+                Debug.LogWarning(error.Message);
             }
         }
 
@@ -144,6 +182,17 @@ namespace YLFramework.Editor.Buff
 
         #region 属性
 
+        // Inspector 请求定位时先检查文件，避免首次读取 Instance 创建默认设置。
+        internal static bool HasSettingsFile => File.Exists(GetFilePath());
+
+        // 写入前只核对现有登记，不能通过 AllEffectDatas 触发重扫，把刚解除登记的资产重新加入。
+        internal bool ContainsEffect(EffectData effect) => effect && allEffectDatas?.Contains(effect) == true;
+
+        // 选择器和效果窗口重绑或筛选时只读登记，不因列表为空重新扫描并保存。
+        internal IReadOnlyList<EffectData> RegisteredEffects => allEffectDatas ?? (IReadOnlyList<EffectData>)Array.Empty<EffectData>();
+        internal IReadOnlyList<GroupEffectData> RegisteredGroups =>
+            allEffectDataWithType ?? (IReadOnlyList<GroupEffectData>)Array.Empty<GroupEffectData>();
+
         /// <summary>返回共用效果列表；读取可能清空失效项、重新扫描资产并保存项目设置。</summary>
         public List<EffectData> AllEffectDatas
         {
@@ -170,7 +219,7 @@ namespace YLFramework.Editor.Buff
                 if (remove)
                 {
                     UpdateAllEffectData();
-                    Save();
+                    SaveAfterRefresh();
                 }
 
                 if (allEffectDatas.Count == 0)
@@ -267,8 +316,7 @@ namespace YLFramework.Editor.Buff
             _lastUpdateTime = Time.realtimeSinceStartup;
 
             UpdateAllEffectData();
-
-            Save();
+            SaveAfterRefresh();
         }
 
         /// <summary>以一秒间隔限制类型分组重建，并保存更新后的设置。</summary>
@@ -282,8 +330,7 @@ namespace YLFramework.Editor.Buff
             _lastUpdateTypeTime = Time.realtimeSinceStartup;
 
             UpdateAllEffectDataWithType();
-
-            Save();
+            SaveAfterRefresh();
         }
 
         /// <summary>扫描全部 EffectData 资产以重建登记列表并清空 ID 缓存，本方法不主动保存。</summary>
@@ -359,12 +406,14 @@ namespace YLFramework.Editor.Buff
         /// <param name="effectData">要登记的有效效果资产。已收录同一引用时不重复添加。</param>
         public void AddEffectData(EffectData effectData)
         {
-            if (AllEffectDatas.Contains(effectData))
+            VerifyFileVersion();
+            var effects = AllEffectDatas;
+            if (effects.Contains(effectData))
             {
                 return;
             }
 
-            AllEffectDatas.Add(effectData);
+            effects.Add(effectData);
 
             UpdateAllEffectDataWithType();
 
@@ -376,12 +425,14 @@ namespace YLFramework.Editor.Buff
         /// <param name="effectData">按资产引用移除。未登记时不修改列表。</param>
         public void RemoveEffectData(EffectData effectData)
         {
-            if (!AllEffectDatas.Contains(effectData))
+            VerifyFileVersion();
+            var effects = AllEffectDatas;
+            if (!effects.Contains(effectData))
             {
                 return;
             }
 
-            AllEffectDatas.Remove(effectData);
+            effects.Remove(effectData);
 
             UpdateAllEffectDataWithType();
 

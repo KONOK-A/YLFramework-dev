@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 using AddressRule = YLFramework.Editor.Resource.ResourceEntryCollector.AddressRule;
 using Filter = YLFramework.Editor.Resource.ResourceEntryCollector.Filter;
@@ -12,9 +13,9 @@ namespace YLFramework.Editor.Resource
 {
     internal sealed partial class ResourceEntryEditView
     {
-        private ResourceWorkbenchMenu.SelectField<Mode> _collectionMode;
-        private ResourceWorkbenchMenu.SelectField<Filter> _collectionFilter;
-        private ResourceWorkbenchMenu.SelectField<AddressRule> _addAddressRule;
+        private YLEditorMenu.SelectField<Mode> _collectionMode;
+        private YLEditorMenu.SelectField<Filter> _collectionFilter;
+        private YLEditorMenu.SelectField<AddressRule> _addAddressRule;
         private ResourceEntryCollector.Result _collection;
 
         private VisualElement _depthRow;
@@ -36,7 +37,7 @@ namespace YLFramework.Editor.Resource
             {
                 Mode.KeepFolders, Mode.DirectFolders, Mode.FoldersAtDepth, Mode.DirectAssets, Mode.RecursiveAssets
             };
-            _collectionMode = new ResourceWorkbenchMenu.SelectField<Mode>("收集方式", modes, Mode.KeepFolders,
+            _collectionMode = new YLEditorMenu.SelectField<Mode>("收集方式", modes, Mode.KeepFolders,
                 mode => mode switch
                 {
                     Mode.KeepFolders => "保留文件夹",
@@ -50,7 +51,7 @@ namespace YLFramework.Editor.Resource
                 name = "workbench-add-collection"
             };
             var filters = Enum.GetValues(typeof(Filter)).Cast<Filter>().ToList();
-            _collectionFilter = new ResourceWorkbenchMenu.SelectField<Filter>("资源类型", filters, Filter.All, FilterName)
+            _collectionFilter = new YLEditorMenu.SelectField<Filter>("资源类型", filters, Filter.All, FilterName)
             {
                 name = "workbench-add-type"
             };
@@ -67,8 +68,14 @@ namespace YLFramework.Editor.Resource
                 isDelayed = true,
                 tooltip = _depthRow.tooltip
             };
-            var decrease = Button("−", "yl-secondary", () => _folderDepth.value--);
-            var increase = Button("+", "yl-secondary", () => _folderDepth.value++);
+            var decrease = Button("", "yl-secondary", () => _folderDepth.value--);
+            decrease.AddToClassList("yl-depth-step");
+            decrease.Add(new YLEditorIcon("minus"));
+            decrease.tooltip = "减少一级";
+            var increase = Button("", "yl-secondary", () => _folderDepth.value++);
+            increase.AddToClassList("yl-depth-step");
+            increase.Add(new YLEditorIcon("plus"));
+            increase.tooltip = "增加一级";
             decrease.SetEnabled(false);
             _depthRow.Add(decrease);
             _depthRow.Add(_folderDepth);

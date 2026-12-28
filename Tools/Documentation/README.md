@@ -49,6 +49,73 @@
 
 共用约束写在类型或接口上，成员用 `<remarks>` 写差异或易错点。用可解析的 `<see cref="…"/>` 和 `<paramref name="…"/>` 引用。继承说明须核实目标、参数和返回语义，不能留下空引用或循环。复杂流程、易错重载、所有权转移至少提供一处可定位的用例，可以复用手册或随包样例。
 
+## 记录和验证编辑器交互
+
+框架维护者可以参考下表选择宿主。消费方手册请用菜单与控件的可见名称，下面的内部方法不作为接入 API。
+
+| 宿主 | 适用方式 |
+|---|---|
+| YL 独立窗口和内容选择弹窗 | 用 UI Toolkit，在内容根加载主包的局部深浅主题。资源工作台保留 UXML 和页面样式。选择弹窗用 Unity 的原生宿主管理失焦关闭。 |
+| Inspector、PropertyDrawer、Project Settings 与 Scene | 用宿主原有的字体、缩进、混合值和禁用范围。状态机详情等专用窗口可复用写入命令，嵌入面板保留原生呈现。 |
+| 专业视图 | 图使用 GraphView，过渡连线仍由 Handles 绘制。代码阅读保留词法着色、选区与可见行绘制。外部自定义 IMGUI 字段只在对应字段内承载。 |
+
+**方法片段**　放入内部 `EditorWindow.CreateGUI()` 方法体。使用主包 `YLFramework.Editor` 或 [AssemblyInfo.cs](../../PackageSources/com.kano.ylframework/Editor/AssemblyInfo.cs) 明确授权且引用主包 Editor 的程序集，引入 `System`、`System.Linq`、`UnityEngine.UIElements` 和 `YLFramework.Editor.Common`。下列三条数据仅在内存中使用。输入 `UI/` 应显示两个条目，从「更多」清除搜索恢复三个。
+
+```csharp
+var root = rootVisualElement;
+root.Clear();
+if (!YLEditorTheme.Apply(root))
+{
+    return;
+}
+
+var bar = new VisualElement();
+bar.AddToClassList("yl-topbar");
+root.Add(bar);
+var search = YLEditorSearch.Add(bar, "entry-search", "搜索条目", "");
+var more = new Button { text = "更多" };
+YLEditorIcon.Dropdown(more);
+YLEditorMenu.BindTrigger(more);
+bar.Add(more);
+
+var entries = new[] { "UI/Login", "UI/Shop", "Audio/Menu" };
+var list = new ListView
+{
+    fixedItemHeight = 26,
+    makeItem = () => new Label { enableRichText = false },
+    unbindItem = (row, _) => ((Label)row).text = ""
+};
+list.bindItem = (row, i) => ((Label)row).text = (string)list.itemsSource[i];
+list.style.flexGrow = 1;
+YLEditorInteraction.BindCollection(list);
+root.Add(list);
+search.RegisterValueChangedCallback(_ => RefreshList());
+more.clicked += () =>
+{
+    var menu = new YLEditorMenu();
+    menu.Add("清除搜索", () => search.value = "",
+        string.IsNullOrEmpty(search.value) ? "当前未筛选" : null);
+    menu.Open(more);
+};
+RefreshList();
+
+void RefreshList()
+{
+    list.ClearSelection();
+    list.itemsSource = entries.Where(entry =>
+        entry.IndexOf(search.value, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+}
+```
+
+在此窗口的 `OnDisable()` 调用 `rootVisualElement.Clear()`。回调仅由本轮的控件持有，行复用由 `unbindItem` 清除旧文字。订阅 `EditorApplication.projectChanged` 等外部事件时还需要成对退订。
+
+- 新窗口先查[公共 UI](../../PackageSources/com.kano.ylframework/Editor/Common/UI)。表单可用 `YLEditorForm.AddField` 添加普通字段，用 `StyleProperty` 整理已有的序列化字段，在详情容器上调用 `AdaptToWidth` 适配窄窗。
+- 菜单按钮用 `YLEditorIcon.Dropdown` 显示箭头，按钮本身负责点击和焦点。新增图形时参考[图标来源与导出](../EditorIcons/README.md)。
+- 编辑 YL 资源地址时，独立窗口参考[配表详情](../../PackageSources/com.kano.ylframework.data-assets/Editor/Systems/DataAssets/ConfigsWindow.Details.cs)中的 `ResourceAddressField.AddPicker`，原生 Inspector 参考[图标字段](../../PackageSources/com.kano.ylframework.data-assets/Editor/Systems/DataAssets/IconInfoDrawer.cs)中的 `ResourceAddressField.Draw` 和 `Capture`。保留手输，用下箭头选 Project ID、圆点选项目内路径。验证窄窗下长路径不遮挡选择入口，切换条目后旧菜单不能写入新条目。
+- 创建流程参考 [Module 生成器](../../PackageSources/com.kano.ylframework/Editor/Core/ModuleGeneration/CreateModuleCommand.cs)。表单以业务字段为准，重建时静默填值。预览不写盘，提交前再次校验，失败保留草稿。
+- 持久化列表参考 [通用数据配置](../../PackageSources/com.kano.ylframework.data-assets/Editor/Systems/DataAssets/ConfigsWindow.List.cs) 和 [玩法配表](../../PackageSources/com.kano.ylframework.gameplay/Editor/Shared/GameplayEntriesView.cs)。筛选后的索引不能当作业务 ID。菜单执行与放置前应复查表、源槽、权限及对象。换表、重建和停用时解绑旧选区、序列化包装和窗口独占的 Editor。
+- 需要新增共用控件时，先核对实际窗口中的重复生命周期与错误处理。仅样式相同优先使用 USS，领域规则留在所属包。样式加载失败保留明确路径提示，避免继续挂载不可用的字段。
+
 ## 交付检查
 
 1. 对照实际 diff、新增文件、调用方和测试，核对本次增删改的每个契约。检查 XML 名称、引用、示例和手册陈述是否一致。核对线程、失败、取消和释放时机时以实现及可复现证据为准。

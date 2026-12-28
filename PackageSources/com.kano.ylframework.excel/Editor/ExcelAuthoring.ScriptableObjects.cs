@@ -29,7 +29,12 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <exception cref="InvalidOperationException">条目为空、类型不匹配、ID 缺失或重复，或列类型冲突。</exception>
         /// <exception cref="FormatException">扩展名不符或字段中存在无法稳定定位的资产引用。</exception>
         /// <exception cref="DirectoryNotFoundException">目标目录不存在。</exception>
-        public static void ScriptableObjectToExcel<T>(IEnumerable<T> values, string path, string sheetName = "Sheet1", Type dataType = null) where T : ScriptableObject
+        public static void ScriptableObjectToExcel<T>(IEnumerable<T> values, string path,
+            string sheetName = "Sheet1", Type dataType = null) where T : ScriptableObject =>
+            ExportScriptableObjects(values, new ExcelOutput(path), sheetName, dataType);
+
+        internal static void ExportScriptableObjects<T>(IEnumerable<T> values, ExcelOutput output,
+            string sheetName = "Sheet1", Type dataType = null) where T : ScriptableObject
         {
             if (values == null)
             {
@@ -44,7 +49,7 @@ namespace YLFramework.Integrations.Excel.Editor
             }
 
             Snapshots(rows, requireId: true);
-            Export(rows, dataType, path, sheetName, includeType: true);
+            Export(rows, dataType, output, sheetName, includeType: true);
         }
 
         /// <summary>按稳定 ID 预览资产更新、创建和删除，支持在字段转换前初始化暂存行。</summary>

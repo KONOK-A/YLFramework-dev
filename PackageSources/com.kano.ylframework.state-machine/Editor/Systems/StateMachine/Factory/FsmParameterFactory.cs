@@ -11,7 +11,8 @@ namespace YLFramework.Editor.StateMachine
         /// <summary>生成未占用的参数名称，并向配置追加指定类型、初值为零的参数。</summary>
         /// <param name="controller">接收参数的配置。</param>
         /// <param name="type">参数语义类型。</param>
-        public static void CreateParameter(RuntimeFsmController controller, ParameterType type)
+        /// <returns>追加的参数，供编辑器定位并开始改名。</returns>
+        public static FsmParameterData CreateParameter(RuntimeFsmController controller, ParameterType type)
         {
             UnityEditor.Undo.RecordObject(controller, "创建状态机参数");
 
@@ -21,18 +22,19 @@ namespace YLFramework.Editor.StateMachine
             parameter.value = 0;
 
             controller.AddParameters(parameter);
+            return parameter;
         }
 
         /// <summary>以参数类型为默认前缀，递增序号直到名称未被配置占用。</summary>
         private static string GetDefaultName(RuntimeFsmController controller, ParameterType type)
         {
-            string prefix = string.Format("New {0}", type.ToString());
+            string prefix = $"New {type}";
             string candidate = prefix;
 
             int suffix = 1;
-            while (controller.GetParameterData(candidate) != null)
+            while (controller.parameters.Exists(item => item?.name == candidate))
             {
-                candidate = string.Format("{0}{1}", prefix, suffix);
+                candidate = prefix + suffix;
                 suffix++;
             }
 
@@ -89,15 +91,15 @@ namespace YLFramework.Editor.StateMachine
             else
             {
                 var content = new StringBuilder();
-                content.Append("确定删除参数:").Append(parameter.name).Append("吗？").Append("\n");
-                content.Append("有以下过渡引用此参数!\n");
+                content.Append("删除参数「").Append(parameter.name).AppendLine("」？");
+                content.AppendLine("以下过渡中引用该参数的条件也会删除，过渡本身保留。");
 
                 foreach (var transition in referencingTransitions)
                 {
-                    content.Append(transition.fromStateName).Append(" -> ").Append(transition.toStateName);
+                    content.Append(transition.fromStateName).Append(" → ").AppendLine(transition.toStateName);
                 }
 
-                if (UnityEditor.EditorUtility.DisplayDialog("删除参数", content.ToString(), "确定", "取消"))
+                if (UnityEditor.EditorUtility.DisplayDialog("删除参数", content.ToString(), "删除参数和条件", "取消"))
                 {
                     UnityEditor.Undo.RecordObject(controller, "删除状态机参数及相关条件");
                     controller.RemoveParameters(parameter);
@@ -129,13 +131,13 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="newName">配置内尚未使用的非空名称。</param>
         public static void RenameParameter(RuntimeFsmController controller, FsmParameterData parameter, string newName)
         {
-            if (string.IsNullOrEmpty(newName))
+            if (string.IsNullOrWhiteSpace(newName))
             {
                 FsmEditorWindow.ShowNotification("参数名称不能为空!");
                 Debug.LogError("参数名称不能为空!");
                 return;
             }
-            if (controller.GetParameterData(newName) != null)
+            if (controller.parameters.Exists(item => item?.name == newName))
             {
                 FsmEditorWindow.ShowNotification("参数名称已经存在!");
                 Debug.LogError("参数名称已经存在!");
@@ -143,11 +145,28 @@ namespace YLFramework.Editor.StateMachine
             }
 
             UnityEditor.Undo.RecordObject(controller, "重命名状态机参数");
+            if (controller.parameters.Exists(item => item != null && item != parameter && item.name == parameter.name))
+            {
+                // 修复重名旧配置时无法从名称判断引用归属，不把所有同名条件转到刚改名的参数。
+                FsmEditorWindow.ShowNotification("原参数名重复，已有条件仍保留原名，请核对绑定。");
+            }
+            else
+            {
+                RenameReferences(controller, parameter.name, newName);
+            }
+
+            parameter.name = newName;
+            controller.ClearCache();
+            controller.Save();
+        }
+
+        private static void RenameReferences(RuntimeFsmController controller, string original, string newName)
+        {
             foreach (var transition in controller.transitions)
             {
                 foreach (var condition in transition.conditions)
                 {
-                    if (condition.parameterName != null && condition.parameterName.Equals(parameter.name))
+                    if (condition != null && condition.parameterName == original)
                     {
                         condition.parameterName = newName;
                     }
@@ -157,17 +176,13 @@ namespace YLFramework.Editor.StateMachine
                 {
                     foreach (var condition in group.conditions)
                     {
-                        if (condition.parameterName != null && condition.parameterName.Equals(parameter.name))
+                        if (condition != null && condition.parameterName == original)
                         {
                             condition.parameterName = newName;
                         }
                     }
                 }
             }
-
-            parameter.name = newName;
-            controller.ClearCache();
-            controller.Save();
         }
     }
 }

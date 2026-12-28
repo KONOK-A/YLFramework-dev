@@ -2,253 +2,260 @@ using System;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
+using static YLFramework.Integrations.Excel.Editor.ExcelWindowUI;
 
 namespace YLFramework.Integrations.Excel.Editor
 {
     public sealed partial class ExcelJsonWindow
     {
-        private void DrawPreviewPane(Rect pane)
-        {
-            if (_isConfirmingExport)
-            {
-                DrawPane(pane, ref _confirmationScroll, () => DrawExportConfirmation(pane.width), DrawPreviewActions);
-                return;
-            }
+        private ScrollView _previewBody;
+        private ScrollView _confirmation;
+        private Label _empty;
+        private Button _fixInput;
+        private VisualElement _previewActions;
+        private VisualElement _confirmActions;
 
-            DrawPane(pane, ref _previewScroll, () => DrawPreview(pane.width), DrawPreviewActions);
+        private void BuildPreview()
+        {
+            _previewBody = new ScrollView { name = "json-preview" };
+            _previewBody.AddToClassList("excel-scroll");
+            _result.Add(_previewBody);
+            _fixInput = AddButton(_result, "json-fix-input", "返回设置", () =>
+            {
+                _showPreviewPage = false;
+                UpdatePanes();
+                if (_workbookIssue != null)
+                {
+                    _workbookField.Focus();
+                }
+                else
+                {
+                    _tabs.Q<Button>("json-page-0").Focus();
+                }
+            });
+            _confirmation = new ScrollView { name = "json-confirmation" };
+            _confirmation.AddToClassList("excel-scroll");
+            _result.Add(_confirmation);
+            _previewActions = AddRegion(_result, "excel-footer", "json-actions");
+            _confirmActions = AddRegion(_result, "excel-footer", "json-confirm-actions");
+            _empty = null;
         }
 
-        private void DrawPreview(float paneWidth)
+        private void RefreshView()
         {
-            if (position.width >= WideWindowWidth)
+            if (_panes == null)
             {
-                EditorGUILayout.LabelField("预览与结果", EditorStyles.boldLabel);
+                return;
             }
 
+            // 输入路径时只更新提示，保留设置字段的焦点与插入位置。
+            if (_preview == null && _empty != null)
+            {
+                RefreshSettings();
+                UpdatePanes();
+                return;
+            }
+
+            _previewBody.Clear();
+            _previewBody.scrollOffset = Vector2.zero;
+            _previewActions.Clear();
+            _confirmation.Clear();
+            _confirmActions.Clear();
+            _empty = null;
             if (_preview == null)
             {
-                var hint = _isPreviewInvalidated ? "设置已修改，请重新生成预览。" : "生成预览后，可在此检查将要导出的 JSON。";
-                EditorGUILayout.HelpBox(hint, MessageType.Info);
-                return;
-            }
-
-            EditorGUILayout.Space(5);
-            EditorGUILayout.LabelField(GetStatus(), EditorStyles.boldLabel);
-            if (_preview.Errors.Count > 0)
-            {
-                DrawErrors();
-                EditorGUILayout.Space(6);
-            }
-
-            DrawPath("工作簿", Path.GetFileName(_previewWorkbook), _previewWorkbook);
-            DrawPath("工作表", SheetLabel, SheetLabel);
-            DrawPath("JSON 输出", _previewDestination, _previewDestination,
-                "…" + Path.DirectorySeparatorChar + Path.GetFileName(_previewDestination));
-
-            if (_preview.Errors.Count > 0 || _preview.Result == ExcelCommitResult.Applied)
-            {
-                return;
-            }
-
-            if (_change == null)
-            {
-                EditorGUILayout.HelpBox("即将导出的 JSON 与现有文件内容相同。", MessageType.Info);
-                return;
-            }
-
-            EditorGUILayout.Space(8);
-            if (_change.Before != null)
-            {
-                bool showExisting = GUILayout.Toolbar(_showExistingJson ? 0 : 1, _jsonSides) == 0;
-                if (showExisting != _showExistingJson)
-                {
-                    _showExistingJson = showExisting;
-                    GUI.FocusControl(null);
-                    RefreshLayout();
-                }
+                _empty = AddLabel(_previewBody, "json-empty", _isPreviewInvalidated
+                    ? "设置已修改，请重新生成预览。"
+                    : "生成预览后，可在此核对 JSON。", "excel-muted");
             }
             else
             {
-                EditorGUILayout.LabelField("即将导出", EditorStyles.boldLabel);
+                AddLabel(_previewBody, "json-preview-status", GetPreviewStatus(), "yl-card-title");
+                AddLabel(_previewBody, null, Path.GetFileName(_previewWorkbook) + "  ·  " + SheetLabel,
+                    "excel-cut").tooltip = _previewWorkbook + "\n" + SheetLabel;
+                var path = AddLabel(_previewBody, "json-output", _previewDestination, "excel-cut");
+                path.tooltip = _previewDestination;
+                path.selection.isSelectable = true;
+
+                if (_preview.Errors.Count > 0)
+                {
+                    AddErrors();
+                }
+                else if (_preview.Result != ExcelCommitResult.Applied)
+                {
+                    if (_change == null)
+                    {
+                        AddLabel(_previewBody, null, "导出内容与已有文件相同。", "excel-muted");
+                    }
+                    else
+                    {
+                        AddJson();
+                    }
+                }
+
+                if (_preview.Result == ExcelCommitResult.Applied)
+                {
+                    AddCopy(_previewActions, "json-copy-path", "复制路径", () => _previewDestination);
+                    AddButton(_previewActions, "json-locate", "定位输出", () =>
+                        EditorUtility.RevealInFinder(_previewDestination), "yl-primary");
+                }
+                else
+                {
+                    AddButton(_previewActions, "json-discard", "放弃预览", DiscardPreview);
+                    var review = AddButton(_previewActions, "json-review", "核对导出…", BeginExportConfirmation,
+                        CanExport ? "yl-primary" : null);
+                    review.SetEnabled(CanExport);
+                    review.RegisterCallback<PointerDownEvent>(BlockRepeat, TrickleDown.TrickleDown);
+                    if (CanExport)
+                    {
+                        BuildConfirmation();
+                    }
+                }
             }
 
-            DrawJson(paneWidth);
+            ShowConfirmation();
         }
 
-        private void DrawPath(string label, string text, string tooltip, string compactText = null)
-        {
-            var area = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
-            var content = new GUIContent(label + "  " + text, tooltip);
-            if (compactText != null && _pathStyle.CalcSize(content).x > area.width)
-            {
-                content.text = label + "  " + compactText;
-            }
-
-            GUI.Label(area, content, _pathStyle);
-        }
-
-        private void DrawErrors()
+        private void AddErrors()
         {
             var errors = _preview.Errors;
-            string first = errors[0];
-            int nextLine = first.IndexOf('\n');
-            string summary = nextLine < 0 ? first : first.Substring(0, nextLine).TrimEnd('\r');
-            if (summary.StartsWith(_previewWorkbook, StringComparison.OrdinalIgnoreCase))
-            {
-                summary = Path.GetFileName(_previewWorkbook) + summary.Substring(_previewWorkbook.Length);
-            }
-
-            EditorGUILayout.Space(6);
-            EditorGUILayout.HelpBox(summary, MessageType.Error);
+            var source = new GUIContent(Path.GetFileName(_previewWorkbook), _previewWorkbook);
+            var summary = _preview.GetErrorSummary(0) ?? ExcelPreviewText.ErrorSummary(errors[0], source);
+            var issue = AddLabel(_previewBody, "json-error", summary, "yl-error");
+            issue.style.whiteSpace = WhiteSpace.Normal;
             if (_preview.Result == ExcelCommitResult.Failed)
             {
-                EditorGUILayout.LabelField("请处理错误后重新生成预览。", EditorStyles.wordWrappedMiniLabel);
+                AddLabel(_previewBody, null, "请处理错误后重新生成预览。", "excel-muted");
             }
 
-            using (new EditorGUILayout.HorizontalScope())
+            var actions = AddRegion(_previewBody, "excel-row");
+            AddCopy(actions, "json-copy-errors", "复制错误", () => string.Join("\n", errors));
+            var details = new Foldout { name = "json-errors", text = $"错误详情（{errors.Count}）", value = false };
+            _previewBody.Add(details);
+            details.RegisterValueChangedCallback(evt =>
             {
-                GUILayout.FlexibleSpace();
-                if (GUILayout.Button("复制错误", EditorStyles.miniButton, GUILayout.Width(76)))
+                if (evt.newValue && details.childCount == 0)
                 {
-                    EditorGUIUtility.systemCopyBuffer = string.Join("\n", errors);
-                }
-            }
-
-            if (errors.Count > 1 || nextLine >= 0)
-            {
-                _showErrors = DrawFoldout(_showErrors, $"错误详情（{errors.Count}）");
-                if (_showErrors)
-                {
-                    // 首行摘要上方已显示。展开时保留带堆栈的完整错误和其余错误。
-                    int start = nextLine >= 0 ? 0 : 1;
-                    for (int i = start; i < errors.Count; i++)
+                    foreach (var error in errors)
                     {
-                        EditorGUILayout.HelpBox(errors[i], MessageType.Error);
+                        AddLabel(details, null, error, "excel-code").selection.isSelectable = true;
                     }
                 }
-            }
+            });
         }
 
-        private void DrawJson(float paneWidth)
+        private void AddJson()
         {
-            string full = _showExistingJson ? _change.Before : _change.After;
-            var excerpt = _showExistingJson ? _before : _after;
-            using (new EditorGUILayout.HorizontalScope())
+            var bar = AddRegion(_previewBody, "excel-row", "json-side-bar");
+            var hint = AddLabel(_previewBody, "json-limited", "仅预览片段，可复制全文。", "excel-muted");
+            var scroll = new ScrollView(ScrollViewMode.Horizontal)
             {
-                GUILayout.FlexibleSpace();
-                if (GUILayout.Button("复制全文", EditorStyles.miniButton, GUILayout.Width(76)))
+                name = "json-code-scroll",
+                nestedInteractionKind = ScrollView.NestedInteractionKind.ForwardScrolling
+            };
+            _previewBody.Add(scroll);
+            // Label 绘制时会折叠行首空白。只读多行输入保留原文，选区也能按原字符复制。
+            var code = new TextField { name = "json-content", multiline = true, isReadOnly = true };
+            if (EditorGUIUtility.Load("Fonts/RobotoMono/RobotoMono-Regular.ttf") is Font mono)
+            {
+                code.style.unityFontDefinition = FontDefinition.FromFont(mono);
+            }
+            scroll.Add(code);
+            VisualElement sides = null;
+            if (_change.Before == null)
+            {
+                AddLabel(bar, null, "即将导出", "excel-fill");
+            }
+            else
+            {
+                sides = AddTabs(bar, "json-side", _jsonSides, index =>
                 {
-                    EditorGUIUtility.systemCopyBuffer = full;
-                }
+                    _showExistingJson = index == 0;
+                    UpdateJson();
+                });
             }
 
-            if (excerpt.IsLimited)
+            AddCopy(bar, "json-copy-content", "复制全文", () => _showExistingJson ? _change.Before : _change.After);
+            UpdateJson();
+
+            void UpdateJson()
             {
-                EditorGUILayout.LabelField("预览已截取，可复制查看全文。", EditorStyles.wordWrappedMiniLabel);
+                if (sides != null)
+                {
+                    SelectTab(sides, _showExistingJson ? 0 : 1);
+                }
+                var excerpt = _showExistingJson ? _before : _after;
+                hint.style.display = excerpt.IsLimited ? DisplayStyle.Flex : DisplayStyle.None;
+                code.SetValueWithoutNotify(excerpt.Text);
+                code.SelectRange(0, 0);
+                scroll.scrollOffset = Vector2.zero;
             }
-
-            DrawSelectableText(excerpt.Text, paneWidth);
         }
 
-        private void DrawExportConfirmation(float paneWidth)
+        private void BuildConfirmation()
         {
-            EditorGUILayout.LabelField("确认导出 JSON", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox(IsNewExport ? "将新建 JSON 文件。" : "将覆盖已有 JSON 文件。",
-                IsNewExport ? MessageType.Info : MessageType.Warning);
-            EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField("JSON 输出路径", EditorStyles.miniLabel);
-            DrawSelectableText(_previewDestination, paneWidth);
+            AddLabel(_confirmation, null, "确认导出 JSON", "yl-card-title");
+            AddLabel(_confirmation, null, IsNewExport ? "将新建 JSON 文件。" : "将覆盖已有 JSON 文件。",
+                IsNewExport ? "excel-muted" : "yl-warning");
+            var target = AddLabel(_confirmation, "json-target", _previewDestination, "excel-code");
+            target.selection.isSelectable = true;
+
+            // 进入确认在右，实际写入在左。后续连点既不能写入，也不能取消这次确认。
+            var pending = _preview;
+            var export = AddButton(_confirmActions, "json-export", IsNewExport ? "导出" : "覆盖并导出", () =>
+            {
+                if (ReferenceEquals(_preview, pending) && _confirmActions.panel != null)
+                {
+                    ExportPreview();
+                }
+            }, IsNewExport ? "yl-primary" : "yl-danger");
+            var cancel = AddButton(_confirmActions, "json-cancel", "取消", CancelExportConfirmation);
+            export.RegisterCallback<PointerDownEvent>(BlockRepeat, TrickleDown.TrickleDown);
+            cancel.RegisterCallback<PointerDownEvent>(BlockRepeat, TrickleDown.TrickleDown);
         }
 
-        private void DrawSelectableText(string text, float paneWidth)
+        private static void BlockRepeat(PointerDownEvent evt)
         {
-            var content = new GUIContent(text);
-            // 按可用宽度计算高度，避免一段不换行的字符串撑宽整个滚动区。
-            float scrollbarWidth = Mathf.Max(16, GUI.skin.verticalScrollbar.fixedWidth);
-            float textWidth = Mathf.Max(48, paneWidth - PaneInset * 2 - scrollbarWidth - _jsonStyle.margin.horizontal);
-            float height = _jsonStyle.CalcHeight(content, textWidth);
-            var area = GUILayoutUtility.GetRect(0, height, GUILayout.ExpandWidth(true));
-            EditorGUI.SelectableLabel(area, text, _jsonStyle);
+            if (evt.clickCount > 1 && evt.button == 0)
+            {
+#if !UNITY_6000_0_OR_NEWER
+                // 2022 的 Clickable 还会收到同一次按下产生的兼容鼠标事件。
+                evt.PreventDefault();
+#endif
+                evt.StopImmediatePropagation();
+            }
         }
 
-        private void DrawPreviewActions(Rect area)
+        private void ShowConfirmation()
         {
-            if (_preview == null)
+            if (_panes == null)
             {
                 return;
             }
 
-            var left = new Rect(area.x, area.y, Mathf.Max(0, (area.width - 6) / 2), area.height);
-            var right = new Rect(left.xMax + 6, area.y, left.width, area.height);
-            var input = Event.current;
-            // 右侧在确认入口和取消之间切换，忽略同一次连点中的后续按下。
-            if (input.type == EventType.MouseDown && input.button == 0 && input.clickCount > 1 &&
-                right.Contains(input.mousePosition) && (_isConfirmingExport || CanExport))
-            {
-                input.Use();
-            }
-
+            RefreshSettings();
+            UpdatePanes();
+            _confirmation.style.display = _confirmActions.style.display =
+                _isConfirmingExport ? DisplayStyle.Flex : DisplayStyle.None;
+            _previewBody.style.display = _isConfirmingExport ? DisplayStyle.None : DisplayStyle.Flex;
+            _previewActions.style.display = _isConfirmingExport || _preview == null ? DisplayStyle.None : DisplayStyle.Flex;
             if (_isConfirmingExport)
             {
-                // 写入按钮与进入确认的按钮错开，避免双击直接写入。
-                using (new EditorGUI.DisabledScope(!CanExport))
-                {
-                    if (GUI.Button(left, IsNewExport ? "导出" : "覆盖并导出"))
-                    {
-                        ExportPreview();
-                        GUI.FocusControl(null);
-                        RefreshLayout();
-                    }
-                }
-
-                if (GUI.Button(right, "取消"))
-                {
-                    CancelExportConfirmation();
-                    GUI.FocusControl(null);
-                    RefreshLayout();
-                }
-                return;
+                _confirmation.scrollOffset = Vector2.zero;
+                _confirmActions.Q<Button>("json-cancel")?.Focus();
             }
-
-            if (_preview.Result == ExcelCommitResult.Applied)
+            else if (_previewActions.style.display.value == DisplayStyle.Flex)
             {
-                if (GUI.Button(left, "复制路径"))
-                {
-                    EditorGUIUtility.systemCopyBuffer = _previewDestination;
-                }
-
-                if (GUI.Button(right, "定位输出"))
-                {
-                    EditorUtility.RevealInFinder(_previewDestination);
-                }
-
-                return;
-            }
-
-            if (GUI.Button(left, "放弃预览"))
-            {
-                DiscardPreview();
-                GUI.FocusControl(null);
-                RefreshLayout();
-            }
-
-            using var disabled = new EditorGUI.DisabledScope(!CanExport);
-            if (GUI.Button(right, "确认导出"))
-            {
-                BeginExportConfirmation();
-                GUI.FocusControl(null);
-                RefreshLayout();
+                _previewActions.Q<Button>("json-review")?.Focus();
             }
         }
 
-        private void DrawFooter()
+        private static void AddCopy(VisualElement parent, string name, string caption, Func<string> content)
         {
-            var footer = new Rect(0, position.height - FooterHeight, position.width, FooterHeight);
-            GUI.Box(footer, GUIContent.none, EditorStyles.toolbar);
-            footer.xMin += PaneInset;
-            footer.xMax -= PaneInset;
-            string text = GetStatus();
-            GUI.Label(footer, new GUIContent(text, text), _pathStyle);
+            var button = AddButton(parent, name, caption, null);
+            button.clicked += () => YLEditorFeedback.CopyToClipboard(button, content(), "已复制到剪贴板");
         }
     }
 }

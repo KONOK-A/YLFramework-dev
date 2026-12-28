@@ -7,56 +7,8 @@ using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Help
 {
-    /// <summary>按窗口宽度为帮助工具栏分配无重叠的控件区域。</summary>
-    internal readonly struct HelpHeaderLayout
-    {
-        internal const float CompactWidthPoints = 700f;
-        internal const float ControlHeightPoints = 24f;
-        internal const float GapPoints = 6f;
-        internal const float ClearWidthPoints = 50f;
-
-        private const float InsetPoints = 8f;
-        private const float BackWidthPoints = 56f;
-        private const float PaneToggleWidthPoints = 60f;
-        private const float WideModuleWidthPoints = 250f;
-        private const float WideTabsWidthPoints = 264f;
-
-        internal readonly bool IsCompact;
-        internal readonly Rect Module;
-        internal readonly Rect Back;
-        internal readonly Rect PaneToggle;
-        internal readonly Rect Tabs;
-        internal readonly Rect Search;
-        internal readonly Rect Clear;
-        internal readonly float BodyY;
-
-        internal HelpHeaderLayout(float width)
-        {
-            IsCompact = width < CompactWidthPoints;
-            float right = width - InsetPoints;
-            Back = new Rect(InsetPoints, InsetPoints, BackWidthPoints, ControlHeightPoints);
-            PaneToggle = IsCompact
-                ? new Rect(right - PaneToggleWidthPoints, Back.y, PaneToggleWidthPoints, ControlHeightPoints)
-                : default;
-            float moduleX = Back.xMax + GapPoints;
-            float moduleWidth = IsCompact ? Mathf.Max(0, PaneToggle.xMin - GapPoints - moduleX) : WideModuleWidthPoints;
-            Module = new Rect(moduleX, Back.y, moduleWidth, ControlHeightPoints);
-
-            float tabsWidth = IsCompact ? Mathf.Max(0, right - InsetPoints) : WideTabsWidthPoints;
-            Tabs = new Rect(InsetPoints, Back.yMax + GapPoints, tabsWidth, ControlHeightPoints);
-            float searchX = IsCompact ? InsetPoints : Tabs.xMax + GapPoints;
-            float searchY = IsCompact ? Tabs.yMax + GapPoints : Tabs.y;
-            Clear = new Rect(right - ClearWidthPoints, searchY, ClearWidthPoints, ControlHeightPoints);
-            Search = new Rect(searchX, searchY, Mathf.Max(0, Clear.xMin - GapPoints - searchX), ControlHeightPoints);
-            BodyY = Search.yMax + InsetPoints;
-        }
-
-        /// <summary>取得三个等宽页签之一的矩形；调用方提供 0 到 2 的索引。</summary>
-        internal Rect Tab(int index) => new Rect(Tabs.x + Tabs.width * index / 3, Tabs.y, Tabs.width / 3, Tabs.height);
-    }
-
     /// <summary>搜索结果高亮：匹配区间与像素矩形按文本缓存，绘制时在文本下方叠加色块。</summary>
-    /// <remarks>几何缓存以文本、样式和 DPI 为键；阅读宽度变化由窗口清除缓存，尺寸不同也不会复用。</remarks>
+    /// <remarks>几何缓存以文本、样式和 DPI 为键；代码区尺寸发生变化时重新度量。</remarks>
     internal sealed class HelpSearchHighlight
     {
         /// <summary>文本中左闭右开的字符索引区间，不包含像素坐标。</summary>
@@ -93,7 +45,7 @@ namespace YLFramework.Editor.Help
         /// <summary>更新按空白分词并去重的查询；查询变化时同时失效所有缓存。</summary>
         internal void SetQuery(string query)
         {
-            // 每次绘制前都会调用；查询未变时保留已有缓存。
+            // 查询未变时保留已有缓存。
             if (_query == query)
             {
                 return;
@@ -168,14 +120,13 @@ namespace YLFramework.Editor.Help
         }
 
         /// <summary>仅在 Repaint 时将缓存片段平移到目标区域并绘制高亮背景。</summary>
-        internal void Draw(Rect rect, string text, GUIStyle style, bool dark)
+        internal void Draw(Rect rect, string text, GUIStyle style, Color color)
         {
             if (Event.current.type != EventType.Repaint)
             {
                 return;
             }
 
-            var color = MatchColor(dark);
             foreach (var fragment in GetFragments(text, style, rect.size))
             {
                 EditorGUI.DrawRect(new Rect(rect.position + fragment.position, fragment.size), color);
@@ -183,7 +134,7 @@ namespace YLFramework.Editor.Help
         }
 
         /// <summary>沿用全文匹配结果，只为当前代码视口覆盖的行绘制背景。</summary>
-        internal void DrawVisibleCode(Rect rect, string text, GUIStyle style, CSharpCodeRenderer.VisibleRuns visible, bool dark)
+        internal void DrawVisibleCode(Rect rect, string text, GUIStyle style, CSharpCodeRenderer.VisibleRuns visible, Color color)
         {
             if (Event.current.type != EventType.Repaint)
             {
@@ -196,7 +147,6 @@ namespace YLFramework.Editor.Help
                 return;
             }
 
-            var color = MatchColor(dark);
             var origin = rect.position;
             rect.position = Vector2.zero;
             var limit = visible.SourceEnd;
@@ -252,9 +202,6 @@ namespace YLFramework.Editor.Help
 
             return first;
         }
-
-        private static Color MatchColor(bool dark) =>
-            dark ? new Color(0.66f, 0.46f, 0.13f, 0.42f) : new Color(0.92f, 0.65f, 0.20f, 0.36f);
 
         /// <summary>把字符区间转换成逐行的像素矩形；换行处不绘制，同一行的相邻片段合并。</summary>
         internal static Rect[] BuildFragments(string text, GUIStyle style, Rect rect, Range[] ranges)

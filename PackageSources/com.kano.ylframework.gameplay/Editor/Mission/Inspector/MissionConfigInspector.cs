@@ -4,13 +4,13 @@ using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Mission
 {
-    /// <summary>绘制配表根资产并提供配置窗口入口。</summary>
-    [CustomEditor(typeof(MissionsConfig))]
+    /// <summary>为任务配表及其派生类型提供默认检查器。业务自定义检查器优先。</summary>
+    [CustomEditor(typeof(MissionsConfig), true, isFallback = true)]
     public class MissionConfigInspector : UnityEditor.Editor
     {
         private readonly DomainRootInspectorGUI _inspector = new DomainRootInspectorGUI();
 
-        /// <summary>显示任务与参数数量、数据类型绑定和任务配置窗口入口。</summary>
+        /// <summary>显示任务与参数数量、数据类型绑定和可见的派生字段，提供任务配置窗口入口。</summary>
         public override void OnInspectorGUI() =>
             _inspector.Draw<MissionsConfig>(serializedObject, typeof(MissionConfigData), nameof(MissionsConfig.missions),
                 OpenMissionsConfig, parametersPath: nameof(MissionsConfig.parameters));

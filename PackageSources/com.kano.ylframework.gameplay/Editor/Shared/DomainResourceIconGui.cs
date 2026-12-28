@@ -14,16 +14,31 @@ namespace YLFramework.Editor.Domain
         public override void OnPropertyGui(SerializedProperty property)
         {
             EditorGUILayout.LabelField("图标", EditorStyles.boldLabel);
-            var project = property.FindPropertyRelative("projectName");
-            var icon = property.FindPropertyRelative("iconName");
-            EquipmentAuthoring.DrawProject(project);
-            EquipmentAuthoring.DrawAddress(project, icon, typeof(UnityEngine.Object));
-            if (!string.IsNullOrEmpty(project.stringValue) && !string.IsNullOrEmpty(icon.stringValue))
+            using var project = property.FindPropertyRelative("projectName");
+            using var icon = property.FindPropertyRelative("iconName");
+            using var group = new EditorGUILayout.HorizontalScope();
+            using (new EditorGUILayout.VerticalScope())
             {
-                var preview = EditorAssetTool.GetTextureGuiContent(project.stringValue, icon.stringValue);
-                if (GUILayout.Button(preview, GUILayout.Width(48), GUILayout.Height(48)))
+                EquipmentAuthoring.DrawProject(project);
+                EquipmentAuthoring.DrawAddress(project, icon, typeof(UnityEngine.Object));
+            }
+            if (project.hasMultipleDifferentValues || icon.hasMultipleDifferentValues)
+            {
+                return;
+            }
+            var preview = EditorAssetTool.GetIconPreview(project.stringValue, icon.stringValue);
+            if (!preview.IsEmpty)
+            {
+                var content = preview.ToGUIContent();
+                bool canLocate = preview.Asset && AssetDatabase.Contains(preview.Asset);
+                if (canLocate && string.IsNullOrEmpty(content.tooltip))
                 {
-                    EditorGUIUtility.PingObject(preview.image);
+                    content.tooltip = $"{project.stringValue}/{icon.stringValue}\n点击定位资产";
+                }
+                using var disabled = new EditorGUI.DisabledScope(!canLocate);
+                if (GUILayout.Button(content, GUILayout.Width(48), GUILayout.Height(48)))
+                {
+                    EditorGUIUtility.PingObject(preview.Asset);
                 }
             }
         }

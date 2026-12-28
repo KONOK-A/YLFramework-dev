@@ -29,28 +29,31 @@ namespace YLFramework.Editor.Skill
             int id = EditorGUI.DelayedIntField(rect, scope.content, serializedProperty.intValue);
             if (EditorGUI.EndChangeCheck())
             {
-                var skill = (SkillConfigData)serializedProperty.serializedObject.targetObject;
-                if (IsIdTaken(id, skill))
-                {
-                    _validationMessage = $"技能 ID {id} 已被占用，请输入其他 ID。";
-                }
-                else
-                {
-                    _validationMessage = null;
-                    serializedProperty.intValue = id;
-                    serializedProperty.serializedObject.ApplyModifiedProperties();
-                    skill.Rename();
-                    if (skill.parent)
-                    {
-                        skill.parent.ClearCache();
-                    }
-                }
+                _validationMessage = SetId(serializedProperty, id);
             }
 
             if (!string.IsNullOrEmpty(_validationMessage))
             {
                 EditorGUILayout.HelpBox(_validationMessage, MessageType.Error);
             }
+        }
+
+        internal static string SetId(SerializedProperty property, int id, ScriptableObject owner = null)
+        {
+            var skill = (SkillConfigData)property.serializedObject.targetObject;
+            if (IsIdTaken(id, skill))
+            {
+                return $"技能 ID {id} 已被占用，请输入其他 ID。";
+            }
+            if (!DomainInspectorFields.EnsureParent(property.serializedObject, owner))
+            {
+                return "所属配表缺失，无法修改 ID。";
+            }
+
+            property.intValue = id;
+            property.serializedObject.ApplyModifiedProperties();
+            skill.Rename();
+            return null;
         }
 
         private static bool IsIdTaken(int id, SkillConfigData current)

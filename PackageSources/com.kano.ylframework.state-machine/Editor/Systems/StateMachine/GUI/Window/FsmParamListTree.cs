@@ -60,52 +60,7 @@ namespace YLFramework.Editor.StateMachine
         {
             base.SingleClickedItem(id);
 
-            if (!_controller || _condition == null || EditorApplication.isPlaying)
-            {
-                return;
-            }
-
-            string parameterName = FindItem(id, rootItem)?.displayName;
-            if (parameterName == null || parameterName == _condition.parameterName)
-            {
-                return;
-            }
-
-            // 弹窗打开后，条件可能已从配置中移除或被 Unity 重新构造。
-            bool isAttached = _controller.transitions != null && _controller.transitions.Exists(transition =>
-                transition != null && (transition.conditions?.Contains(_condition) == true ||
-                    transition.groupConditions?.Exists(group =>
-                        group?.conditions?.Contains(_condition) == true) == true));
-            if (!isAttached)
-            {
-                return;
-            }
-
-            var parameter = _controller.GetParameterData(parameterName);
-            if (parameter == null)
-            {
-                Debug.LogErrorFormat("参数查询失败:{0}", parameterName);
-                return;
-            }
-
-            Undo.RecordObject(_controller, "修改状态机条件参数");
-            _condition.parameterName = parameterName;
-            switch (parameter.parameterType)
-            {
-                case ParameterType.Float:
-                case ParameterType.Int:
-                    _condition.compareType = CompareType.Greater;
-                    break;
-                case ParameterType.Bool:
-                    _condition.compareType = CompareType.Equal;
-                    break;
-                case ParameterType.Trigger:
-                    _condition.compareType = CompareType.Equal;
-                    _condition.targetValue = 1;
-                    break;
-            }
-
-            _controller.Save();
+            FsmSelectParamWindow.Assign(_controller, _condition, FindItem(id, rootItem)?.displayName);
         }
 
         /// <summary>绘制参数名称，并标记条件当前引用的参数行。</summary>

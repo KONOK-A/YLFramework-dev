@@ -10,20 +10,72 @@ namespace YLFramework.Editor.StateMachine
     [InitializeOnLoad]
     internal static class StateMachineEditorTools
     {
-        /// <summary>编辑器程序集加载时安装桥接，保存请求仅标脏，克隆通知仅记录源资产 GUID。</summary>
+        /// <summary>编辑器程序集加载时安装桥接，保存请求标脏并通知当前窗口刷新关联，克隆通知仅记录源资产 GUID。</summary>
         static StateMachineEditorTools()
         {
-            FsmEditorHooks.Save = controller =>
-            {
-                if (controller)
-                {
-                    EditorUtility.SetDirty(controller);
-                }
-            };
+            FsmEditorHooks.Save = MarkDirty;
             FsmEditorHooks.RefreshNode = RefreshNode;
             FsmEditorHooks.AddScript = AddScript;
             FsmEditorHooks.RemoveScript = RemoveScript;
             FsmEditorHooks.CloneCreated = (source, clone) => clone.OriginGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(source));
+        }
+
+        internal static void MarkDirty(RuntimeFsmController controller)
+        {
+            if (controller)
+            {
+                EditorUtility.SetDirty(controller);
+                FsmEditorWindow.InvalidateLinks(controller);
+            }
+        }
+
+        // 编辑期间可能暂时缺失或重复默认子项。浏览不能建立不完整的运行时索引。
+        internal static FsmStateNodeData DefaultChild(RuntimeFsmController owner, FsmStateNodeData parent,
+            out bool conflict)
+        {
+            conflict = false;
+            FsmStateNodeData result = null;
+            if (!owner || owner.states == null)
+            {
+                return null;
+            }
+            foreach (var node in owner.states)
+            {
+                if (node == null || !node.isDefaultState || node.isBuiltInState || node.Parent != parent.name)
+                {
+                    continue;
+                }
+                if (result != null)
+                {
+                    conflict = true;
+                    return null;
+                }
+                result = node;
+            }
+            return result;
+        }
+
+        // 显示条件和观察实时值时均不能在参数缺失或重名的情况下猜测绑定。
+        internal static FsmParameterData UniqueParameter(RuntimeFsmController owner, string name)
+        {
+            if (!owner || owner.parameters == null || string.IsNullOrWhiteSpace(name))
+            {
+                return null;
+            }
+            FsmParameterData match = null;
+            foreach (var parameter in owner.parameters)
+            {
+                if (parameter?.name != name)
+                {
+                    continue;
+                }
+                if (match != null || !Enum.IsDefined(typeof(ParameterType), parameter.parameterType))
+                {
+                    return null;
+                }
+                match = parameter;
+            }
+            return match;
         }
 
         internal static string GetStateLabel(FsmStateNodeData state)

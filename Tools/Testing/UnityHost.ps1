@@ -498,19 +498,84 @@ function Remove-YLUnityRunPlayers {
     }
 }
 
+# 只有显式标记的自足窗口测试可以脱离资源构建夹具。选集仍从完整发现结果产生。
+function Assert-YLWindowSelection([object[]] $Tests, [object[]] $Discovered) {
+    $eligible = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($row in $Discovered) {
+        if ($row.mode -ceq 'EditMode' -and $row.windowCase -eq $true) {
+            $null = $eligible.Add($row.assembly + '|' + $row.fullName)
+        }
+    }
+    foreach ($row in $Tests) {
+        if ($row.mode -cne 'EditMode' -or -not $eligible.Contains($row.assembly + '|' + $row.fullName)) {
+            throw 'Window requires self-contained EditMode tests with the YL.Window category.'
+        }
+    }
+}
+
+# UTF 的 XML 负责断言和总数。这里把每项清理记录、可选实拍与本进程关联。
+function Read-YLWindowEvidence([object] $Execution, [object] $Selection, [switch] $Capture) {
+    if ($Execution.process.isolatedDesktop -ne $true) { throw 'Window tests require an isolated Editor process.' }
+    $remaining = [Collections.Generic.HashSet[string]]::new([string[]]$Selection.tests.fullName, [StringComparer]::Ordinal)
+    $captures = [Collections.Generic.List[object]]::new()
+    $progress = Get-YLTestPath (Join-Path $Execution.output 'progress.jsonl')
+    foreach ($line in [IO.File]::ReadLines($progress)) {
+        $event = $line | ConvertFrom-Json -DateKind String
+        if ($event.phase -ceq 'WindowClean') {
+            if (-not $remaining.Remove($event.fullName)) { throw 'Unknown or repeated window test.' }
+        } elseif ($event.phase.StartsWith('Capture:', [StringComparison]::Ordinal)) {
+            $name = $event.phase.Substring(8)
+            if (-not $Capture -or $name -cnotmatch '^window-[0-9]{3,}-[A-Za-z0-9_-]+$' -or -not $remaining.Contains($event.fullName)) {
+                throw 'Unexpected window capture.'
+            }
+            $image = Get-YLTestPath (Join-Path $Execution.output "$name.png")
+            $layout = Get-YLTestPath (Join-Path $Execution.output "$name.json")
+            if (-not [IO.File]::Exists($layout) -or -not [IO.File]::Exists($image) -or -not ([IO.FileInfo]$image).Length) {
+                throw 'Missing window capture pair.'
+            }
+            $data = [IO.File]::ReadAllText($layout) | ConvertFrom-Json -DateKind String
+            if ($data.pid -ne $Execution.process.pid -or $data.unityVersion -cne $Execution.response.unityVersion -or
+                $data.width -lt 2 -or $data.height -lt 2 -or [string]::IsNullOrEmpty($data.windowType)) {
+                throw 'Mismatched window capture identity.'
+            }
+            # 解码器有时能容忍截断，另核对 PNG 结尾的 IEND 块。
+            $bytes = [IO.File]::ReadAllBytes($image)
+            if ($bytes.Length -lt 12 -or [Convert]::ToHexString($bytes, $bytes.Length - 12, 12) -cne '0000000049454E44AE426082') {
+                throw 'Invalid window PNG ending.'
+            }
+            $stream = [IO.MemoryStream]::new($bytes, $false)
+            $decoded = $null
+            try {
+                $decoded = [Drawing.Image]::FromStream($stream, $false, $true)
+                if ($decoded.RawFormat.Guid -ne [Drawing.Imaging.ImageFormat]::Png.Guid -or
+                    $decoded.Width -ne $data.width -or $decoded.Height -ne $data.height) { throw 'Invalid window PNG size or format.' }
+            } finally {
+                if ($decoded) { $decoded.Dispose() }
+                $stream.Dispose()
+            }
+            $captures.Add(@{ test = $event.fullName; image = $image; layout = $layout })
+        }
+    }
+    if ($remaining.Count) { throw 'Incomplete window test cleanup.' }
+    if ($Capture -and -not $captures.Count) { throw 'The selected tests produced no capture.' }
+    return @{ cases = $Selection.tests.Count; progress = $progress; captures = $captures.ToArray() }
+}
+
 function Invoke-YLUnitySuite {
     param(
         [string] $Repository, [object] $Definition, [object] $EditorProfile,
         [string] $Unity, [string] $WorkspaceRoot, [string] $Action, [string] $Suite, [string] $Module,
         [int] $TimeoutSeconds, [string] $Selection, [string] $DOTweenArchive, [bool] $KeepArtifacts, [Collections.IDictionary] $Summary,
-        [object] $SuiteClock = (New-YLTestClock), [switch] $InputSystemOnly, [bool] $KeepReport = $false
+        [object] $SuiteClock = (New-YLTestClock), [switch] $InputSystemOnly, [bool] $KeepReport = $false,
+        [string[]] $TestClass = @(), [string[]] $TestName = @(), [switch] $Window, [switch] $Capture
     )
+    $focused = [bool]($TestClass.Count -or $TestName.Count)
     Set-YLTestPhase $SuiteClock 'Inputs'
     $packed = Get-YLPackedCatalogProfile -Module $Module -EditorProfile $EditorProfile
-    $sources = Get-SelectedSources -Repository $Repository -Definition $Definition -Suite $Suite -EditorProfile $EditorProfile
+    $sources = Get-SelectedSources -Repository $Repository -Definition $Definition -Suite $Suite -EditorProfile $EditorProfile -Window:$Window
     $sessionScene = 'prepareSessionScene' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareSessionScene
     $disableDomainReload = $Suite -ceq 'Special' -and 'disableDomainReload' -cin $Definition.PSObject.Properties.Name -and $Definition.disableDomainReload
-    $desktop = $Suite -ceq 'Special' -and 'interactiveDesktop' -cin $Definition.PSObject.Properties.Name -and $Definition.interactiveDesktop
+    $desktop = $Window -or ($Suite -ceq 'Special' -and 'interactiveDesktop' -cin $Definition.PSObject.Properties.Name -and $Definition.interactiveDesktop)
     $nativeSdk = if ('nativeSdk' -cin $Definition.PSObject.Properties.Name) { $Definition.nativeSdk } else { '' }
     if ($nativeSdk -isnot [string] -or $nativeSdk -cnotin @('', 'DOTween', 'HybridCLR')) { throw 'Unsupported native SDK; only explicit DOTween and HybridCLR profiles are accepted.' }
     $dotween = $nativeSdk -ceq 'DOTween'
@@ -528,15 +593,13 @@ function Invoke-YLUnitySuite {
             ('com.kano.ylframework.hybridclr' -cnotin @($Definition.packageInputs))) { throw 'PrerequisiteNotMet: HybridCLR SDK requires its explicit Special Framework integration module and package.' }
         $hybridSdk = Get-YLIntegrationHybridSdk -Repository $Repository
     }
-    $profile = "Unity-$($EditorProfile.version)-UTF$($EditorProfile.testFramework)-UGUI$($EditorProfile.ugui)-$Suite-$($Definition.nativeLayout)-Graphics$($Definition.graphics)-IsolatedModes"
+    $profile = Get-YLTestProfile $Definition $Suite $Module $EditorProfile $Repository -InputSystemOnly:$InputSystemOnly
+    if ($Window) {
+        . (Join-Path $PSScriptRoot 'Common/WindowLayout.ps1')
+        $profile += '-Window'
+        if ($Capture) { $profile += '-Capture' }
+    }
     $addressablesVersion = if ($Definition.nativeLayout -ceq 'Framework') { Get-YLUnityAddressablesVersion $EditorProfile } else { $null }
-    if ($addressablesVersion) { $profile += '-AA' + $addressablesVersion }
-    if ($packed) { $profile += $packed.keySuffix }
-    if ($sessionScene) { $profile += '-SessionScenes' }
-    if ($InputSystemOnly) { $profile += '-InputSystemOnly' }
-    if ($desktop) { $profile += '-Desktop' }
-    if ($dotween) { $profile += '-ApprovedDOTween-InitializeOnce' }
-    if ($hybridClr) { $profile += '-ApprovedHybridCLR-Git' }
     $identity = Get-YLTestInputIdentity -Repository $Repository -Paths $sources.inputs -ConfigurationHash $sources.configurationHash -Toolchain $nativeTools -Profile $profile
     Set-YLTestPhase $SuiteClock 'StageHost'
     $workspace = Initialize-YLTestWorkspace -WorkspaceRoot $WorkspaceRoot -Repository $Repository
@@ -578,7 +641,9 @@ function Invoke-YLUnitySuite {
             }
         }
         Assert-YLUnityHostIdle $hostRecord
-        $run = New-YLTestDirectory -Workspace $workspace -Kind Result -Key "$Action-$Suite-$Module-$($EditorProfile.version)"
+        $resultKey = "$Action-$Suite-$Module-$($EditorProfile.version)"
+        if ($focused) { $resultKey += '-Focused' }
+        $run = New-YLTestDirectory -Workspace $workspace -Kind Result -Key $resultKey
         $runLease = Lock-YLTestDirectory -Workspace $workspace -Path $run.path
         $Summary['ownerId'] = $run.id
         $Summary['summary'] = Join-Path $run.path 'summary.json'
@@ -606,6 +671,10 @@ function Invoke-YLUnitySuite {
         $catalog = Read-YLPackageCatalog
         $files = [ordered]@{}
         foreach ($relative in $sources.hostInputs) {
+            if ($relative -ceq 'Tools/Testing/WindowCapture.cs') {
+                $files['Assets/Tests/YLFramework/Infrastructure/Editor/WindowCapture.cs'] = [IO.File]::ReadAllBytes((Join-Path $Repository $relative))
+                continue
+            }
             if ($Module -ceq 'AnalyzerSource') {
                 # Unity 会清理 Temp。只在独立作者宿主的 Tools 目录保存源码副本和构建回执。
                 if ($relative -ceq 'Temp/YLFramework.Analyzers/build-info.json') {
@@ -711,7 +780,7 @@ function Invoke-YLUnitySuite {
 
         function Confirm-NativeDiscovery([object] $DiscoveryResponse) {
             Set-YLTestPhase $SuiteClock 'VerifySelection'
-            $fresh = Get-SelectedSources -Repository $Repository -Definition $Definition -Suite $Suite -EditorProfile $EditorProfile
+            $fresh = Get-SelectedSources -Repository $Repository -Definition $Definition -Suite $Suite -EditorProfile $EditorProfile -Window:$Window
             $sourceRecheck = Get-YLTestInputIdentity -Repository $Repository -Paths $fresh.inputs -ConfigurationHash $fresh.configurationHash -Toolchain $nativeTools -Profile $profile
             if ($sourceRecheck.sha256 -cne $identity.sha256) { throw 'Source inputs drifted during Unity discovery.' }
             $artifacts = @((Join-Path $hostRecord.path 'Packages/manifest.json'), (Join-Path $hostRecord.path 'Packages/packages-lock.json')) + @($DiscoveryResponse.compiledInputs)
@@ -722,13 +791,11 @@ function Invoke-YLUnitySuite {
                 Assert-YLRequiredCategories $Definition $Suite $DiscoveryResponse.selectedCategories
             }
             $Summary['inputIdentity'] = $effective
+            $actualSelection = Select-YLTestFocus $actualSelection -TestClass $TestClass -TestName $TestName
+            if ($Window) { Assert-YLWindowSelection $actualSelection.tests $DiscoveryResponse.tests }
             if ($Selection) {
                 $saved = [IO.File]::ReadAllText((Get-YLTestPath $Selection)) | ConvertFrom-Json -DateKind String
-                Assert-YLTestSelection -Selection $saved -InputIdentity $effective
-                $savedKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-                foreach ($test in $saved.tests) { $null = $savedKeys.Add($test.mode + '|' + $test.assembly + '|' + $test.fullName) }
-                $currentKeys = [string[]]@($actualSelection.tests | ForEach-Object { $_.mode + '|' + $_.assembly + '|' + $_.fullName })
-                if (-not $savedKeys.SetEquals($currentKeys)) { throw 'Saved selection does not match current category discovery.' }
+                Assert-YLSavedSelection $saved $actualSelection
             }
             $Summary['selection'] = Join-Path $run.path 'selection.json'
             Write-YLTestJson -Path $Summary.selection -Value $actualSelection
@@ -764,7 +831,7 @@ function Invoke-YLUnitySuite {
             [scriptblock] $MayPublish) {
             $output = Join-Path $run.path $(if ($Mode) { "$Operation-$Mode" } else { $Operation })
             $null = [IO.Directory]::CreateDirectory($output)
-            $prepareContent = $Operation -ceq 'Run'
+            $prepareContent = $Operation -ceq 'Run' -and -not $Window
             $request = [ordered]@{
                 schemaVersion = 1; hostId = $hostRecord.id; workspaceId = $workspace.id; resultId = $run.id
                 expectedUnityVersion = $EditorProfile.version; inputHash = $identity.sha256
@@ -778,8 +845,11 @@ function Invoke-YLUnitySuite {
                 prepareAddressablesContent = ($prepareContent -and 'prepareAddressablesContent' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareAddressablesContent)
                 prepareAddressablesConsumerContent = ($prepareContent -and 'prepareAddressablesConsumerContent' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareAddressablesConsumerContent)
                 prepareCoreContent = ($prepareContent -and 'prepareCoreContent' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareCoreContent)
-                prepareLocalizationContent = ('prepareLocalizationContent' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareLocalizationContent)
+                prepareLocalizationContent = (-not $Window -and 'prepareLocalizationContent' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareLocalizationContent)
                 interactiveDesktop = $desktop
+                focused = $focused
+                windowRun = [bool]$Window
+                capture = [bool]$Capture
             }
             $requestPath = Join-Path $output 'request.json'
             # 运行中的 Editor 只读取发布完毕的首模式请求。
@@ -800,8 +870,11 @@ function Invoke-YLUnitySuite {
             $output = $request.output
             $onPoll = $null
             if ($FirstMode) {
-                $output = Join-Path $run.path "Run-$FirstMode"
-                $null = [IO.Directory]::CreateDirectory($output)
+                # 定向请求的实际首模式在发现之后才确定，合并日志随 Discover 保存。
+                if (-not $focused) {
+                    $output = Join-Path $run.path "Run-$FirstMode"
+                    $null = [IO.Directory]::CreateDirectory($output)
+                }
                 $handoff = @{ discovery = $request; mode = $FirstMode; next = $null; error = $null }
                 $onPoll = {
                     param([scriptblock] $MayPublish)
@@ -809,6 +882,8 @@ function Invoke-YLUnitySuite {
                     try {
                         $discovery = Read-NativeResponse $handoff.discovery
                         $handoff.selection = Confirm-NativeDiscovery $discovery
+                        # 定向筛选可能只剩 PlayMode。继续使用已发现测试的进程。
+                        $handoff.mode = @($handoff.selection.tests.mode | Sort-Object -Unique)[0]
                         $leaves = @($handoff.selection.tests | Where-Object mode -CEQ $handoff.mode)
                         if ($null -eq $MayPublish) { throw 'Missing first-mode publication guard.' }
                         $handoff.next = New-NativeRequest -Operation Run -Mode $handoff.mode -Tests $leaves -MayPublish $MayPublish
@@ -823,27 +898,35 @@ function Invoke-YLUnitySuite {
             try {
                 $arguments = @(if ($desktop) { '-ylTestInteractive' } else { '-batchmode' })
                 if (-not $Definition.graphics) { $arguments += '-nographics' }
+                # 状态机在选择变化和退出时写入固定偏好键，必须在首次加载程序集前隔离。
+                if ($Definition.packageInputs -contains 'com.kano.ylframework.state-machine') {
+                    $arguments += '-ylSessionPreferences'
+                }
                 if ($packed) {
                     if ($packed.define) { $null = Initialize-YLPackedBinarySettings -HostRecord $hostRecord }
                     $arguments += @('-buildTarget', 'Win64')
                 }
                 $arguments += @('-projectPath', $hostRecord.path, '-executeMethod', 'YLFramework.Testing.Editor.YLTestEntry.Execute',
                     '-ylTestRequest', $requestPath, '-logFile', $unityLog)
+                if ($Window) { $layout = Get-YLWindowLayoutSnapshot -Project $hostRecord.path -Version $EditorProfile.version }
                 try {
                     $fact = Invoke-TestingProcess -Exe $Unity -Arguments $arguments -CleanupOwnedUnityHub:$desktop -OnPoll $onPoll
                 } finally {
+                    if ($Window) { $Summary['windowLayout'] = Restore-YLWindowLayout -Snapshot $layout }
                     if ($FirstMode -and $handoff.error) { throw $handoff.error }
                 }
                 $verified = $null
                 if ($FirstMode) {
                     if (-not $handoff.next) { throw 'The native host exited before the first mode was approved.' }
                     $request = $handoff.next
+                    $output = $request.output
                     $verified = $handoff.selection
                 }
                 $response = Read-NativeResponse $request
                 return [pscustomobject]@{ response = $response; process = $fact; output = $output; log = $unityLog; selection = $verified }
             } finally {
                 if ($Operation -ceq 'Run' -or $FirstMode) {
+                    if ($FirstMode -and $handoff.next) { $output = $handoff.next.output }
                     Add-YLPlayerTimings $SuiteClock $output
                     $Summary['xml'] = @($Summary.xml + @(@('EditMode', 'PlayMode') | ForEach-Object { Join-Path $output "results-$_.xml" } | Where-Object { [IO.File]::Exists($_) }) | Select-Object -Unique)
                 }
@@ -883,12 +966,13 @@ function Invoke-YLUnitySuite {
         }
         # 交互桌面、外部 SDK 与样例导入保留各自的独立发现周期。
         $firstMode = ''
-        if ($Action -ceq 'Run' -and -not ($desktop -or $nativeSdk -or $hasSamples)) {
+        if ($Action -ceq 'Run' -and -not (($desktop -and -not $Window) -or $nativeSdk -or $hasSamples)) {
             $firstMode = @(Get-YLUnityExpectedModes $Definition $Suite | Sort-Object -Unique)[0]
         }
         $discovered = Invoke-NativeOperation -Operation Discover -FirstMode $firstMode
         $actualSelection = if ($firstMode) { $discovered.selection } else { Confirm-NativeDiscovery $discovered.response }
         $effective = $actualSelection.inputIdentity
+        if ($firstMode) { $firstMode = @($actualSelection.tests.mode | Sort-Object -Unique)[0] }
         if ($Action -ceq 'Run') {
             $modes = @(foreach ($mode in @($actualSelection.tests.mode | Sort-Object -Unique)) {
                 $execution = if ($mode -ceq $firstMode) {
@@ -899,7 +983,7 @@ function Invoke-YLUnitySuite {
                 }
                 Set-YLTestPhase $SuiteClock ('Verify' + $mode)
                 if ($execution.response.status -cne 'Passed') { throw 'Native execution was not an ordinary test pass.' }
-                $fresh = Get-SelectedSources -Repository $Repository -Definition $Definition -Suite $Suite -EditorProfile $EditorProfile
+                $fresh = Get-SelectedSources -Repository $Repository -Definition $Definition -Suite $Suite -EditorProfile $EditorProfile -Window:$Window
                 $currentTools = @($nativeTools) + @((Join-Path $hostRecord.path 'Packages/manifest.json'), (Join-Path $hostRecord.path 'Packages/packages-lock.json')) + @($execution.response.compiledInputs)
                 $current = Get-YLTestInputIdentity -Repository $Repository -Paths $fresh.inputs -ConfigurationHash $fresh.configurationHash -Toolchain $currentTools -Profile $profile
                 if ($current.sha256 -cne $effective.sha256) {
@@ -914,6 +998,9 @@ function Invoke-YLUnitySuite {
                 }
                 $result = Read-YLTestXml -Path (Join-Path $execution.output "results-$mode.xml") -Selection $actualSelection `
                     -InputIdentity $current -Mode $mode -ProcessResult $execution.process -AllowOwnedUnityHubCleanup:$desktop
+                if ($Window) {
+                    $Summary['windowEvidence'] = Read-YLWindowEvidence $execution $actualSelection -Capture:$Capture
+                }
                 if ($Module -ceq 'CoreUIPlayer') {
                     $observation = Read-YLPackageEvidenceJson (Join-Path $execution.output 'UIPlayer-process.json')
                     $player = Read-YLPackageEvidenceJson (Join-Path $execution.output 'UIPlayer-1.json')

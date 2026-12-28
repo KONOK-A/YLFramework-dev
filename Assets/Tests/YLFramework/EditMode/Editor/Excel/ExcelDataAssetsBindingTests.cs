@@ -1,10 +1,14 @@
 using System;
+using System.Collections;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.DataAssets;
 using YLFramework.Editor.DataAssets;
 using YLFramework.Integrations.Excel.Editor;
@@ -61,6 +65,109 @@ namespace YLFramework.Tests.Extensions.Data
                 AssetDatabase.DeleteAsset(_folder);
             }
         }
+        [UnityTest]
+        public IEnumerator WorkbookPreviewUsesTheOriginalAssetWhenTheFormChangesOrCloses()
+        {
+            var existing = Resources.FindObjectsOfTypeAll<ExcelPreviewWindow>();
+            var form = ScriptableObject.CreateInstance<DataAssetsWorkbookWindow>();
+            ExcelPreviewWindow preview = null;
+            try
+            {
+                form.SetRoot(null);
+                form.ShowUtility();
+                form.position = new Rect(65, 72, 360, 240);
+                var root = form.rootVisualElement;
+                yield return WaitFor(() => root.Q<Button>("workbook-preview")?.worldBound.height > 0);
+                Assert.That(root.Q<Button>("workbook-export").enabledInHierarchy, Is.False);
+                root.Q<ObjectField>("workbook-root").value = _root;
+                var path = root.Q<TextField>("workbook-path");
+                var hint = root.Q<Label>("workbook-path-issue");
+                var browse = root.Q<Button>("workbook-browse");
+                var menu = root.Q<Button>("workbook-menu");
+                Assert.That(path.worldBound.center.y, Is.EqualTo(browse.worldBound.center.y).Within(1f));
+                Assert.That(menu.worldBound.center.y, Is.EqualTo(browse.worldBound.center.y).Within(1f));
+                Assert.That(menu.worldBound.width, Is.GreaterThanOrEqualTo(24f));
+                var more = menu.Q(className: "yl-icon-ellipsis");
+                Assert.That(more.pickingMode, Is.EqualTo(PickingMode.Ignore));
+                Assert.That(more.worldBound.center.x, Is.EqualTo(menu.worldBound.center.x).Within(1));
+                Assert.That(more.worldBound.center.y, Is.EqualTo(menu.worldBound.center.y).Within(1));
+                Assert.That(root.Q<Button>("workbook-export").enabledInHierarchy, Is.True);
+                Assert.That(root.Q<Button>("workbook-preview").enabledInHierarchy, Is.False);
+                Assert.That(hint.ClassListContains("yl-warning"), Is.False, "未选择导入文件不应标成导出警告。");
+                Assert.That(hint.ClassListContains("yl-error"), Is.False);
+                path.value = Path.ChangeExtension(_workbook, ".csv");
+                Assert.That(hint.ClassListContains("yl-warning") || hint.ClassListContains("yl-error"), Is.True);
+                Assert.That(hint.text, Does.Contain(".xlsx"));
+                Assert.That(root.Q<Button>("workbook-export").enabledInHierarchy, Is.True);
+                Assert.That(root.Q<Button>("workbook-preview").enabledInHierarchy, Is.False);
+                path.value = _workbook;
+                Assert.That(path.tooltip, Is.EqualTo(_workbook));
+                Assert.That(root.Q<Label>("workbook-root-path").tooltip, Is.EqualTo(AssetDatabase.GetAssetPath(_root)));
+                Assert.That(root.Q("workbook-output").Q<Label>().text, Does.Contain("整个工作簿").And.Contain("工作表").And.Contain("格式"));
+                Submit(root, "workbook-preview");
+                preview = Resources.FindObjectsOfTypeAll<ExcelPreviewWindow>().Except(existing).Single();
+                var plan = preview.Plan;
+                Assert.That(plan.CanCommit, Is.True);
+                Assert.That(_root.configs, Is.Empty);
+                Assert.That(DataAssetsWorkbookMemory.TryGetPath(_root, out _), Is.False);
+
+                form.SetRoot(null);
+                Assert.That(path.value, Is.Empty);
+                form.Close();
+                preview.position = new Rect(65, 76, 440, 320);
+                var controls = preview.rootVisualElement;
+                yield return WaitFor(() => controls.Q<Button>("preview-switch")?.worldBound.height > 0);
+                Assert.That(controls.Q<Label>("preview-target").text, Is.EqualTo(AssetDatabase.GetAssetPath(_root)));
+                Assert.That(controls.Q<Label>("preview-source").text, Is.EqualTo(_workbook));
+                var search = controls.Q<ToolbarSearchField>("preview-search");
+                search.value = "unknown";
+                Assert.That(controls.Q<ListView>("preview-list").itemsSource, Is.Empty);
+                search.value = "Bound";
+                Assert.That(controls.Q<ListView>("preview-list").itemsSource.Count, Is.EqualTo(1));
+                Submit(controls, "preview-switch");
+                yield return WaitFor(() => controls.Q("preview-details").worldBound.width > 380);
+                Assert.That(controls.Q<Label>("preview-after").text, Does.Contain("bound data"));
+
+                // 经过确认的提交入口。原生确认框的取消和继续另由交互宿主实测。
+                typeof(ExcelPreviewWindow).GetMethod("ApplyPlan", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(preview, null);
+                Assert.That(plan.Result, Is.EqualTo(ExcelCommitResult.Applied));
+                Assert.That(_root.GetScriptableObjectData<ExcelBoundDataFixture>(1).power, Is.EqualTo(42));
+                Assert.That(DataAssetsWorkbookMemory.TryGetPath(_root, out var remembered), Is.True);
+                Assert.That(remembered, Is.EqualTo(Path.GetFullPath(_workbook)));
+            }
+            finally
+            {
+                if (preview)
+                {
+                    preview.Close();
+                }
+                if (form)
+                {
+                    form.Close();
+                }
+                DataAssetsWorkbookMemory.Forget(_root);
+            }
+
+            static IEnumerator WaitFor(Func<bool> ready)
+            {
+                for (int i = 0; i < 60 && !ready(); i++)
+                {
+                    yield return null;
+                }
+                Assert.That(ready(), Is.True);
+            }
+
+            static void Submit(VisualElement root, string name)
+            {
+                var button = root.Q<Button>(name);
+                Assert.That(button.enabledInHierarchy, Is.True);
+                using var submit = NavigationSubmitEvent.GetPooled();
+                submit.target = button;
+                button.SendEvent(submit);
+            }
+        }
+
         [Test]
         public void OneWorkbookEntryWithAndWithoutLocalization()
         {
@@ -234,6 +341,72 @@ namespace YLFramework.Tests.Extensions.Data
             Assert.That(File.ReadAllBytes(global::YLFramework.Testing.PackageTestPaths.Physical(_folder + "/Root.asset")), Is.EqualTo(before));
             Assert.That(Directory.Exists(global::YLFramework.Testing.PackageTestPaths.Physical(_entries)), Is.False);
         }
+        [Test]
+        public void WorkbookWindowCannotOverwriteAFileCreatedDuringExportOrRememberItsPath()
+        {
+            using var plan = DataAssetsExcelCommands.PreviewImport(_root, _workbook);
+            Assert.That(plan.Commit(true), Is.EqualTo(ExcelCommitResult.Applied));
+            var row = _root.GetScriptableObjectData<ExcelBoundDataFixture>(1);
+            string output = Path.ChangeExtension(_workbook, ".new.xlsx");
+            byte[] external = { 1, 2, 3 };
+            var form = ScriptableObject.CreateInstance<DataAssetsWorkbookWindow>();
+            try
+            {
+                form.SetRoot(_root);
+                Assert.That(File.Exists(output), Is.False);
+                row.ExportingFlavor = () => File.WriteAllBytes(output, external);
+                typeof(DataAssetsWorkbookWindow).GetMethod("ExportTo", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(form, new object[] { _root, output });
+
+                Assert.That(File.ReadAllBytes(output), Is.EqualTo(external));
+                Assert.That(Directory.GetFiles(Path.GetDirectoryName(output), ".*.tmp.xlsx"), Is.Empty);
+                Assert.That(DataAssetsWorkbookMemory.TryGetPath(_root, out _), Is.False);
+
+                // 不经窗口的直接导出仍按原契约替换整个工作簿。
+                DataAssetsExcelCommands.Export(_root, output);
+                using var echo = DataAssetsExcelCommands.PreviewImport(_root, output);
+                Assert.That(echo.CanCommit, Is.True, string.Join("\n", echo.Errors));
+                Assert.That(DataAssetsWorkbookMemory.TryGetPath(_root, out var remembered), Is.True);
+                Assert.That(remembered, Is.EqualTo(Path.GetFullPath(output)));
+            }
+            finally
+            {
+                row.ExportingFlavor = null;
+                Object.DestroyImmediate(form);
+                DataAssetsWorkbookMemory.Forget(_root);
+            }
+        }
+
+        [Test]
+        public void WorkbookCommandRequiresFreshConfirmationIfTheSelectedFileChanges()
+        {
+            var export = typeof(DataAssetsExcelCommands).GetMethod("ExportWorkbook",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            var captured = ExcelAuthoringTests.CaptureOutput(_workbook);
+            byte[] external = { 9, 8, 7 };
+            File.WriteAllBytes(_workbook, external);
+            try
+            {
+                var error = Assert.Throws<TargetInvocationException>(() =>
+                    export.Invoke(null, new[] { _root, captured }));
+                Assert.That(error.InnerException, Is.InstanceOf<InvalidOperationException>());
+                Assert.That(error.InnerException.Message, Is.EqualTo("changed during export"));
+                Assert.That(File.ReadAllBytes(_workbook), Is.EqualTo(external));
+                Assert.That(Directory.GetFiles(Path.GetDirectoryName(_workbook), ".*.tmp.xlsx"), Is.Empty);
+                Assert.That(DataAssetsWorkbookMemory.TryGetPath(_root, out _), Is.False);
+
+                export.Invoke(null, new[] { _root, ExcelAuthoringTests.CaptureOutput(_workbook) });
+                using var echo = DataAssetsExcelCommands.PreviewImport(_root, _workbook);
+                Assert.That(echo.CanCommit, Is.True, string.Join("\n", echo.Errors));
+                Assert.That(DataAssetsWorkbookMemory.TryGetPath(_root, out var remembered), Is.True);
+                Assert.That(remembered, Is.EqualTo(Path.GetFullPath(_workbook)));
+            }
+            finally
+            {
+                DataAssetsWorkbookMemory.Forget(_root);
+            }
+        }
+
         [Test]
         public void ExportRemembersWorkbookForRevealByAssetGuid()
         {

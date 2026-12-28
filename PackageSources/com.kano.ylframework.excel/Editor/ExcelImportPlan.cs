@@ -81,6 +81,12 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <summary>计划待处理、无已记录错误且有应用回调时为 true，不预先执行提交校验。</summary>
         public bool CanCommit => Result == ExcelCommitResult.Pending && _errors.Count == 0 && _apply != null;
 
+        // 适配器知道哪些快照字段是业务名称。提示仅供预览，不能参与提交或校验。
+        internal string PreviewNameField
+        {
+            get; set;
+        }
+
         internal void Error(string error) => _errors.Add(error);
 
         internal void ReportWorkbookReadError(string detail)

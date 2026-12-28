@@ -5,11 +5,11 @@
             <ui:VisualElement class="yl-topbar-actions">
                 <ui:VisualElement class="yl-topbar-menu yl-profile-slot">
                     <ui:Button name="workbench-active-profile" class="resource-state-chip yl-active-profile" />
-                    <ui:Label text="▾" class="yl-topbar-arrow" picking-mode="Ignore" />
+                    <ui:VisualElement class="yl-icon yl-icon-chevron-right yl-icon-down yl-topbar-arrow" picking-mode="Ignore" />
                 </ui:VisualElement>
                 <ui:Label name="workbench-context" class="yl-context yl-muted" />
                 <ui:VisualElement name="workbench-mode-slot" class="yl-topbar-menu yl-mode-slot">
-                    <ui:Label text="▾" class="yl-topbar-arrow" picking-mode="Ignore" />
+                    <ui:VisualElement class="yl-icon yl-icon-chevron-right yl-icon-down yl-topbar-arrow" picking-mode="Ignore" />
                 </ui:VisualElement>
                 <ui:Button name="workbench-validate" text="检查配置" class="yl-secondary" />
                 <ui:VisualElement class="yl-validate-slot">
@@ -27,10 +27,12 @@
         <ui:VisualElement name="workbench-page" class="yl-page" />
         <ui:VisualElement name="workbench-problems" class="yl-problems">
             <ui:VisualElement class="yl-validation-bar">
-                <ui:Image name="workbench-result-icon" class="yl-result-icon" picking-mode="Ignore" />
+                <ui:VisualElement name="workbench-result-icon" class="yl-icon yl-result-icon" picking-mode="Ignore" />
                 <ui:Label name="workbench-result-message" class="yl-result-message" />
                 <ui:Button name="workbench-result-recheck" text="重新检查" class="yl-secondary" />
-                <ui:Button name="workbench-result-close" text="×" tooltip="收起检查结果" class="yl-result-close" />
+                <ui:Button name="workbench-result-close" tooltip="收起检查结果" class="yl-result-close">
+                    <ui:VisualElement class="yl-icon yl-icon-x" picking-mode="Ignore" />
+                </ui:Button>
             </ui:VisualElement>
             <ui:ScrollView name="workbench-issue-list" class="yl-issue-list" />
         </ui:VisualElement>

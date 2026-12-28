@@ -9,6 +9,7 @@ using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Resource;
 using static YLFramework.Editor.Resource.ResourceWorkbenchAuthoringView;
 using static YLFramework.Editor.Resource.ResourceDeliveryChecks;
@@ -171,7 +172,7 @@ namespace YLFramework.Editor.Resource
         private sealed partial class DeliveryView : IDisposable
         {
 
-            private const string ShowCode = "查看代码 ▾";
+            private const string ShowCode = "查看代码";
             private static readonly CustomStyleProperty<Color> _selectionColor = new("--unity-selection-color");
             private readonly ResourceWorkbenchWindow _window;
             private readonly AddressableAssetSettings _settings;
@@ -262,7 +263,7 @@ namespace YLFramework.Editor.Resource
 
                 var full = Card(content, "workbench-delivery-full", "全量构建");
                 _fullHeading = BuildHeading(full, "workbench-full-build-heading");
-                AddSectionHelp(full, _fullHeading, "workbench-help-build",
+                YLEditorFeedback.AddSectionHelp(full, _fullHeading, "workbench-help-build",
                     "每次使用新的 .bin 路径。覆盖旧归档会丢失为已发 Player 制作更新的基线。");
                 var fullRow = Styled(new VisualElement(), "yl-form-row", "yl-archive-row");
                 full.Add(fullRow);
@@ -278,7 +279,7 @@ namespace YLFramework.Editor.Resource
 
                 var update = Card(content, "workbench-delivery-update", "内容更新");
                 _updateHeading = BuildHeading(update, "workbench-update-build-heading");
-                AddSectionHelp(update, _updateHeading, "workbench-help-update",
+                YLEditorFeedback.AddSectionHelp(update, _updateHeading, "workbench-help-update",
                     "开启并保存远端 Catalog，选择目标 Player 的可信历史归档。" +
                     "请核对 Unity、Addressables、平台、Profile 和 Catalog 地址。");
                 var updateRow = Styled(new VisualElement(), "yl-form-row", "yl-archive-row");
@@ -305,13 +306,16 @@ namespace YLFramework.Editor.Resource
                 update.Add(_updateNoticeSlot);
 
                 _report = new VisualElement { name = "workbench-delivery-receipt" };
+                _report.AddToClassList(YLEditorFeedback.Scope);
                 page.Add(_report);
                 RefreshReceipt(_session);
 
                 var constantsCard = Styled(new VisualElement { name = "workbench-delivery-constants" }, "yl-card", "yl-settings-card");
                 var constants = new VisualElement { name = "workbench-reference-settings" };
-                var constantsToggle = AddAction(constantsCard, "workbench-reference-section-toggle", "", null, "yl-delivery-disclosure");
-                AddSectionHelp(constantsCard, constantsToggle, "workbench-help-code",
+                var constantsToggle = AddAction(constantsCard, "workbench-reference-section-toggle",
+                    "C# 常量生成", null, "yl-delivery-disclosure");
+                var arrow = YLEditorIcon.Leading(constantsToggle, "chevron-right");
+                YLEditorFeedback.AddSectionHelp(constantsCard, constantsToggle, "workbench-help-code",
                     "从 Catalog 的条目地址和标签生成 ResourceNames 类，归入同目录的独立程序集 YLFramework.Generated.ResourceNames（.asmdef）。" +
                     "请在 Assets 下使用独立输出目录。未知或手写文件可能属于项目，工作台会保留这些文件及其程序集归属。" +
                     "预览只读取数据。审阅后的代码或输出若有变化，请核对更新后的预览再写入。");
@@ -323,7 +327,7 @@ namespace YLFramework.Editor.Resource
                 void SetConstantsOpen(bool isOpen)
                 {
                     _session.IsConstantsSectionOpen = isOpen;
-                    constantsToggle.text = isOpen ? "▾ C# 常量生成" : "▸ C# 常量生成";
+                    arrow.EnableInClassList("yl-icon-down", isOpen);
                     constants.style.display = isOpen ? DisplayStyle.Flex : DisplayStyle.None;
                 }
 
@@ -351,6 +355,7 @@ namespace YLFramework.Editor.Resource
                 codeReview.Add(_codeSummary);
                 _toggleCode = AddAction(codeReview, "workbench-reference-toggle-code", ShowCode,
                     () => SetCodeExpanded(!_isCodeExpanded), "yl-delivery-code-toggle");
+                YLEditorIcon.Dropdown(_toggleCode);
                 _copyCode = AddCopyAction(codeReview, "workbench-reference-copy", "复制代码", "已复制代码到剪贴板",
                     () => EditorGUIUtility.systemCopyBuffer = _codeText);
                 var codeActions = Styled(new VisualElement(), "yl-delivery-code-actions");
@@ -461,7 +466,7 @@ namespace YLFramework.Editor.Resource
                     var notice = Styled(Wrapped(session.ReportNotice ?? "暂无构建报告"), "yl-muted");
                     notice.name = "workbench-analysis-notice";
                     card.Insert(card.IndexOf(actions), notice);
-                    AddSectionHelp(card, card.Q<Label>(className: "yl-card-title"), "workbench-help-analysis",
+                    YLEditorFeedback.AddSectionHelp(card, card.Q<Label>(className: "yl-card-title"), "workbench-help-analysis",
                         "在 Preferences → Addressables 勾选 Debug Build Layout，构建后从回执点「查看构建分析」。" +
                         "从文件打开的报告仅供查看。");
                 }
@@ -666,7 +671,7 @@ namespace YLFramework.Editor.Resource
             var button = AddButton(actions, caption, () =>
             {
                 copy();
-                ResourceWorkbenchInteraction.ShowToast(actions, confirmation);
+                YLEditorFeedback.ShowToast(actions, confirmation);
             }, "yl-secondary");
             button.AddToClassList("yl-tool-action");
             button.name = name;

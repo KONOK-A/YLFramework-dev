@@ -5,6 +5,7 @@ using UnityEditor;
 using UnityEditor.Experimental.GraphView;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.StateMachine;
 
 namespace YLFramework.Editor.StateMachine
@@ -32,8 +33,16 @@ namespace YLFramework.Editor.StateMachine
         private RuntimeFsmController _controller = null;
         private string _layerParent;
         private bool _hasChangedViewTransform;
-        private IVisualElementScheduledItem _refreshPointer;
+        private bool _frameWhenReady;
+        private bool _fitOnResize;
+        private bool _compactNodes;
+        private bool _pendingLayout;
+        private Vector2 _beforeResize;
+        private readonly Dictionary<FsmNodeView, (Rect Data, Vector2 Position)> _dragOrigins = new();
         private FsmNodeView _transitionClickTarget;
+        private FsmTransitionData _pressedEdge;
+        private FsmStateNodeData _returnNode;
+        private FsmNodeView _runningNode;
         private Vector2 _transitionClickPosition;
         private Rect _transitionClickNodeRect;
 
@@ -53,11 +62,11 @@ namespace YLFramework.Editor.StateMachine
             // GraphView 在整个面板上监听取景快捷键，此画布只在自己持有焦点时处理。
             isReframable = false;
 
-            styleSheets.Add(AssetDatabase.LoadAssetAtPath<StyleSheet>(global::YLFramework.Editor.Common.FrameworkPackagePaths.AssetPath(
+            styleSheets.Add(AssetDatabase.LoadAssetAtPath<StyleSheet>(FrameworkPackagePaths.AssetPath(
                 typeof(FsmStateGraphView).Assembly, "Editor/Systems/StateMachine/Styles/FSMGraph.uss")));
+            RegisterCallback<AttachToPanelEvent>(UseHostTheme);
             var background = new GridBackground();
             background.AddToClassList("yl-fsm-grid");
-            background.AddToClassList(EditorGUIUtility.isProSkin ? "dark" : "light");
             background.StretchToParentSize();
             Insert(0, background);
 
@@ -65,23 +74,49 @@ namespace YLFramework.Editor.StateMachine
             Transition.pickingMode = PickingMode.Ignore;
             Transition.StretchToParentSize();
             Insert(1, Transition);
+            Add(Transition.Ports);
 
             deleteSelection = (operationName, askUser) => DeleteSelectedElements();
             RegisterCallback<KeyDownEvent>(KeyDownControl, TrickleDown.TrickleDown);
             RegisterCallback<MouseDownEvent>(MouseDownControl, TrickleDown.TrickleDown);
             RegisterCallback<MouseMoveEvent>(MouseMoveControl, TrickleDown.TrickleDown);
             RegisterCallback<MouseUpEvent>(MouseUpControl, TrickleDown.TrickleDown);
-            RegisterCallback<MouseCaptureOutEvent>(_ => _transitionClickTarget = null);
-            RegisterCallback<WheelEvent>(_ => _transitionClickTarget = null, TrickleDown.TrickleDown);
+            RegisterCallback<MouseCaptureOutEvent>(_ =>
+            {
+                _dragOrigins.Clear();
+                CancelClick();
+                if (_pendingLayout)
+                {
+                    UpdateCardSizes();
+                }
+            });
+            RegisterCallback<WheelEvent>(_ => CancelClick(), TrickleDown.TrickleDown);
             RegisterCallback<MouseEnterEvent>(evt => UpdateHoverState(evt.mousePosition));
             RegisterCallback<MouseLeaveEvent>(_ =>
             {
-                _transitionClickTarget = null;
+                CancelClick();
                 ClearPointerFeedback();
             });
-            RegisterCallback<GeometryChangedEvent>(_ => ClearPointerFeedback());
+            RegisterCallback<GeometryChangedEvent>(evt =>
+            {
+                ClearPointerFeedback();
+                if (_frameWhenReady)
+                {
+                    // 初次布局时宿主可能刚切入宽版，等侧栏占位生效后再取景。
+                    schedule.Execute(TryFrameInitialView);
+                }
+                else if (IsCanvasInteractive && _beforeResize == Vector2.zero &&
+                    evt.oldRect.width > 0 && evt.oldRect.height > 0 && evt.oldRect.size != evt.newRect.size)
+                {
+                    // 跨宽窄断点时会先按旧侧栏占位布局，等最终宽度确定后只校正一次。
+                    _beforeResize = evt.oldRect.size;
+                    schedule.Execute(PreserveViewOnResize);
+                }
+            });
+            RegisterCallback<TooltipEvent>(evt => Transition.DescribeEdge(evt), TrickleDown.TrickleDown);
             RegisterCallback<DetachFromPanelEvent>(_ =>
             {
+                _dragOrigins.Clear();
                 StopMakeTransition(null);
                 ClearPointerFeedback();
             });
@@ -99,6 +134,19 @@ namespace YLFramework.Editor.StateMachine
             RefreshView();
         }
 
+        private void UseHostTheme(AttachToPanelEvent evt)
+        {
+            // 窗口内的图继承外层主题，独立嵌入时只为画布本身加载样式。
+            for (var ancestor = parent; ancestor != null; ancestor = ancestor.parent)
+            {
+                if (ancestor.ClassListContains("yl-shell"))
+                {
+                    return;
+                }
+            }
+            YLEditorTheme.Apply(this);
+        }
+
         /// <summary>切换配置时恢复其视口平移及缩放，随后重建当前父层节点。</summary>
         private void RefreshView()
         {
@@ -112,6 +160,8 @@ namespace YLFramework.Editor.StateMachine
         internal void RestoreViewportFromCurrentConfiguration()
         {
             _hasChangedViewTransform = false;
+            _frameWhenReady = false;
+            _fitOnResize = false;
             ClearPointerFeedback();
             RuntimeFsmController controller = Context.Instance.RuntimeFsmController;
             if (!controller)
@@ -126,15 +176,90 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            // 节点布局完成后才能按实际范围取景。切图或主动调整视口时放弃旧请求。
-            schedule.Execute(() =>
+            // 隐藏的画布可能尚无尺寸。用户先调整过视口就不再执行这次取景。
+            _frameWhenReady = true;
+            schedule.Execute(TryFrameInitialView);
+        }
+
+        // 缩窗时保留画布中心。若原本能看见选中卡片，按两侧剩余空间的比例定位它，
+        // 这样缩到窄窗仍能操作，展开后也能回到原位置，不重设用户缩放或改写节点坐标。
+        private void PreserveViewOnResize()
+        {
+            var before = _beforeResize;
+            _beforeResize = Vector2.zero;
+            var after = contentRect.size;
+            if (!IsCanvasInteractive || before == after || after.x <= 0 || after.y <= 0 || StateNodes.Count == 0)
             {
-                if (controller && _controller == controller && !_hasChangedViewTransform &&
-                    !view.HasViewport && StateNodes.Count > 0)
+                return;
+            }
+
+            if (_fitOnResize)
+            {
+                FitLayer();
+                return;
+            }
+
+            float zoom = scale;
+            var offset = (Vector2)contentViewContainer.resolvedStyle.translate;
+            var pivot = Vector2.one * .5f;
+            if (selection.Count == 1 && selection[0] is FsmNodeView node)
+            {
+                var card = node.DisplayRect;
+                Vector2 start = offset + card.position * zoom;
+                Vector2 space = before - card.size * zoom;
+                if (space.x > 0 && start.x >= 0 && start.x <= space.x)
                 {
-                    FrameAll();
+                    pivot.x = start.x / space.x;
                 }
-            });
+                if (space.y > 0 && start.y >= 0 && start.y <= space.y)
+                {
+                    pivot.y = start.y / space.y;
+                }
+            }
+
+            UpdateViewTransform(offset + Vector2.Scale(after - before, pivot), new Vector3(zoom, zoom, 1));
+        }
+
+        private void TryFrameInitialView()
+        {
+            if (_frameWhenReady && _controller && _controller == Context.Instance.RuntimeFsmController)
+            {
+                FitLayer();
+            }
+        }
+
+        internal EventPropagation FitLayer()
+        {
+            const float Margin = 28f;
+            var viewport = contentRect;
+            if (!IsCanvasInteractive || !(viewport.width > Margin * 2) || !(viewport.height > Margin * 2))
+            {
+                return EventPropagation.Continue;
+            }
+            _frameWhenReady = false;
+            if (StateNodes.Count == 0)
+            {
+                return EventPropagation.Continue;
+            }
+
+            // 布局前也能用本层的实际卡片外形取景，不读取旧资产中的宽高。
+            var min = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
+            var max = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
+            foreach (var node in StateNodes.Values)
+            {
+                var rect = node.DisplayRect;
+                min = Vector2.Min(min, rect.min);
+                max = Vector2.Max(max, rect.max);
+            }
+            var available = viewport.size - Vector2.one * (Margin * 2);
+            // 小图自动取景保留正常字号。手动缩放仍可放大到三倍。
+            float Fit(Vector2 size) => Mathf.Clamp(Mathf.Min(available.x / size.x, available.y / size.y), .1f, 1.2f);
+
+            Transition.IncludeOuterEdges(Fit(max - min), ref min, ref max);
+            float zoom = Fit(max - min);
+            UpdateViewTransform(viewport.center - (max + min) * (.5f * zoom), new Vector3(zoom, zoom, 1));
+            _fitOnResize = true;
+            return EventPropagation.Stop;
         }
 
         /// <summary>视口变化只保存在窗口会话，不修改图资产。</summary>
@@ -164,22 +289,28 @@ namespace YLFramework.Editor.StateMachine
 
         private void OnViewTransformChanged(GraphView _)
         {
+            _fitOnResize = false;
             if (Window == null || Window.IsCanvasVisible)
             {
+                _frameWhenReady = false;
                 _hasChangedViewTransform = _controller;
             }
 
-            // Unity 6 的 USS 变换在布局更新后生效，使用当时的节点位置重新命中。
-            if (_refreshPointer == null)
+            // GraphView 已写入内联变换，布局前的 resolvedStyle 仍可能是上一档缩放。
+            // 阈值留回差，平移和同一级别缩放都不遍历节点。
+            var zoom = contentViewContainer.style.scale.value;
+            bool compact = zoom.value.x < (_compactNodes ? .50f : .45f);
+            if (_compactNodes != compact)
             {
-                _refreshPointer = schedule.Execute(RefreshPointerAfterTransform);
+                _compactNodes = compact;
+                this.Q<GridBackground>().EnableInClassList("yl-fsm-overview", compact);
+                foreach (var node in StateNodes.Values)
+                {
+                    node.SetCompact(compact);
+                }
             }
-        }
 
-        private void RefreshPointerAfterTransform()
-        {
-            _refreshPointer = null;
-            Transition.RefreshPointer();
+            Transition.RefreshPointerAfterLayout();
         }
 
         /// <summary>由宿主窗口转发编辑器更新，响应当前配置变化并保存视口状态。</summary>
@@ -198,8 +329,34 @@ namespace YLFramework.Editor.StateMachine
             {
                 Transition.OnTransitionSelection(null);
             }
+            if (Transition.Hovered != null && !IsTransitionVisible(Transition.Hovered))
+            {
+                ClearPointerFeedback();
+            }
 
             SaveScaleAndPosition();
+            RefreshRunningNode();
+        }
+
+        // 只查一次当前层，运行状态变化时才更新旧、新两个节点。
+        private void RefreshRunningNode()
+        {
+            FsmNodeView current = null;
+            if (Application.isPlaying && _controller)
+            {
+                var host = Context.Instance.FsmController;
+                if (host && host.isActiveAndEnabled && host.RuntimeFsmController != null)
+                {
+                    int index = host.RuntimeFsmController.IndexOf(_controller);
+                    current = GetNode(host.GetCurrentStateInfo(index, _layerParent)?.Data.name);
+                }
+            }
+            if (current != _runningNode)
+            {
+                _runningNode?.SetRunning(false);
+                _runningNode = current;
+                current?.SetRunning(true);
+            }
         }
 
         /// <summary>移除旧视图后按当前浏览父层重建节点，并消费偏好设置中的一次性选择恢复标记。</summary>
@@ -225,6 +382,7 @@ namespace YLFramework.Editor.StateMachine
             }
 
             StateNodes.Clear();
+            _runningNode = null;
 
             var states = Context.Instance.GetCurrentShowStateNodeData();
 
@@ -252,7 +410,8 @@ namespace YLFramework.Editor.StateMachine
             {
                 Transition.OnTransitionSelection(null);
             }
-            Transition.MarkDirtyRepaint();
+            RefreshRunningNode();
+            UpdateCardSizes();
         }
 
         /// <summary>撤销或重做后同步本层的节点与过渡选择，并维持仍有效的画布焦点。</summary>
@@ -332,19 +491,133 @@ namespace YLFramework.Editor.StateMachine
                 Focus();
             }
 
+            RefreshRunningNode();
+            UpdateCardSizes();
+        }
+
+        // SelectionDragger 的 Esc 只还原视图左上角。拖回起点时也要保留旧图的非网格位置和原尺寸。
+        internal Rect ResolveMove(FsmNodeView node, Rect requested)
+        {
+            if (panel?.GetCapturingElement(PointerId.mousePointerId) == this)
+            {
+                if (!_dragOrigins.TryGetValue(node, out var origin))
+                {
+                    // 非整数 DPI 下，GraphView 回传的布局位置已对齐像素，可能不同于资产坐标。
+                    origin = (node.Data.rect, node.GetPosition().position);
+                    _dragOrigins.Add(node, origin);
+                }
+                if (requested.position == origin.Position)
+                {
+                    return origin.Data;
+                }
+            }
+            return FsmNodeView.SnapToGrid(requested);
+        }
+
+        // 移动时保持手下的节点尺寸稳定，释放捕获后再统一检查同层卡片。
+        internal void OnNodeMoved()
+        {
+            _fitOnResize = false;
+            _pendingLayout = true;
+            if (panel?.GetCapturingElement(PointerId.mousePointerId) == null)
+            {
+                UpdateCardSizes();
+            }
+        }
+
+        private void UpdateCardSizes()
+        {
+            _pendingLayout = false;
+            foreach (var node in StateNodes.Values)
+            {
+                var bounds = node.FullRect;
+                bool crowded = false;
+                if (!node.Data.isBuiltInState)
+                {
+                    foreach (var other in StateNodes.Values)
+                    {
+                        if (node != other && bounds.Overlaps(other.FullRect))
+                        {
+                            crowded = true;
+                            break;
+                        }
+                    }
+                }
+                node.SetCrowded(crowded);
+            }
             Transition.MarkDirtyRepaint();
         }
 
         private FsmNodeView AddNode(FsmStateNodeData data)
         {
             var node = new FsmNodeView(data, this);
-            node.RefreshFromData(data);
+            node.PlaceFromData();
             AddElement(node);
+            node.SetCompact(_compactNodes);
             StateNodes.Add(data.name, node);
             return node;
         }
 
-        private bool IsTransitionVisible(FsmTransitionData edge)
+        internal void EnterLayer(FsmNodeView parent, FsmStateNodeData child = null)
+        {
+            if (IsMakingTransition || !IsCurrentNode(parent) || !parent.Data.isSubStateMachine ||
+                (child != null && (child.Parent != parent.Data.name || !_controller.states.Contains(child))))
+            {
+                return;
+            }
+
+            Context.Instance.AddLayer(parent.Data.name);
+            RefreshNodes();
+            if (child != null && GetNode(child.name) is { } target && target.Data == child)
+            {
+                SelectAndReveal(target);
+            }
+        }
+
+        internal void ReturnToLayer(int depth)
+        {
+            var context = Context.Instance;
+            var layers = context.Layers;
+            if (depth < 0 || depth >= layers.Count)
+            {
+                return;
+            }
+            string parentName = layers[depth];
+            context.RemoveLayer(depth, layers.Count - depth);
+            RefreshNodes();
+            if (GetNode(parentName) is { } parent)
+            {
+                RevealAfterLayout(parent, requireSelected: false);
+            }
+        }
+
+        internal void SelectAndReveal(FsmNodeView node)
+        {
+            ClearSelection();
+            AddToSelection(node);
+            RevealAfterLayout(node, requireSelected: true);
+        }
+
+        private void RevealAfterLayout(FsmNodeView node, bool requireSelected)
+        {
+            schedule.Execute(() =>
+            {
+                if (!IsCanvasInteractive || node.panel == null || !_controller || !IsCurrentNode(node) ||
+                    (requireSelected && !node.selected))
+                {
+                    return;
+                }
+                // 刚进层时节点可能还没有布局。按卡片逻辑中心定位，保留用户缩放。
+                float zoom = scale;
+                var center = node.DisplayRect.center * zoom;
+                if (!contentRect.Contains(center + (Vector2)contentViewContainer.resolvedStyle.translate))
+                {
+                    UpdateViewTransform(contentRect.center - center, new Vector3(zoom, zoom, 1));
+                }
+            });
+        }
+
+        internal bool IsTransitionVisible(FsmTransitionData edge)
         {
             return _controller && _controller.transitions.Contains(edge) &&
                 GetNode(edge.fromStateName) != null && GetNode(edge.toStateName) != null &&
@@ -381,6 +654,7 @@ namespace YLFramework.Editor.StateMachine
 
             StateNodes.Add(newName, StateNodes[oldName]);
             StateNodes.Remove(oldName);
+            StateNodes[newName].RefreshLabel();
         }
 
 
@@ -421,7 +695,7 @@ namespace YLFramework.Editor.StateMachine
             bool hasModifier = HasInteractionModifier(evt.modifiers);
             if (hasModifier)
             {
-                _transitionClickTarget = null;
+                CancelClick();
             }
 
             if (!HasCanvasFocus() || hasModifier || evt.target is TextElement || evt.target is TextField ||
@@ -442,7 +716,11 @@ namespace YLFramework.Editor.StateMachine
                     return;
                 }
 
-                if (evt.keyCode == KeyCode.Delete)
+                if (evt.keyCode == KeyCode.Escape && Transition.Selection != null)
+                {
+                    ReturnFromTransition();
+                }
+                else if (evt.keyCode == KeyCode.Delete)
                 {
                     DeleteSelectedElements();
                 }
@@ -450,7 +728,7 @@ namespace YLFramework.Editor.StateMachine
                 {
                     EventPropagation propagation = evt.character switch
                     {
-                        'a' => FrameAll(),
+                        'a' => FitLayer(),
                         'o' => FrameOrigin(),
                         '[' when StateNodes.Count > 0 => FramePrev(),
                         ']' when StateNodes.Count > 0 => FrameNext(),
@@ -512,10 +790,51 @@ namespace YLFramework.Editor.StateMachine
             RefreshNodes();
         }
 
+        internal void SelectTransition(FsmTransitionData edge)
+        {
+            if (edge == null || !IsTransitionVisible(edge))
+            {
+                return;
+            }
+
+            if (selection.Count > 0)
+            {
+                _returnNode = selection.Count == 1 && selection[0] is FsmNodeView node ? node.Data : null;
+            }
+            else if (Transition.Selection == null)
+            {
+                _returnNode = null;
+            }
+
+            ClearSelection();
+            Transition.OnTransitionSelection(edge);
+            if (IsCanvasInteractive)
+            {
+                Focus();
+            }
+        }
+
+        internal void ReturnFromTransition()
+        {
+            var previous = _returnNode;
+            _returnNode = null;
+            Transition.OnTransitionSelection(null);
+            if (previous != null && GetNode(previous.name) is { } node && node.Data == previous)
+            {
+                AddToSelection(node);
+            }
+        }
+
+        private void CancelClick()
+        {
+            _pressedEdge = null;
+            _transitionClickTarget = null;
+        }
+
         /// <summary>从按下位置重新命中过渡，保留节点本身的选择和连接操作。</summary>
         private void MouseDownControl(MouseDownEvent evt)
         {
-            _transitionClickTarget = null;
+            CancelClick();
             if (evt.button != 0 || evt.altKey)
             {
                 return;
@@ -536,24 +855,29 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            // 悬停状态由这次按下事件重新计算，即使此前没有收到鼠标移动事件。
-            FsmTransitionData edge = Transition.CloseTransition;
-            if (edge != null)
+            if (!IsMakingTransition && Transition.Hovered is { } edge && !HasInteractionModifier(evt.modifiers))
             {
-                ClearSelection();
+                // 先保留原选区。只有同一条边上的单击释放才交给选择入口。
+                _pressedEdge = edge;
+                _transitionClickPosition = evt.mousePosition;
+                evt.StopImmediatePropagation();
+                return;
             }
-            Transition.OnTransitionSelection(edge);
-            StopMakeTransition(null);
+            if (!HasInteractionModifier(evt.modifiers))
+            {
+                Transition.OnTransitionSelection(null);
+                StopMakeTransition(null);
+            }
         }
 
         private void MouseMoveControl(MouseMoveEvent evt)
         {
-            if (_transitionClickTarget != null)
+            if (_transitionClickTarget != null || _pressedEdge != null)
             {
                 if (evt.pressedButtons != 1 || HasInteractionModifier(evt.modifiers) ||
                     ExceedsTransitionClickTolerance(evt.mousePosition))
                 {
-                    _transitionClickTarget = null;
+                    CancelClick();
                 }
                 else
                 {
@@ -568,7 +892,19 @@ namespace YLFramework.Editor.StateMachine
         private void MouseUpControl(MouseUpEvent evt)
         {
             var target = _transitionClickTarget;
-            _transitionClickTarget = null;
+            var edge = _pressedEdge;
+            CancelClick();
+            if (edge != null)
+            {
+                if (evt.button == 0 && evt.pressedButtons == 0 && !HasInteractionModifier(evt.modifiers) &&
+                    !ExceedsTransitionClickTolerance(evt.mousePosition) &&
+                    Transition.HitVisibleTransition(evt.mousePosition) == edge)
+                {
+                    SelectTransition(edge);
+                }
+                evt.StopImmediatePropagation();
+                return;
+            }
             if (target != null && IsMakingTransition && evt.button == 0 && evt.pressedButtons == 0 &&
                 !HasInteractionModifier(evt.modifiers) && !ExceedsTransitionClickTolerance(evt.mousePosition) &&
                 target.Data.rect == _transitionClickNodeRect && IsTransitionTargetAtRelease(target, evt.mousePosition))
@@ -725,11 +1061,12 @@ namespace YLFramework.Editor.StateMachine
             RefreshNodes();
         }
 
-        private static Rect FindFreeNodeRect(Rect center, List<FsmStateNodeData> states)
+        internal static Rect FindFreeNodeRect(Rect center, List<FsmStateNodeData> states)
         {
-            // 使用配置坐标和视图的固定尺寸，刚创建或尚未布局的节点也参与避让。
+            // 新建时保留原逻辑间隔，纵向也要为两张完整卡片留出空间。
+            var clearance = Vector2.Max(center.size, FsmNodeView.NestedSize);
             var occupied = states.Where(state => state != null)
-                .Select(state => new Rect(state.rect.position, center.size)).ToArray();
+                .Select(state => FsmNodeView.VisualRect(state.rect, clearance)).ToArray();
 
             for (int radius = 0; ; radius++)
             {
@@ -741,7 +1078,8 @@ namespace YLFramework.Editor.StateMachine
                     {
                         var offset = new Vector2(column, row) * FsmNodeView.GridSize;
                         var candidate = new Rect(center.position + offset, center.size);
-                        if (!occupied.Any(candidate.Overlaps))
+                        var bounds = FsmNodeView.VisualRect(candidate, clearance);
+                        if (!occupied.Any(bounds.Overlaps))
                         {
                             return candidate;
                         }
@@ -779,7 +1117,7 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            _transitionClickTarget = null;
+            CancelClick();
             IsMakingTransition = true;
             MakeTransitionFrom = node;
             if (IsCanvasInteractive && !HasCanvasFocus())
@@ -794,7 +1132,7 @@ namespace YLFramework.Editor.StateMachine
         /// <param name="node">当前层的普通目标或容器。传入 null 取消预览，传入来源本身时继续预览。</param>
         public void StopMakeTransition(FsmNodeView node)
         {
-            _transitionClickTarget = null;
+            CancelClick();
             if (node != null && node == MakeTransitionFrom)
             {
                 return;
@@ -811,12 +1149,18 @@ namespace YLFramework.Editor.StateMachine
             }
 
             RuntimeFsmController controller = Context.Instance.RuntimeFsmController;
-            if (!CanMakeTransition(controller) || !IsCurrentNode(from) || !IsCurrentNode(node))
+            if (!HasCurrentEndpoints(controller, from, node))
             {
                 return;
             }
 
             FsmTransitionFactory.CreateTransition(controller, from.Data.name, node.Data.name);
+        }
+
+        internal bool HasCurrentEndpoints(RuntimeFsmController controller, FsmNodeView from, FsmNodeView to)
+        {
+            return CanMakeTransition(controller) && IsCurrentNode(from) && IsCurrentNode(to) &&
+                !from.Data.IsEntryState && !from.Data.IsUpState && from.Data.CompareParent(to.Data);
         }
 
         private bool CanMakeTransition(RuntimeFsmController controller)
@@ -827,7 +1171,7 @@ namespace YLFramework.Editor.StateMachine
 
         private bool IsCurrentNode(FsmNodeView node)
         {
-            return node != null && GetNode(node.Data.name) == node && _controller.states.Contains(node.Data) &&
+            return node != null && GetNode(node.Data.name) == node && _controller.states?.Contains(node.Data) == true &&
                 node.Data.Parent == _layerParent;
         }
 
@@ -849,8 +1193,7 @@ namespace YLFramework.Editor.StateMachine
 
         internal void ClearPointerFeedback()
         {
-            _refreshPointer?.Pause();
-            _refreshPointer = null;
+            CancelClick();
             HoverNode = null;
             Transition.ClearPointer();
         }
@@ -866,13 +1209,7 @@ namespace YLFramework.Editor.StateMachine
                 return false;
             }
 
-            bool shouldSelect = EditorPrefs.GetBool(key, false);
-            if (shouldSelect)
-            {
-                EditorPrefs.DeleteKey(key);
-            }
-
-            return shouldSelect;
+            return FsmPreferences.ConsumeSelection(key);
         }
 
         /// <summary>记录下一次图重建需要恢复的节点选择，供脚本编译重载后继续检查。</summary>
@@ -885,7 +1222,7 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            EditorPrefs.SetBool(key, true);
+            FsmPreferences.SelectOnce(key);
         }
 
         /// <summary>以当前配置资产 GUID 和节点名称构造选择偏好键。</summary>

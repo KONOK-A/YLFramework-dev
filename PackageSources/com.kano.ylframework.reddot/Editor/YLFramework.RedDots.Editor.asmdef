@@ -1,7 +1,7 @@
 {
     "name": "YLFramework.RedDots.Editor",
     "rootNamespace": "YLFramework.RedDots.Editor",
-    "references": ["YLFramework.RedDots"],
+    "references": ["YLFramework.RedDots", "YLFramework.Editor"],
     "includePlatforms": ["Editor"],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

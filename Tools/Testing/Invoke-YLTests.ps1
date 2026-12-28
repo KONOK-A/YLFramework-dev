@@ -2,7 +2,7 @@
 #requires -PSEdition Core
 [CmdletBinding()]
 param(
-    [ValidateSet('List', 'Discover', 'Run', 'Clean')][string] $Action = 'List',
+    [ValidateSet('List', 'Discover', 'Run', 'Clean', 'Check')][string] $Action = 'List',
     [ValidateSet('Quick', 'Daily', 'Special')][string] $Suite = 'Quick',
     [string] $Module = 'Reddot',
     [string] $Unity,
@@ -16,7 +16,12 @@ param(
     [string] $NUnitAssembly = (Join-Path $env:USERPROFILE '.nuget/packages/nunit/3.14.0/lib/net45/nunit.framework.dll'),
     [switch] $KeepArtifacts,
     [switch] $KeepReport,
-    [switch] $Apply
+    [switch] $Apply,
+    [string] $Report,
+    [ValidateNotNullOrEmpty()][string[]] $TestClass = @(),
+    [ValidateNotNullOrEmpty()][string[]] $TestName = @(),
+    [switch] $Window,
+    [switch] $Capture
 )
 
 Set-StrictMode -Version 3.0
@@ -74,35 +79,34 @@ function Compile-OfflineAssembly([string] $Output, [string[]] $Sources, [string[
 
 function Get-OfflineSelection([string] $Executable, [object] $InputIdentity) {
     $null = Invoke-TestingProcess -Exe $offlineRunner -Arguments @($Executable, '--yl-discover', $definition.category, $run.path)
-    $settings = [Xml.XmlReaderSettings]::new()
-    $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
-    $settings.XmlResolver = $null
-    $reader = [Xml.XmlReader]::Create((Join-Path $run.path 'discovery.xml'), $settings)
-    try { $document = [Xml.XmlDocument]::new(); $document.XmlResolver = $null; $document.Load($reader) }
-    finally { $reader.Dispose() }
-    $tests = @($document.SelectNodes('//test-case') | ForEach-Object {
-        $node = $_
-        $state = $node.GetAttribute('runstate')
-        $assemblyNode = $node.ParentNode
-        while ($null -ne $assemblyNode -and $assemblyNode.GetAttribute('type') -cne 'Assembly') {
-            if ($assemblyNode.GetAttribute('runstate') -cne 'Runnable') { $state = $assemblyNode.GetAttribute('runstate') }
-            $assemblyNode = $assemblyNode.ParentNode
-        }
-        if ($null -eq $assemblyNode) { throw 'Discovery has no assembly identity.' }
-        [pscustomobject]@{
-            assembly = [IO.Path]::GetFileNameWithoutExtension($assemblyNode.GetAttribute('name'))
-            fullName = $node.GetAttribute('fullname'); mode = 'Offline'; runState = $state
-        }
-    })
-    return New-YLTestSelection -InputIdentity $InputIdentity -Tests $tests
+    return Read-YLOfflineDiscovery (Join-Path $run.path 'discovery.xml') $InputIdentity
 }
 
 try {
+    $focused = [bool]($TestClass.Count -or $TestName.Count)
+    if ($TestClass.Count -and $TestName.Count) { throw 'Use one filter: TestClass or TestName.' }
+    if ($focused -and ($Action -cnotin 'Run','Discover' -or $Suite -ceq 'Special')) {
+        throw 'Focused tests require Quick or Daily Run/Discover. Special runs keep their complete contract.'
+    }
+    if ($focused -and @($TestClass + $TestName | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count) {
+        throw 'A test filter cannot be empty.'
+    }
+    if ($focused -and $Selection -and -not [IO.Path]::IsPathFullyQualified($Selection)) {
+        throw 'Selection requires an absolute path. To pass several filters, invoke the script with a PowerShell array.'
+    }
+    if ($Capture -and -not $Window) { throw 'Capture requires Window.' }
+    if ($Window -and (-not $IsWindows -or $Action -cne 'Run' -or $Suite -cne 'Daily' -or -not $focused -or $InputSystemOnly)) {
+        throw 'Window requires a focused Daily Run on Windows, without a separate input profile.'
+    }
+    if ($PSBoundParameters.ContainsKey('Report') -and $Action -cne 'Check') { throw 'Report is only for Check.' }
+    if ($Action -ceq 'Check' -and ($KeepArtifacts -or $Apply -or $Selection)) { throw 'Check is read-only and uses a Run summary.' }
+    $summary['scope'] = if ($focused) { 'Focused' } else { 'Full' }
+    if ($focused) { $summary['filter'] = @{ testClass = $TestClass; testName = $TestName } }
     if ($KeepReport -and ($KeepArtifacts -or $Action -cnotin @('Discover','Run'))) {
         throw 'Use KeepReport for Run or Discover without KeepArtifacts.'
     }
     if ($UpmReport -and $Action -cnotin @('Discover','Run')) { throw 'UpmReport requires offline discovery or execution.' }
-    if ($InputSystemOnly -and ($Module -cne 'Core' -or $Suite -cne 'Daily' -or $Action -cnotin @('Discover','Run'))) {
+    if ($InputSystemOnly -and ($Module -cne 'Core' -or $Suite -cne 'Daily' -or $Action -cnotin @('Discover','Run','Check'))) {
         throw 'InputSystemOnly is available only for Daily/Core discovery or execution.'
     }
     if ($PSBoundParameters.ContainsKey('DOTweenArchive') -and ($Module -cne 'DOTween' -or $Suite -cne 'Special' -or $Action -cnotin @('Run', 'Discover'))) {
@@ -147,75 +151,47 @@ try {
             $editor = Get-YLTestEditorProfile -Editors $configuration.editors -VersionInfo $version
             $dotnetProfile = 'offlineRuntime' -cin $definition.PSObject.Properties.Name -and $definition.offlineRuntime.kind -ceq 'DotNet'
             $offline = Test-YLOfflineSuite $definition $Suite
+            if ($Window -and ($offline -or $definition.nativeLayout -cne 'Framework' -or -not $definition.graphics -or
+                'nativeSdk' -cin $definition.PSObject.Properties.Name -or
+                ('sampleInputs' -cin $definition.PSObject.Properties.Name -and @($definition.sampleInputs).Count))) {
+                throw 'Window requires a graphical Framework module without SDK or sample preparation.'
+            }
             if ($UpmReport -and (-not $offline -or 'offlinePackageReferences' -cnotin $definition.PSObject.Properties.Name -or
                 $editor.version -cnotlike '2022.*')) { throw 'UpmReport is only for 2022 offline suites with installed package references.' }
-            if (-not $offline) {
+            if ($dotnetProfile -and -not $PSBoundParameters.ContainsKey('NUnitAssembly')) {
+                $NUnitAssembly = Join-Path $env:USERPROFILE '.nuget/packages/nunit/3.14.0/lib/netstandard2.0/nunit.framework.dll'
+            }
+            if ($Action -ceq 'Check') {
+                . (Join-Path $PSScriptRoot 'Common/Check.ps1')
+                if (-not $offline) { . (Join-Path $PSScriptRoot 'UnityHost.ps1') }
+                $summary = Get-YLTestCheck -Repository $repository -WorkspaceRoot $root -Definition $definition `
+                    -Suite $Suite -Module $Module -EditorProfile $editor -Unity $Unity -Report $Report `
+                    -Dotnet $Dotnet -NUnitAssembly $NUnitAssembly -InputSystemOnly:$InputSystemOnly
+                $exitCode = 0
+            } elseif (-not $offline) {
                 . (Join-Path $PSScriptRoot 'UnityHost.ps1')
                 $definition = Resolve-YLUnityDefinition $definition $Suite
                 Invoke-YLUnitySuite -Repository $repository -Definition $definition -EditorProfile $editor -Unity $Unity -WorkspaceRoot $root `
                     -Action $Action -Suite $Suite -Module $Module -TimeoutSeconds $TimeoutSeconds -Selection $Selection -DOTweenArchive $DOTweenArchive -InputSystemOnly:$InputSystemOnly `
-                    -KeepArtifacts ([bool]$KeepArtifacts) -KeepReport ([bool]$KeepReport) -Summary $summary -SuiteClock $suiteClock
+                    -KeepArtifacts ([bool]$KeepArtifacts) -KeepReport ([bool]$KeepReport) -Summary $summary -SuiteClock $suiteClock -TestClass $TestClass -TestName $TestName `
+                    -Window:$Window -Capture:$Capture
                 $exitCode = 0
             } else {
             $Dotnet = Get-YLTestPath -Path $Dotnet -ReadOnly
-            $data = Join-Path ([IO.Path]::GetDirectoryName($Unity)) 'Data'
-            $mono = Join-Path $data 'MonoBleedingEdge/bin/mono.exe'
-            $framework = Join-Path $data 'MonoBleedingEdge/lib/mono/4.8-api'
-            $managed = Join-Path $data 'Managed/UnityEngine'
-            $core = Join-Path $managed 'UnityEngine.CoreModule.dll'
-            $shared = Join-Path $managed 'UnityEngine.SharedInternalsModule.dll'
-            $sdk = ([IO.File]::ReadAllText((Join-Path $repository 'Tools/YLFramework.Analyzers/global.json')) | ConvertFrom-Json).sdk.version
-            $offlineRunner = $mono
-            $runtimeConfig = $null
-            if ($dotnetProfile) {
-                $sdk = $definition.offlineRuntime.sdk
-                $offlineRunner = $Dotnet
-                if (-not $PSBoundParameters.ContainsKey('NUnitAssembly')) {
-                    $NUnitAssembly = Join-Path $env:USERPROFILE '.nuget/packages/nunit/3.14.0/lib/netstandard2.0/nunit.framework.dll'
-                }
-                $runtimeConfig = @{ runtimeOptions = @{ tfm = 'net10.0'; framework = @{ name = 'Microsoft.NETCore.App'; version = $definition.offlineRuntime.version }; rollForward = 'Disable' } }
-            }
-            $compiler = Join-Path ([IO.Path]::GetDirectoryName($Dotnet)) "sdk/$sdk/Roslyn/bincore/csc.dll"
-            $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Facades/netstandard.dll') | ForEach-Object { Join-Path $framework $_ }
-            if ($dotnetProfile) {
-                $referenceRoot = Join-Path ([IO.Path]::GetDirectoryName($Dotnet)) "packs/Microsoft.NETCore.App.Ref/$($definition.offlineRuntime.version)/ref/net10.0"
-                $references = @([IO.Directory]::EnumerateFiles($referenceRoot, '*.dll'))
-            }
-            $runtimeReferences = @($core)
-            $runtimeFrameworkReferences = @($references)
-            $installedReferenceEvidence = @()
-            if ('offlineReferences' -cin $definition.PSObject.Properties.Name) {
-                $runtimeFrameworkReferences = @((Join-Path $data 'NetStandard/ref/2.1.0/netstandard.dll')) +
-                    @([IO.Directory]::EnumerateFiles((Join-Path $data 'NetStandard/compat/2.1.0/shims/netstandard'), '*.dll'))
-                $runtimeReferences += @([IO.Directory]::EnumerateFiles($managed, '*.dll'))
-                $runtimeReferences += @($definition.offlineReferences | ForEach-Object { Get-YLTestPath -Path (Join-Path $repository $_) -ReadOnly })
-            }
-            if ('offlinePackageReferences' -cin $definition.PSObject.Properties.Name) {
-                if ($UpmReport) {
-                    $workspace = Initialize-YLTestWorkspace -WorkspaceRoot $root -Repository $repository
-                }
-                foreach ($reference in $definition.offlinePackageReferences) {
-                    $declaredReference = ConvertFrom-Json -InputObject (ConvertTo-Json -InputObject $reference -Depth 5) -AsHashtable
-                    Assert-YLPackageFields $declaredReference @('package', 'path')
-                    $resolvedReference = Get-YLInstalledPackageReference -Repository $repository -PackageId $declaredReference.package -RelativePath $declaredReference.path -UnityVersion $editor.version `
-                        -UpmReport $UpmReport -Workspace $workspace -Unity $Unity
-                    $runtimeReferences += $resolvedReference.path
-                    $installedReferenceEvidence += $resolvedReference.evidence
-                }
-            }
-            $runtimeReferences = @($runtimeReferences | Sort-Object -Unique)
-            $toolFiles = @($Unity, $Dotnet, $compiler, $mono, $core, $shared, $NUnitAssembly) + $references
-            $toolFiles += $runtimeReferences
-            $toolFiles += $runtimeFrameworkReferences
-            $toolFiles += $installedReferenceEvidence
-            if ($dotnetProfile) {
-                $toolFiles += Join-Path ([IO.Path]::GetDirectoryName($Dotnet)) "shared/Microsoft.NETCore.App/$($definition.offlineRuntime.version)/System.Private.CoreLib.dll"
-            }
-            $toolFiles = @($toolFiles | Sort-Object -Unique)
+            if ($UpmReport) { $workspace = Initialize-YLTestWorkspace -WorkspaceRoot $root -Repository $repository }
+            $tools = Get-YLOfflineToolchain $repository $definition $editor $Unity $Dotnet $NUnitAssembly $UpmReport $workspace
+            $toolFiles = $tools.files
+            $sdk = $tools.sdk
+            $compiler = $tools.compiler
+            $offlineRunner = $tools.runner
+            $runtimeConfig = $tools.runtimeConfig
+            $shared = $tools.shared
+            $references = $tools.references
+            $runtimeFrameworkReferences = $tools.runtimeFrameworkReferences
+            $runtimeReferences = $tools.runtimeReferences
             foreach ($path in $toolFiles) { if (-not [IO.File]::Exists($path)) { throw "Prerequisite not met: $path" } }
             if ([Reflection.AssemblyName]::GetAssemblyName($NUnitAssembly).Version.ToString() -cne '3.14.0.0') { throw 'The offline profile requires the existing NUnit 3.14.0 dependency.' }
-            $profile = "Mono-$($editor.version)-SDK$sdk-NUnit3.14"
-            if ($dotnetProfile) { $profile = "DotNet-$($definition.offlineRuntime.version)-$($editor.version)-SDK$sdk-NUnit3.14" }
+            $profile = Get-YLTestProfile $definition $Suite $Module $editor $repository
             $summary.profile = $profile
             $summary.unity = [ordered]@{ executable = $Unity; requestedVersion = $editor.version; reportedFileVersion = $version.FileVersion; execution = $(if ($dotnetProfile) { '.NET BCL only, not Unity native acceptance' } else { 'Mono only, not Unity native acceptance' }) }
             $compileDefines = @('UNITY_5_3_OR_NEWER', 'UNITY_2020_1_OR_NEWER')
@@ -233,6 +209,7 @@ try {
             $baseIdentity = Get-YLTestInputIdentity -Repository $repository -Paths $sources.inputs -Toolchain $toolFiles -Profile $profile
             $workspace ??= Initialize-YLTestWorkspace -WorkspaceRoot $root -Repository $repository
             $key = "$Action-$Suite-$Module-$($editor.version)"
+            if ($focused) { $key += '-Focused' }
             $run = New-YLTestDirectory -Workspace $workspace -Kind Result -Key $key
             $runLease = Lock-YLTestDirectory -Workspace $workspace -Path $run.path
             $summary.ownerId = $run.id
@@ -270,10 +247,7 @@ try {
             Set-YLTestPhase $suiteClock 'VerifyCache'
             $null = @(Get-YLTestTreeFiles $build)
             $manifest = [IO.File]::ReadAllText((Join-Path $build 'build.json')) | ConvertFrom-Json -DateKind String
-            $runtimeName = if ('offlineAssemblyName' -cin $definition.PSObject.Properties.Name) { $definition.offlineAssemblyName } else { 'YLFramework.Runtime' }
-            if ($runtimeName -cnotmatch '^YLFramework\.[A-Za-z0-9_.]+$') { throw 'Invalid declared offline runtime assembly identity.' }
-            $expectedBinaries = @(@(($runtimeName + '.dll'), 'YLFramework.Tests.EditMode.exe') + @(@($NUnitAssembly, $shared) + $runtimeReferences | ForEach-Object { [IO.Path]::GetFileName($_) }) | Sort-Object -Unique)
-            if ($dotnetProfile) { $expectedBinaries += 'YLFramework.Tests.EditMode.runtimeconfig.json' }
+            $expectedBinaries = @(Get-YLOfflineBinaryNames $definition $NUnitAssembly $shared $runtimeReferences $dotnetProfile)
             $manifestBinaries = [Collections.Generic.HashSet[string]]::new([string[]]@($manifest.files.name), [StringComparer]::OrdinalIgnoreCase)
             if ($manifest.sourceIdentity -cne $baseIdentity.sha256 -or $manifestBinaries.Count -ne $manifest.files.Count -or -not $manifestBinaries.SetEquals([string[]]$expectedBinaries)) { throw 'Owned build cache identity is invalid.' }
             $binaries = @($manifest.files | ForEach-Object {
@@ -285,15 +259,12 @@ try {
             $summary.inputIdentity = $identity
             $executable = Join-Path $build 'YLFramework.Tests.EditMode.exe'
             Set-YLTestPhase $suiteClock 'Discover'
-            $actualSelection = Get-OfflineSelection -Executable $executable -InputIdentity $identity
+            $discovered = Get-OfflineSelection -Executable $executable -InputIdentity $identity
+            $actualSelection = Select-YLTestFocus $discovered -TestClass $TestClass -TestName $TestName
             Set-YLTestPhase $suiteClock 'VerifySelection'
             if ($Selection) {
                 $saved = [IO.File]::ReadAllText((Get-YLTestPath $Selection)) | ConvertFrom-Json -DateKind String
-                Assert-YLTestSelection -Selection $saved -InputIdentity $identity
-                $savedKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-                foreach ($test in $saved.tests) { $null = $savedKeys.Add($test.mode + '|' + $test.assembly + '|' + $test.fullName) }
-                $currentKeys = @($actualSelection.tests | ForEach-Object { $_.mode + '|' + $_.assembly + '|' + $_.fullName })
-                if (-not $savedKeys.SetEquals([string[]]$currentKeys)) { throw 'Saved selection does not match current category discovery.' }
+                Assert-YLSavedSelection $saved $actualSelection
             }
             $summary.selection = Join-Path $run.path 'selection.json'
             Write-YLTestJson -Path $summary.selection -Value $actualSelection

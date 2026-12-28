@@ -26,11 +26,7 @@ namespace YLFramework.Editor.Equipment
         private readonly Dictionary<int, int> _indices = new();
         private readonly Dictionary<int, EquipmentConfigData> _targets = new();
         private int[] _rowIds = Array.Empty<int>();
-        private int[] _businessIds = Array.Empty<int>();
-        private string[] _names = Array.Empty<string>();
-        private bool[] _alive = Array.Empty<bool>();
-        internal event Action DetailsRequested;
-        internal int MatchCount => GetRows().Count;
+        private EquipmentRowState[] _rows = Array.Empty<EquipmentRowState>();
 
         private bool CanWrite => !EditorApplication.isPlayingOrWillChangePlaymode && EquipmentsConfig;
 
@@ -53,9 +49,7 @@ namespace YLFramework.Editor.Equipment
             _indices.Clear();
             _targets.Clear();
             _rowIds = new int[datas.Count];
-            _businessIds = new int[datas.Count];
-            _names = new string[datas.Count];
-            _alive = new bool[datas.Count];
+            _rows = new EquipmentRowState[datas.Count];
             // 行标识不用可编辑的业务 ID；空槽或重复引用另分配保留值，使这些槽位仍能独立显示和重排。
             var reservedRowIds = new HashSet<int>(datas.Where(data => data).Select(data => data.GetInstanceID()));
             var fallbackRowId = int.MinValue;
@@ -75,9 +69,7 @@ namespace YLFramework.Editor.Equipment
                 _indices[rowId] = i;
                 _targets[rowId] = data;
                 _rowIds[i] = rowId;
-                _alive[i] = data;
-                _businessIds[i] = data ? data.id : 0;
-                _names[i] = data ? data.equipmentName : null;
+                _rows[i] = new EquipmentRowState(data);
                 root.AddChild(new TreeViewItem(rowId, 0, data ? data.id + "  " + data.equipmentName : "（缺失）"));
             }
         }
@@ -92,16 +84,14 @@ namespace YLFramework.Editor.Equipment
             base.OnGUI(rect);
         }
 
-        // 窄窗只显示详情时也须更新行名和选择，避免保留旧搜索结果。
+        // 定义可以原地改名，引用不变时也要更新行名和搜索投影。
         internal void RefreshRows()
         {
             var datas = EquipmentsConfig.Equipments;
             var changed = datas.Count != _rowIds.Length;
             for (var i = 0; !changed && i < datas.Count; i++)
             {
-                var data = datas[i];
-                changed = !ReferenceEquals(_targets[_rowIds[i]], data) || _alive[i] != (bool)data ||
-                    _businessIds[i] != (data ? data.id : 0) || _names[i] != (data ? data.equipmentName : null);
+                changed = !_rows[i].Matches(datas[i]);
             }
 
             if (changed)
@@ -127,7 +117,7 @@ namespace YLFramework.Editor.Equipment
                 data.id, DisplayName(data), data.description, args.selected, args.focused);
         }
 
-        internal string DisplayName(EquipmentConfigData data) =>
+        internal static string DisplayName(EquipmentConfigData data) =>
             string.IsNullOrWhiteSpace(data.equipmentName) ? "（未命名装备）" : data.equipmentName;
 
         internal IEnumerable<int> GetVisibleSelection() =>
@@ -136,12 +126,11 @@ namespace YLFramework.Editor.Equipment
         internal EquipmentConfigData GetDefinition(int rowId) =>
             _targets.TryGetValue(rowId, out var data) ? data : null;
 
-        /// <summary>将双击行设为唯一选择并请求展示装备详情。</summary>
+        /// <summary>将双击行设为唯一选择。</summary>
         /// <param name="id">双击的树行标识。</param>
         protected override void DoubleClickedItem(int id)
         {
             SetSelection(new[] { id });
-            DetailsRequested?.Invoke();
         }
 
         /// <summary>检查当前选择和行映射能否用于装备重排。</summary>
@@ -197,13 +186,6 @@ namespace YLFramework.Editor.Equipment
                 }
             }
             menu.ShowAsContext();
-        }
-
-        internal void ShowCreateMenu(Rect button)
-        {
-            var menu = new GenericMenu();
-            AddCreationItems(menu, string.Empty);
-            menu.DropDown(button);
         }
 
         private void AddCreationItems(GenericMenu menu, string prefix)
@@ -279,14 +261,7 @@ namespace YLFramework.Editor.Equipment
             {
                 return;
             }
-            string names = string.Join("\n", targets.Take(8).Select(data => $"• {DisplayName(data)}（ID {data.id}）"));
-            if (targets.Length > 8)
-            {
-                names += $"\n另有 {targets.Length - 8} 项";
-            }
-            string message = $"从「{EquipmentsConfig.name}」移除以下 {targets.Length} 项装备？\n\n{names}\n\n" +
-                "配表内的子资产和受管目录内的独占装备文件会被删除。外部资产只解除配表引用。";
-            if (!confirm("删除装备", message, "删除", "取消") || !StillInTable(targets))
+            if (!ConfirmRemoval(EquipmentsConfig, targets, confirm) || !StillInTable(targets))
             {
                 return;
             }
@@ -301,6 +276,19 @@ namespace YLFramework.Editor.Equipment
             SetSelection(Array.Empty<int>());
         }
 
+        internal static bool ConfirmRemoval(EquipmentsConfig table, EquipmentConfigData[] targets,
+            Func<string, string, string, string, bool> confirm)
+        {
+            string names = string.Join("\n", targets.Take(8).Select(data => $"• {DisplayName(data)}（ID {data.id}）"));
+            if (targets.Length > 8)
+            {
+                names += $"\n另有 {targets.Length - 8} 项";
+            }
+            string message = $"从「{table.name}」移除以下 {targets.Length} 项装备？\n\n{names}\n\n" +
+                "配表内的子资产和受管目录内的独占文件会被删除。外部资产只解除引用。文件删除后若路径被占用，撤销无法恢复原文件。";
+            return confirm("删除装备", message, "删除", "取消");
+        }
+
         private void SelectAndReveal(IList<int> businessIds)
         {
             searchString = string.Empty;
@@ -311,10 +299,6 @@ namespace YLFramework.Editor.Equipment
                 .Select(row => row.id)
                 .ToArray();
             SetSelection(rowIds, TreeViewSelectionOptions.RevealAndFrame);
-            if (rowIds.Length == 1)
-            {
-                DetailsRequested?.Invoke();
-            }
         }
         /// <summary>取得符合指定配置基类的非抽象、非开放泛型类型，去重后按类型全名排序。</summary>
         /// <param name="parent">配表要求的装备配置基类。</param>
@@ -337,5 +321,35 @@ namespace YLFramework.Editor.Equipment
             _targets.TryGetValue(GetSelection()[0], out var data) &&
             data && EquipmentsConfig.Equipments.Any(item => ReferenceEquals(item, data))
                 ? data : null;
+    }
+
+    // 原生扩展树与配置窗口都要识别同一对象的原地更改，包括已销毁的 Unity 引用。
+    internal readonly struct EquipmentRowState
+    {
+        private readonly EquipmentConfigData _entry;
+        private readonly int _id;
+        private readonly bool _isAlive;
+        private readonly string _name;
+        private readonly string _description;
+        private readonly string _project;
+        private readonly string _icon;
+        private readonly EquipmentType _type;
+
+        internal EquipmentRowState(EquipmentConfigData entry)
+        {
+            _entry = entry;
+            _isAlive = entry;
+            _id = entry ? entry.id : 0;
+            _name = entry ? entry.equipmentName : null;
+            _description = entry ? entry.description : null;
+            _project = entry ? entry.icon?.projectName : null;
+            _icon = entry ? entry.icon?.iconName : null;
+            _type = entry ? entry.equipmentType : default;
+        }
+
+        internal bool Matches(EquipmentConfigData entry) =>
+            ReferenceEquals(entry, _entry) && _isAlive == (bool)entry &&
+            (!entry || (_id == entry.id && _name == entry.equipmentName && _description == entry.description &&
+                _project == entry.icon?.projectName && _icon == entry.icon?.iconName && _type == entry.equipmentType));
     }
 }

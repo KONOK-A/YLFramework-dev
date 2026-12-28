@@ -15,6 +15,12 @@ function Get-YLTestSourceRoots([object] $Definition, [switch] $Native) {
             'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerProcess.cs',
             'Assets/Tests/YLFramework/Infrastructure/Editor/PlayerAcceptance.cs',
             'Assets/Tests/YLFramework/Infrastructure/Editor/YLFramework.Tests.Infrastructure.Editor.asmdef')
+        $omitClipboard = $false
+        if ('executionInputs' -cin $Definition.PSObject.Properties.Name -and 'omitTestClipboard' -cin $Definition.executionInputs.PSObject.Properties.Name) {
+            $omitClipboard = $Definition.executionInputs.omitTestClipboard
+            if ($omitClipboard -isnot [bool]) { throw 'omitTestClipboard must be a boolean.' }
+        }
+        if (-not $omitClipboard) { $assets += 'Assets/Tests/YLFramework/Infrastructure/Editor/TestClipboard.cs' }
         $assets += if ('nativeFixtureInputs' -cin $Definition.PSObject.Properties.Name) { @($Definition.nativeFixtureInputs) }
             else { 'Assets/Tests/YLFramework/Fixtures/Shared' }
     } else {
@@ -36,12 +42,130 @@ function Test-YLOfflineSuite([object] $Definition, [string] $Suite) {
         $Definition.offlineRuntime.kind -ceq 'DotNet')
 }
 
+# Run、Discover、Check 共用同一套运行身份。这里不创建宿主、不解析外部 SDK。
+function Get-YLTestProfile {
+    param([object] $Definition, [string] $Suite, [string] $Module, [object] $EditorProfile, [string] $Repository, [switch] $InputSystemOnly)
+    if (Test-YLOfflineSuite $Definition $Suite) {
+        if ('offlineRuntime' -cin $Definition.PSObject.Properties.Name -and $Definition.offlineRuntime.kind -ceq 'DotNet') {
+            return "DotNet-$($Definition.offlineRuntime.version)-$($EditorProfile.version)-SDK$($Definition.offlineRuntime.sdk)-NUnit3.14"
+        }
+        $sdk = ([IO.File]::ReadAllText((Join-Path $Repository 'Tools/YLFramework.Analyzers/global.json')) | ConvertFrom-Json).sdk.version
+        return "Mono-$($EditorProfile.version)-SDK$sdk-NUnit3.14"
+    }
+    $profile = "Unity-$($EditorProfile.version)-UTF$($EditorProfile.testFramework)-UGUI$($EditorProfile.ugui)-$Suite-$($Definition.nativeLayout)-Graphics$($Definition.graphics)-IsolatedModes"
+    if ($Definition.nativeLayout -ceq 'Framework') { $profile += '-AA' + (Get-YLUnityAddressablesVersion $EditorProfile) }
+    $packed = Get-YLPackedCatalogProfile $Module $EditorProfile
+    if ($packed) { $profile += $packed.keySuffix }
+    if ('prepareSessionScene' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareSessionScene) { $profile += '-SessionScenes' }
+    if ($InputSystemOnly) { $profile += '-InputSystemOnly' }
+    if ($Suite -ceq 'Special' -and 'interactiveDesktop' -cin $Definition.PSObject.Properties.Name -and $Definition.interactiveDesktop) { $profile += '-Desktop' }
+    if ('nativeSdk' -cin $Definition.PSObject.Properties.Name) {
+        if ($Definition.nativeSdk -ceq 'DOTween') { $profile += '-ApprovedDOTween-InitializeOnce' }
+        if ($Definition.nativeSdk -ceq 'HybridCLR') { $profile += '-ApprovedHybridCLR-Git' }
+    }
+    return $profile
+}
+
+# 运行和回执核对共用实际引用展开，目录里增加 DLL 同样会改变输入。
+function Get-YLOfflineToolchain {
+    param([string] $Repository, [object] $Definition, [object] $Editor, [string] $Unity,
+        [string] $Dotnet, [string] $NUnitAssembly, [string] $UpmReport, [object] $Workspace)
+    $dotnetProfile = 'offlineRuntime' -cin $Definition.PSObject.Properties.Name -and $Definition.offlineRuntime.kind -ceq 'DotNet'
+    $data = Join-Path ([IO.Path]::GetDirectoryName($Unity)) 'Data'
+    $mono = Join-Path $data 'MonoBleedingEdge/bin/mono.exe'
+    $framework = Join-Path $data 'MonoBleedingEdge/lib/mono/4.8-api'
+    $managed = Join-Path $data 'Managed/UnityEngine'
+    $core = Join-Path $managed 'UnityEngine.CoreModule.dll'
+    $shared = Join-Path $managed 'UnityEngine.SharedInternalsModule.dll'
+    $sdk = ([IO.File]::ReadAllText((Join-Path $repository 'Tools/YLFramework.Analyzers/global.json')) | ConvertFrom-Json).sdk.version
+    $offlineRunner = $mono
+    $runtimeConfig = $null
+    if ($dotnetProfile) {
+        $sdk = $definition.offlineRuntime.sdk
+        $offlineRunner = $Dotnet
+        $runtimeConfig = @{ runtimeOptions = @{ tfm = 'net10.0'; framework = @{ name = 'Microsoft.NETCore.App'; version = $definition.offlineRuntime.version }; rollForward = 'Disable' } }
+    }
+    $compiler = Join-Path ([IO.Path]::GetDirectoryName($Dotnet)) "sdk/$sdk/Roslyn/bincore/csc.dll"
+    $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Facades/netstandard.dll') | ForEach-Object { Join-Path $framework $_ }
+    if ($dotnetProfile) {
+        $referenceRoot = Join-Path ([IO.Path]::GetDirectoryName($Dotnet)) "packs/Microsoft.NETCore.App.Ref/$($definition.offlineRuntime.version)/ref/net10.0"
+        $references = @([IO.Directory]::EnumerateFiles($referenceRoot, '*.dll'))
+    }
+    $runtimeReferences = @($core)
+    $runtimeFrameworkReferences = @($references)
+    $installedReferenceEvidence = @()
+    if ('offlineReferences' -cin $definition.PSObject.Properties.Name) {
+        $runtimeFrameworkReferences = @((Join-Path $data 'NetStandard/ref/2.1.0/netstandard.dll')) +
+            @([IO.Directory]::EnumerateFiles((Join-Path $data 'NetStandard/compat/2.1.0/shims/netstandard'), '*.dll'))
+        $runtimeReferences += @([IO.Directory]::EnumerateFiles($managed, '*.dll'))
+        $runtimeReferences += @($definition.offlineReferences | ForEach-Object { Get-YLTestPath -Path (Join-Path $repository $_) -ReadOnly })
+    }
+    if ('offlinePackageReferences' -cin $definition.PSObject.Properties.Name) {
+        foreach ($reference in $definition.offlinePackageReferences) {
+            $declaredReference = ConvertFrom-Json -InputObject (ConvertTo-Json -InputObject $reference -Depth 5) -AsHashtable
+            Assert-YLPackageFields $declaredReference @('package', 'path')
+            $resolvedReference = Get-YLInstalledPackageReference -Repository $repository -PackageId $declaredReference.package -RelativePath $declaredReference.path -UnityVersion $editor.version `
+                -UpmReport $UpmReport -Workspace $workspace -Unity $Unity
+            $runtimeReferences += $resolvedReference.path
+            $installedReferenceEvidence += $resolvedReference.evidence
+        }
+    }
+    $runtimeReferences = @($runtimeReferences | Sort-Object -Unique)
+    $toolFiles = @($Unity, $Dotnet, $compiler, $mono, $core, $shared, $NUnitAssembly) + $references
+    $toolFiles += $runtimeReferences
+    $toolFiles += $runtimeFrameworkReferences
+    $toolFiles += $installedReferenceEvidence
+    if ($dotnetProfile) {
+        $toolFiles += Join-Path ([IO.Path]::GetDirectoryName($Dotnet)) "shared/Microsoft.NETCore.App/$($definition.offlineRuntime.version)/System.Private.CoreLib.dll"
+    }
+    $toolFiles = @($toolFiles | Sort-Object -Unique)
+    return [pscustomobject]@{
+        files = $toolFiles; sdk = $sdk; compiler = $compiler; runner = $offlineRunner; shared = $shared
+        references = $references; runtimeConfig = $runtimeConfig; runtimeReferences = $runtimeReferences
+        runtimeFrameworkReferences = $runtimeFrameworkReferences; dotnetProfile = $dotnetProfile
+    }
+}
+
+function Get-YLOfflineBinaryNames([object] $Definition, [string] $NUnitAssembly, [string] $Shared,
+    [string[]] $RuntimeReferences, [bool] $DotnetProfile) {
+    $runtimeName = if ('offlineAssemblyName' -cin $definition.PSObject.Properties.Name) { $definition.offlineAssemblyName } else { 'YLFramework.Runtime' }
+    if ($runtimeName -cnotmatch '^YLFramework\.[A-Za-z0-9_.]+$') { throw 'Invalid declared offline runtime assembly identity.' }
+    $expectedBinaries = @(@(($runtimeName + '.dll'), 'YLFramework.Tests.EditMode.exe') + @(@($NUnitAssembly, $shared) + $runtimeReferences | ForEach-Object { [IO.Path]::GetFileName($_) }) | Sort-Object -Unique)
+    if ($dotnetProfile) { $expectedBinaries += 'YLFramework.Tests.EditMode.runtimeconfig.json' }
+    return $expectedBinaries
+}
+
+function Read-YLOfflineDiscovery([string] $Path, [object] $InputIdentity) {
+    $settings = [Xml.XmlReaderSettings]::new()
+    $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+    $settings.XmlResolver = $null
+    $reader = [Xml.XmlReader]::Create((Get-YLTestPath $Path), $settings)
+    try { $document = [Xml.XmlDocument]::new(); $document.XmlResolver = $null; $document.Load($reader) }
+    finally { $reader.Dispose() }
+    $tests = @($document.SelectNodes('//test-case') | ForEach-Object {
+        $node = $_
+        $state = $node.GetAttribute('runstate')
+        $assemblyNode = $node.ParentNode
+        while ($null -ne $assemblyNode -and $assemblyNode.GetAttribute('type') -cne 'Assembly') {
+            if ($assemblyNode.GetAttribute('runstate') -cne 'Runnable') { $state = $assemblyNode.GetAttribute('runstate') }
+            $assemblyNode = $assemblyNode.ParentNode
+        }
+        if ($null -eq $assemblyNode) { throw 'Discovery has no assembly identity.' }
+        [pscustomobject]@{
+            assembly = [IO.Path]::GetFileNameWithoutExtension($assemblyNode.GetAttribute('name'))
+            fullName = $node.GetAttribute('fullname'); mode = 'Offline'; runState = $state
+        }
+    })
+    return New-YLTestSelection -InputIdentity $InputIdentity -Tests $tests
+}
+
 function Get-SelectedSources {
     param(
         [Parameter(Mandatory)][string] $Repository,
         [Parameter(Mandatory)][object] $Definition,
         [Parameter(Mandatory)][ValidateSet('Quick', 'Daily', 'Special', IgnoreCase = $false)][string] $Suite,
-        [Parameter(Mandatory)][object] $EditorProfile
+        [Parameter(Mandatory)][object] $EditorProfile,
+        [switch] $Window
     )
     $Native = -not (Test-YLOfflineSuite $Definition $Suite)
     $tests = [Collections.Generic.List[string]]::new()
@@ -89,12 +213,17 @@ function Get-SelectedSources {
         elseif (-not $relative.StartsWith('PackageSources/', [StringComparison]::Ordinal)) { throw "Missing participating asset metadata: $meta" }
     }
     foreach ($relative in @('Tools/Testing/TestSuites.json', 'Tools/Testing/Invoke-YLTests.ps1',
-        'Tools/Testing/Common/Workspace.ps1', 'Tools/Testing/Common/Process.ps1', 'Tools/Testing/Common/Results.ps1', 'Tools/Testing/Common/Packages.ps1', 'Tools/Packaging/PackageCatalog.json')) { $null = $inputs.Add($relative) }
+        'Tools/Testing/Common/Workspace.ps1', 'Tools/Testing/Common/Process.ps1', 'Tools/Testing/Common/Results.ps1',
+        'Tools/Testing/Common/Packages.ps1', 'Tools/Packaging/PackageCatalog.json')) { $null = $inputs.Add($relative) }
     if ($Native -and 'nativeSdk' -cin $Definition.PSObject.Properties.Name -and $Definition.nativeSdk -ceq 'HybridCLR') {
         foreach ($relative in (Get-YLIntegrationHybridSdk -Repository $Repository).inputs) { $null = $inputs.Add($relative) }
     }
     if ($Native) {
         $null = $inputs.Add('Tools/Testing/UnityHost.ps1')
+        if ($Window) {
+            $null = $inputs.Add('Tools/Testing/WindowCapture.cs')
+            $null = $inputs.Add('Tools/Testing/Common/WindowLayout.ps1')
+        }
         if ('sourceInputs' -cin $Definition.PSObject.Properties.Name) {
             foreach ($relative in $Definition.sourceInputs) {
                 $path = Get-YLTestPath (Join-Path $Repository $relative)
@@ -265,6 +394,52 @@ function New-YLTestSelection {
         schemaVersion = 1; purpose = 'YLTesting.Selection'; inputIdentity = $InputIdentity
         discoveredUtc = [DateTime]::UtcNow.ToString('o'); tests = @($selected.Values)
     }
+}
+
+# 先校验完整发现结果，再对可运行叶项做字面匹配。方法名命中其全部参数，完整叶名只命中该行。
+function Select-YLTestFocus {
+    param([object] $Selection, [string[]] $TestClass = @(), [string[]] $TestName = @())
+    if ($TestClass.Count -and $TestName.Count) { throw 'Use one filter: TestClass or TestName.' }
+    if (-not ($TestClass.Count -or $TestName.Count)) { return $Selection }
+    $leaves = [Collections.Generic.HashSet[object]]::new()
+    foreach ($query in @($TestClass) + @($TestName)) {
+        if ([string]::IsNullOrWhiteSpace($query)) { throw 'A test filter cannot be empty.' }
+        $target = $null
+        foreach ($test in $Selection.tests) {
+            $name = $test.fullName
+            # NUnit 参数化夹具形如 Shape(True).Inspect(1)。完整叶名始终按原文匹配。
+            $symbolName = $name -creplace '^([^()]+)\([^()]*\)\.(?=[^().]+(?:\(|$))', '$1.'
+            $method = $symbolName.Split('(')[0]
+            $separator = $method.LastIndexOf('.')
+            $class = if ($separator -ge 0) { $method.Substring(0, $separator) } else { '' }
+            $symbol = if ($TestClass.Count) { $class } else { $method }
+            $exactCase = $TestName.Count -and $name -ceq $query
+            if (-not $exactCase -and $symbol -cne $query -and -not $symbol.EndsWith(".$query", [StringComparison]::Ordinal)) {
+                continue
+            }
+            $key = "$($test.mode)|$($test.assembly)|$symbol"
+            if ($null -ne $target -and $key -cne $target) { throw "Ambiguous test filter '$query'. Use a fully qualified name." }
+            $target = $key
+            $null = $leaves.Add($test)
+        }
+        if ($null -eq $target) { throw "No test matched '$query' in the discovered selection." }
+    }
+    $result = New-YLTestSelection -InputIdentity $Selection.inputIdentity -Tests @($leaves)
+    $result | Add-Member -NotePropertyName scope -NotePropertyValue 'Focused'
+    return $result
+}
+
+function Assert-YLSavedSelection([object] $Saved, [object] $Current) {
+    Assert-YLTestSelection -Selection $Saved -InputIdentity $Current.inputIdentity
+    $focused = 'scope' -cin $Current.PSObject.Properties.Name -and $Current.scope -ceq 'Focused'
+    $savedScope = if ('scope' -cin $Saved.PSObject.Properties.Name) { $Saved.scope } else { 'Full' }
+    if ($savedScope -cnotin 'Full','Focused' -or ($savedScope -ceq 'Focused') -ne $focused) {
+        throw 'Saved selection scope does not match this request.'
+    }
+    $savedKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($test in $Saved.tests) { $null = $savedKeys.Add($test.mode + '|' + $test.assembly + '|' + $test.fullName) }
+    $currentKeys = [string[]]@($Current.tests | ForEach-Object { $_.mode + '|' + $_.assembly + '|' + $_.fullName })
+    if (-not $savedKeys.SetEquals($currentKeys)) { throw 'Saved selection does not match current category discovery.' }
 }
 
 function Assert-YLTestSelection {

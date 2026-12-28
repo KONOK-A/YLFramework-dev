@@ -296,7 +296,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(ResourceActiveProfiles.TrySwitch(_settings, activeId, alternateId, out _), Is.False);
                 VisualElement policy = ResourceGroupPolicyEdits.CreateView(_group, null);
                 var draft = new ResourceGroupPolicyEdits.Draft(_group);
-                Assert.That(policy.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>("group-policy-path"), Is.Not.Null);
+                Assert.That(policy.Q<YLEditorMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>("group-policy-path"), Is.Not.Null);
                 Assert.That(draft.DescribePaths(false).Build.Variable, Is.EqualTo(AddressableAssetSettings.kLocalBuildPath));
                 AssertLegacyFormat();
                 Assert.Throws<InvalidOperationException>(() => draft.DescribePaths(true));
@@ -618,7 +618,7 @@ namespace YLFramework.Tests.Resource
                 var details = view.Q<Foldout>("group-policy-path-details");
                 Assert.That(details, Is.Not.Null);
                 Assert.That(details.value, Is.False);
-                var path = view.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>(
+                var path = view.Q<YLEditorMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>(
                     "group-policy-path");
                 path.value = ResourceGroupPolicyEdits.PathTemplate.Remote;
                 Assert.That(details.value, Is.True);
@@ -797,7 +797,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(Mount(otherSettings, otherGroup).Q<Button>("group-policy-discard").enabledSelf, Is.False);
                 view = Mount(_settings, _group);
                 Assert.That(view.Q<Toggle>("group-policy-in-build").value, Is.EqualTo(!inBuild));
-                var path = view.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>(
+                var path = view.Q<YLEditorMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>(
                     "group-policy-path");
                 var appliedLoadPath = _schema.LoadPath.Id;
                 path.value = ResourceGroupPolicyEdits.PathTemplate.Remote;
@@ -810,7 +810,7 @@ namespace YLFramework.Tests.Resource
                 _schema.BundleMode = PackingMode.PackSeparately;
                 ResourceGroupPolicyEdits.RefreshView(view);
                 Assert.That(view.Q<Label>("group-policy-pending").text, Does.Contain("环境已变化"));
-                var refreshedPath = view.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>(
+                var refreshedPath = view.Q<YLEditorMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>(
                     "group-policy-path");
                 Assert.That(refreshedPath.value, Is.EqualTo(ResourceGroupPolicyEdits.PathTemplate.Remote));
                 Assert.That(_schema.LoadPath.Id, Is.EqualTo(appliedLoadPath));
@@ -823,7 +823,7 @@ namespace YLFramework.Tests.Resource
                 Submit(view.Q<Button>("group-policy-discard"));
                 Assert.That(view.Q<Label>("group-policy-pending").style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(view.Q<Toggle>("group-policy-in-build").value, Is.EqualTo(inBuild));
-                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<PackingMode>>("group-policy-packing").value, Is.EqualTo(PackingMode.PackSeparately));
+                Assert.That(view.Q<YLEditorMenu.SelectField<PackingMode>>("group-policy-packing").value, Is.EqualTo(PackingMode.PackSeparately));
 
                 view.Q<Toggle>("group-policy-in-build").value = !inBuild;
                 var applyAction = view.Q<Button>("group-policy-apply");
@@ -842,6 +842,10 @@ namespace YLFramework.Tests.Resource
                 Assert.That(files, Is.Not.Null);
                 Assert.That(files.value, Is.False);
                 var pendingFiles = ResourceConfigurationSave.InspectPolicy(_settings, _schema).Pending;
+                var saveCount = view.Q<Label>("group-policy-save-count");
+                Assert.That(saveCount.text, Is.EqualTo($"待保存 {pendingFiles.Count} 个文件"));
+                Assert.That(saveCount.parent, Is.SameAs(view.Q<Button>("group-policy-save").parent));
+                Assert.That(saveCount.parent.style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(files.text, Does.Contain(pendingFiles.Count.ToString()));
                 files.value = true;
                 Assert.That(files.Q<Label>("group-policy-storage-paths").text, Is.EqualTo(string.Join("\n", pendingFiles)));
@@ -854,6 +858,7 @@ namespace YLFramework.Tests.Resource
                 Submit(view.Q<Button>("group-policy-save"));
                 Assert.That(view.Q<Button>("group-policy-save").enabledSelf, Is.False);
                 Assert.That(files.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(saveCount.parent.style.display.value, Is.EqualTo(DisplayStyle.None));
                 yield return null;
                 Assert.That(view.Q<ScrollView>("group-policy-scroll").contentViewport.layout.height, Is.GreaterThan(0));
                 Assert.That(view.focusController.focusedElement, Is.SameAs(view.Q<Label>("group-policy-title")));
@@ -889,7 +894,7 @@ namespace YLFramework.Tests.Resource
                 window.rootVisualElement.Add(view);
                 yield return null;
 
-                var path = view.Q<ResourceWorkbenchMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>("group-policy-path");
+                var path = view.Q<YLEditorMenu.SelectField<ResourceGroupPolicyEdits.PathTemplate>>("group-policy-path");
                 var details = view.Q<Foldout>("group-policy-path-details");
                 Assert.That(details, Is.Not.Null);
                 Assert.That(details.value, Is.False);
@@ -902,8 +907,8 @@ namespace YLFramework.Tests.Resource
                 Assert.That(details.Q<Label>("group-policy-build-path-value").text, Is.EqualTo(expected.Build.Value));
                 Assert.That(details.Q<Label>("group-policy-load-path-value").text, Is.EqualTo(expected.Load.Value));
                 details.value = false;
-                var packing = view.Q<ResourceWorkbenchMenu.SelectField<PackingMode>>("group-policy-packing");
-                var compression = view.Q<ResourceWorkbenchMenu.SelectField<CompressionMode>>("group-policy-compression");
+                var packing = view.Q<YLEditorMenu.SelectField<PackingMode>>("group-policy-packing");
+                var compression = view.Q<YLEditorMenu.SelectField<CompressionMode>>("group-policy-compression");
                 var inBuild = view.Q<Toggle>("group-policy-in-build");
                 var address = view.Q<Toggle>("group-policy-address-key");
                 Assert.That(path.tooltip, Does.Contain("当前 Profile").And.Contain("加载路径"));
@@ -918,8 +923,8 @@ namespace YLFramework.Tests.Resource
                 var packingNote = view.Q<Label>("workbench-help-packing-note");
                 var keysHelp = view.Q<Button>("workbench-help-keys");
                 var keysNote = view.Q<Label>("workbench-help-keys-note");
-                Assert.That(packingHelp.text, Is.EqualTo("?"));
-                Assert.That(keysHelp.text, Is.EqualTo("?"));
+                ResourceWorkbenchDeliveryTests.AssertHelpIcon(packingHelp);
+                ResourceWorkbenchDeliveryTests.AssertHelpIcon(keysHelp);
                 Assert.That(packingNote.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(keysNote.style.display.value, Is.EqualTo(DisplayStyle.None));
 
@@ -934,7 +939,7 @@ namespace YLFramework.Tests.Resource
                 Submit(keysHelp);
                 Assert.That(packingNote.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(keysNote.style.display.value, Is.EqualTo(DisplayStyle.None));
-                Assert.That(view.Q<ResourceWorkbenchMenu.SelectField<PackingMode>>(packing.name), Is.SameAs(packing));
+                Assert.That(view.Q<YLEditorMenu.SelectField<PackingMode>>(packing.name), Is.SameAs(packing));
                 Assert.That(view.Q<Toggle>(address.name), Is.SameAs(address));
                 Assert.That(view.Q<Button>("group-policy-apply").enabledSelf, Is.False);
                 Assert.That(Values(), Is.EqualTo(original));

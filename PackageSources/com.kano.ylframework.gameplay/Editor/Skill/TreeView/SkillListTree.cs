@@ -162,13 +162,6 @@ namespace YLFramework.Editor.Skill
             menu.ShowAsContext();
         }
 
-        internal void ShowCreateMenu(Rect button)
-        {
-            var menu = new GenericMenu();
-            AddCreationItems(menu, string.Empty);
-            menu.DropDown(button);
-        }
-
         private void AddCreationItems(GenericMenu menu, string prefix)
         {
             DomainScriptField.AddCreationItems(menu, prefix, () => SkillsConfig.GetDataType(),
@@ -182,55 +175,21 @@ namespace YLFramework.Editor.Skill
                 });
         }
 
-        private bool StillInTable(SkillConfigData[] targets) => SkillsConfig && targets.Length > 0 &&
-            targets.All(data => data && SkillsConfig.skills.Contains(data) && SkillsConfig.GetSkillConfigData(data.id) == data);
-
         internal void Duplicate(SkillConfigData[] targets)
         {
-            if (!StillInTable(targets))
+            if (SkillAuthoring.ContainsTargets(SkillsConfig, targets))
             {
-                return;
+                SelectAndReveal(SkillsConfigController.Copy(SkillsConfig, targets));
             }
-
-            SelectAndReveal(SkillsConfigController.Copy(SkillsConfig, targets));
         }
 
         internal void ConfirmDelete(SkillConfigData[] targets, Func<string, string, string, string, bool> confirm)
         {
-            if (!StillInTable(targets))
+            if (SkillAuthoring.ConfirmDelete(SkillsConfig, targets, confirm))
             {
-                return;
+                Reload();
+                SetSelection(Array.Empty<int>());
             }
-
-            var names = string.Join("\n", targets.Take(8).Select(data => $"• {data.skillName}（ID {data.id}）"));
-            if (targets.Length > 8)
-            {
-                names += $"\n另有 {targets.Length - 8} 项";
-            }
-            string message = $"从「{SkillsConfig.name}」移除以下 {targets.Length} 项技能？\n\n{names}\n\n" +
-                "配表内的子资产和受管目录下的独占技能文件会被删除，外部资产仅解除引用。删除文件无法撤销，其他引用可能失效。";
-            if (!confirm("删除技能", message, "删除", "取消") || !StillInTable(targets))
-            {
-                return;
-            }
-
-            foreach (var data in targets)
-            {
-                DeleteSkill(data.id);
-            }
-            SetSelection(Array.Empty<int>());
-        }
-
-        private void DeleteSkill(int id)
-        {
-            var data = SkillsConfig.GetSkillConfigData(id);
-            if (!data)
-            {
-                return;
-            }
-
-            DomainAssetOwnership.DeleteEntry(SkillsConfig, SkillsConfig.skills, data, SkillsConfigController.GetSkillConfigDataPath(SkillsConfig));
-            Reload();
         }
 
         /// <summary>重排时将技能 ID 映射回原始列表的位置。</summary>

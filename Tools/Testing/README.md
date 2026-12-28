@@ -16,13 +16,26 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -
 
 查找入口用 `-Action List`。`Run` 自动发现用例，只有事先核对选集时才单独跑 `Discover`。单次操作的默认超时为 `600` 秒，可用 `-TimeoutSeconds` 调整。
 
-常规 Unity 批处理的 `Run` 会在同一个 Editor 里完成发现和首个模式。CLI 先核对程序集、输入、模式和选集，再发出首个运行请求。第二个模式仍使用独立 Editor。交互桌面、外部 SDK 和样例导入保留独立发现，Core 首次配置输入系统时仍会单独启动准备进程。
+常规 Unity 批处理的 `Run` 会在同一个 Editor 里完成发现和首个模式。CLI 先核对程序集、输入、模式和选集，再发出首个运行请求。第二个模式仍使用独立 Editor。专项交互桌面、外部 SDK 和样例导入保留独立发现，Core 首次配置输入系统时仍会单独启动准备进程。
 
 本机用仓库外的测试工作根，由工具管理 `Hosts`、`Cache`、`Results` 和所有权标记。标准 Editor 为 `2022.3.62f3` 与 `6000.3.27f1`，完整 ProductVersion 以 [TestSuites.json](TestSuites.json) 为准。
 
 离线测试使用 .NET SDK `10.0.404` 和 NUnit `3.14.0`。Quick 由 Unity Mono 执行，`Special/Save` 的 BCL 用例使用 .NET Runtime `10.0.15`。离线引用来自来源工程在对应 Editor 下的真实包解析结果。
 
 Unity 2022 不生成 Unity 6 的 `projectResolution.json`。对 `Quick/Behavior`、`Quick/Domain` 和 `Special/Save`，先在同一工作根运行 2022 的 `Daily/UPM`，再把通过的 `summary.json` 路径作为 `-UpmReport` 传给离线入口。工具复核宿主归属、Editor、清单、锁文件和实际参与编译的 DLL。换版、宿主被清理或文件变化时需重新取得对应证据。
+
+### 定向回归
+
+只验证当前改动时，在 `Quick` 或 `Daily` 的 `Run`、`Discover` 加 `-TestClass` 或 `-TestName`。正式完整回归去掉筛选。专项入口保留完整契约。
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Quick -Module Reddot -TestName PathsMatchWholeSegments -Unity $unity -WorkspaceRoot $workspace
+pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -Module Utilities -TestClass EditorSplitTests -Unity $unity -WorkspaceRoot $workspace
+& $runner -Action Run -Suite Quick -Module Reddot -TestName PathsMatchWholeSegments,ResetNotifiesAfterClearingAndDuplicateAddDoesNotNotify -Unity $unity -WorkspaceRoot $workspace
+```
+
+- 先按模块检查完整发现结果和必需模式，再按发现名区分大小写匹配。类名、方法名可省略无歧义的命名空间前缀，方法包含所有参数行。要指定某一行，复制 `selection.json` 中的完整 `fullName`。自定义 `SetName` 用发现名。多个名称请在 PowerShell 内用 `&` 传数组，取并集去重。`pwsh -File` 只传一个名称。两种筛选互斥，空值、漏匹配和重名歧义均拒绝。
+- 结果和选集用 `scope=Focused` 标记，单独轮换。即使恰好覆盖全部用例也只认定向范围。`-Selection` 会复核输入、范围和实际叶项，使用已保存的定向选集时仍要传相同筛选。定向验证不会放宽进程、清理、XML 或输入漂移检查。
 
 ## 模块范围
 
@@ -60,7 +73,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLTestInv
 ### 宿主与选集输入
 
 - Unity 2022.3 会为只有版本和 GUID 的脚本元数据补全默认 `MonoImporter`。同步时只在独立宿主中生成这份默认内容，选集仍记录仓库原件的哈希。旧宿主仅接受与原 GUID 和默认设置逐字节一致的补全。移出范围的目录只在原有目录元数据可核对且目录为空时回收。
-- Core、Gameplay、Movement2D、Localization、Excel 和 ExcelGameplay 在 `executionInputs` 中声明范围。宿主安装完整 UPM 包。选集核对当前模块、层级和 Editor 的配置，保留代码、资产、元数据、包声明、许可证、执行工具和真实编译输入。未使用的 `Documentation~/` 与 `Samples~/` 内容不参与这些选集的哈希，测试会读取的文件须列入 `includePackageFiles`。未声明范围的模块继续核对完整输入。
+- Core、Gameplay、Movement2D、Localization、Excel、ExcelGameplay、DataAssets、StateMachine、Reddot、Audio、Utilities 和 ResourceAddressables 在 `executionInputs` 中声明范围。宿主安装完整 UPM 包。选集核对当前模块、层级和 Editor 的配置，保留代码、资产、元数据、包声明、许可证、执行工具和真实编译输入。未使用的 `Documentation~/` 与 `Samples~/` 内容不参与这些选集的哈希，测试会读取的文件须列入 `includePackageFiles`。未声明范围的模块继续核对完整输入。
+- DataAssets、StateMachine、Reddot、Audio、Utilities 的原生宿主通过 `omitTestClipboard` 排除未引用的剪贴板夹具和配套元数据。新增依赖时移除此声明。公共菜单、样式和实际消费者代码仍计入输入。
 - `dailyOnly` 和 `specialOnly` 只列明确由一个层级使用的测试源码，连同 `.meta` 一起从另一层级的宿主移出。新增和共享源码默认保留。调整清单时，按模式、程序集和完整用例名比对两层的实际发现结果。
 
 ## 分级验证
@@ -85,9 +99,9 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLTestInv
 
 ## 结果解释
 
-常规入口用终端 JSON 的 `summary` 找到 `Results` 下的本轮目录。先看 `status` 和 `reason`，再核对 `selection.json`、NUnit XML 和进程日志。`Completed` 表示发现完成，`Passed` 需实际用例、程序集、模式与结果匹配，且进程和清理正常收尾。缺前置、超时和取消按实际状态报告。
+常规入口用终端 JSON 的 `summary` 找到 `Results` 下的本轮目录。先看 `status` 和 `reason`，再核对 `selection.json`、NUnit XML 和进程日志。`Completed` 表示当前操作完成，`Passed` 需实际用例、程序集、模式与结果匹配，且进程和清理正常收尾。缺前置、超时和取消按实际状态报告。
 
-Unity 发现回执在 `Discover/response.json`。合并启动时，`Discover/ready` 表示发现已完成，首个模式的 `Run-<模式>/unity.log` 包含发现和执行两段日志。CLI 拒绝选集时会写入 `Discover/rejected`，拒绝原因见 `summary.json`。合并启动的发现、校验和首模式共用进程超时预算。发布首模式请求前会再次检查超时与取消，预算耗尽时不启动测试。单独执行 `Discover` 仍只发现用例。
+Unity 发现回执在 `Discover/response.json`。合并启动时，`Discover/ready` 表示发现已完成，完整运行的合并日志在首个模式的 `Run-<模式>/unity.log`，定向运行的合并日志在 `Discover/unity.log`。CLI 拒绝选集时会写入 `Discover/rejected`，拒绝原因见 `summary.json`。合并启动的发现、校验和首模式共用进程超时预算。发布首模式请求前会再次检查超时与取消，预算耗尽时不启动测试。单独执行 `Discover` 仍只发现用例。
 
 | 专项 | 终态回执 |
 | --- | --- |
@@ -97,6 +111,23 @@ Unity 发现回执在 `Discover/response.json`。合并启动时，`Discover/rea
 | ResourceUpdates Player | `Results/ResourceUpdates/<run-id>/summary.json`，大包和空间等专项有各自的结果组 |
 
 ### 结果复用
+
+核对已有结果时运行只读 `Check`。可用 `-Report` 指定同一工作根的 `summary.json`。工具不会创建工作根、编译、启动 Unity 或替你跳过后续 `Run`。
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Check -Suite Daily -Module Utilities -Unity $unity -WorkspaceRoot $workspace
+```
+
+退出码为 0 和 `Completed` 只说明检查完成，判断依据是 `verdict`、`reason` 和 `changedPaths`。
+
+| verdict | 接下来做什么 |
+| --- | --- |
+| `ReuseCandidate` | 最近完整回执的输入、选集、XML 和进程记录一致。按下方清单确认实际需求及外部条件 |
+| `NeedsRun` | 有变化、失败或缺少完整覆盖。先看差异文件和影响范围，补验受影响的部分。指定旧报告不能绕过新结果 |
+| `NeedsReview` | 证据不完整、归属不清或涉及专项、外部 SDK 等，按具体原因检查 |
+| `NoReport` | 无可核对的结果，运行需要的入口 |
+
+`focusedReport` 单列最新定向回执。Player、冷热启动、真实输入和视觉效果仍分别验收。
 
 选集保留本轮编译或缓存命中时核实的源码、配置及基础工具链摘要，再加入实际宿主包清单、锁文件与编译产物（按入口适用）。每个执行模式结束时独立重算完整输入，发现漂移即拒绝通过。
 
@@ -187,6 +218,19 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Special
 - 实建 Catalog 合同（`ResourcePackedCatalog`）覆盖 Unity 2022 Packed 的 JSON 和 Unity 6 Schema Driven 的二进制编码。Unity 2022 的显式二进制用 `Special/ResourcePackedCatalogBinary`。
 - 核对工作台分包时，检查 `Special/ResourcePackedCatalog` 的结果目录。一个 `Packing-*/` 目录保存两份独立的 `A/`、`B/` 构建，另一个保存 `Labels/`。每份包含状态归档、官方布局、Bundle、Catalog 和 `summary.json`。A 使用 Login、Shop 直接引用未登记背景图，B 在调用工作台提取及撤销、重做后构建。按各包成员和官方定位器复核引用与依赖。Labels 单独比较空标签、枚举顺序、拼接歧义、文件夹和显式例外。
 
+### 合并窗口验收
+
+同一模块、同一版 Editor 的独立界面用例一起交给 UTF。例如用一个图形 Editor 连续检查五个 Gameplay 配置窗口。
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -Module Gameplay -TestClass GameplayWindowTests -Window -Capture -Unity $unity -WorkspaceRoot $workspace
+```
+
+- `-Window` 只支持 Windows 上的定向 `Daily` 图形 Framework 模块。只选在方法上明确标有 `[Category("YL.Window")]` 的 EditMode 用例。它们必须能用自有数据独立执行，无需导入样例、安装 SDK、切换输入、构建资源或操作用户状态。普通完整运行仍照常准备夹具。需要冷启动、跨 Play、重载或系统输入的场景按原专项执行。
+- 使用工具自有宿主，在独立桌面合并发现和执行。每项在 `finally` 或 `TearDown` 中收尾。工具核对窗口集合、选择、活动场景、已加载场景的脏标记与根对象数及 Play 状态。窗口之间有残留即失败。独立桌面无法隔离剪贴板和全局偏好，不能借此扩大操作权限。
+- `-Window` 启动前需要关闭其他 Unity Editor，且当前版本的默认布局文件可读。工具只在内存保存本版默认布局，退出后核对自有宿主与共享文件的内容和写入时间，确认归属后恢复并读回。并发、文件冲突或归属不清时拒绝覆盖。查看 `windowLayout`。
+- 默认只核对行为。需要实拍时加 `-Capture`。缩放、滚动或分栏切换后先确认数据、选中项和内容就绪，再用 `yield return YLFramework.Testing.Editor.YLTestEntry.CaptureSettledWindow(window, "selected-row", row)` 等待目标连续两次实际绘制边界一致。`row` 应是当前可见且属于该窗口的控件。已经确认窗口显示、布局稳定并完成绘制的用例可直接调用 `YLFramework.Testing.Editor.YLTestEntry.CaptureWindow(window, "selected-row")`。名称使用英文字母、数字、下划线或短横线，同一用例内唯一。只读当前用例新开的目标视图，独立弹窗需单独取图。未产出实拍、空帧、文件缺失、图片解码失败、尺寸或进程不符均失败。查看 `windowEvidence` 中的逐项记录、PNG 和布局 JSON，人工确认实际呈现。交互以断言和事件证据为准。
+
 ### UI 窗口与原生输入
 
 Windows 自动化通过 [Invoke-YLTestProcess](Common/Process.ps1) 启动。`Unity.exe`、带 `-batchmode` 的程序和同目录有 `UnityPlayer.dll` 的 Player 默认使用独立的 Windows 桌面。保持原来的图形、批处理及原生输入模式，不切换用户桌面。启动失败或无法在隔离桌面完成的操作按实际结果报告，不会回退到前台。隔离范围是窗口和焦点，系统剪贴板等资源仍可能共享。
@@ -271,6 +315,12 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/ResourceUpdates/Invo
 ## 工具自检
 
 测试工具合同见 [Test-YLTesting.ps1](Tests/Test-YLTesting.ps1)，排版约定见[代码规范](../../PackageSources/com.kano.ylframework/Documentation~/CodingStyle.md)。[格式工具](../Packaging/README.md#格式工具)和[分析器重建](../Packaging/README.md#重建与验证)仅适用于开发仓库。
+
+只检查定向范围、回执和窗口清理可用 `-Group Results`。完整自检已包括入口清单、[只读核对](Tests/Test-YLCheck.ps1) 和 [布局恢复](Tests/Test-YLWindowLayout.ps1)。
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLTesting.ps1 -TemporaryRoot $workspace -Group All
+```
 
 ### 离线文档检查
 

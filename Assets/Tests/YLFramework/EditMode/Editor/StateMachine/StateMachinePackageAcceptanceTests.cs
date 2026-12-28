@@ -17,6 +17,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using YLFramework.Editor.StateMachine;
 using YLFramework.Testing.Editor;
+using YLFramework.Testing.EditorFixtures;
 
 namespace YLFramework.StateMachine.Acceptance
 {
@@ -392,20 +393,13 @@ namespace YLFramework.StateMachine.Acceptance
             var selection = Selection.instanceIDs;
             var instanceField = typeof(Context).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic);
             var previous = instanceField.GetValue(null);
-            string[] integerKeys = { "YL.AssetFSMControllerInstanceID", "FSMControllerIndex" };
-            bool[] hadKeys = integerKeys.Select(EditorPrefs.HasKey).ToArray();
-            int[] values = integerKeys.Select(key => EditorPrefs.GetInt(key)).ToArray();
-            const string GuidKey = "YL.AssetFSMRuntimeFSMControllerGUID";
-            bool hadGuid = EditorPrefs.HasKey(GuidKey);
-            string previousGuid = EditorPrefs.GetString(GuidKey);
+            Assert.That(FsmPreferences.SessionOnly, Is.True, "图测试必须在会话隔离的宿主运行。");
+            var original = new GraphSelectionSnapshot();
             FsmStateGraphView graph = null;
             try
             {
                 var asset = CreatePlayerConfiguration(run);
-                foreach (string key in integerKeys)
-                {
-                    EditorPrefs.SetInt(key, 0);
-                }
+                GraphSelectionSnapshot.SetHost(0, 0);
                 var context = (Context)Activator.CreateInstance(typeof(Context), true);
                 context.RuntimeFsmControllerGuid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(asset));
                 instanceField.SetValue(null, context);
@@ -443,25 +437,7 @@ namespace YLFramework.StateMachine.Acceptance
                 graph?.ClearSelection();
                 graph?.Clear();
                 instanceField.SetValue(null, previous);
-                for (int index = 0; index < integerKeys.Length; index++)
-                {
-                    if (hadKeys[index])
-                    {
-                        EditorPrefs.SetInt(integerKeys[index], values[index]);
-                    }
-                    else
-                    {
-                        EditorPrefs.DeleteKey(integerKeys[index]);
-                    }
-                }
-                if (hadGuid)
-                {
-                    EditorPrefs.SetString(GuidKey, previousGuid);
-                }
-                else
-                {
-                    EditorPrefs.DeleteKey(GuidKey);
-                }
+                original.Restore();
                 Selection.instanceIDs = selection;
             }
         }

@@ -8,9 +8,9 @@ namespace YLFramework.Editor.StateMachine
 {
     /// <summary>检查过渡及按 OR 组合的条件组，令拖拽重排与其他编辑共用配置资产的撤销记录。</summary>
     [CustomEditor(typeof(FsmTransitionInspectorHelper))]
-    public class FsmTransitionInspector : UnityEditor.Editor
+    public partial class FsmTransitionInspector : UnityEditor.Editor
     {
-        private const float MinParameterPopupWidth = 200f;
+        private const float MinParameterPopupWidth = 244f;
         private const float StackedRowWidth = 360f;
 
         private static readonly GUIContent _autoSwitchLabel = new GUIContent(
@@ -27,12 +27,12 @@ namespace YLFramework.Editor.StateMachine
             {
                 { ParameterType.Bool, new FsmBoolConditionInspector() },
                 { ParameterType.Float, new FsmFloatConditionInspector() },
-                { ParameterType.Int, new FsmIntConditionInspector() },
-                { ParameterType.Trigger, new FsmConditionInspector() }
+                { ParameterType.Int, new FsmIntConditionInspector() }
             };
 
         private readonly Dictionary<GroupCondition, ReorderableList> _groupLists =
             new Dictionary<GroupCondition, ReorderableList>();
+        private readonly HashSet<string> _parameterNames = new();
 
         private SerializedObject _controllerObject;
         private FsmTransitionData _boundTransition;
@@ -49,6 +49,8 @@ namespace YLFramework.Editor.StateMachine
         private void OnDisable()
         {
             Undo.undoRedoPerformed -= HandleUndoRedo;
+            _detailRoot = null;
+            _endpoints = null;
             ClearLists();
             _controllerObject?.Dispose();
             _controllerObject = null;
@@ -63,6 +65,7 @@ namespace YLFramework.Editor.StateMachine
             }
 
             ClearLists();
+            _detailsChanged = true;
             Repaint();
         }
 
@@ -110,18 +113,20 @@ namespace YLFramework.Editor.StateMachine
             return _controllerObject.FindProperty(nameof(RuntimeFsmController.transitions)).GetArrayElementAtIndex(index);
         }
 
-        /// <summary>在 Unity Inspector 中绘制与图窗口共用的过渡详情。</summary>
-        public override void OnInspectorGUI() => DrawDetails(EditorGUIUtility.currentViewWidth);
+        /// <summary>在 Unity Inspector 中绘制过渡详情，与图窗口共用条件编辑和重排命令。</summary>
+        public override void OnInspectorGUI() => DrawInspector(EditorGUIUtility.currentViewWidth);
 
         /// <summary>以过渡图标和「过渡」标题代替代理对象的默认 Inspector 标题。</summary>
         protected override void OnHeaderGUI()
         {
+            // Unity 会把扩展头部向上收进原生标题的底部留白。
+            using var header = new GUILayout.HorizontalScope("In BigTitle");
             var icon = EditorGUIUtility.IconContent(
                 "icons/processed/unityeditor/animations/animatorstatetransition icon.asset");
             EditorGUILayout.LabelField(new GUIContent("过渡", icon.image), EditorStyles.boldLabel);
         }
 
-        internal Vector2 DrawDetails(float availableWidth, Vector2? scrollPosition = null)
+        private void DrawInspector(float availableWidth)
         {
             var helper = target as FsmTransitionInspectorHelper;
             var transitionProperty = BindTransition(helper);
@@ -132,7 +137,7 @@ namespace YLFramework.Editor.StateMachine
                     EditorGUILayout.HelpBox("此过渡已移除。", MessageType.Info);
                 }
 
-                return scrollPosition ?? Vector2.zero;
+                return;
             }
 
             var controller = helper.controller;
@@ -143,22 +148,55 @@ namespace YLFramework.Editor.StateMachine
             }
 
             GUILayout.Space(4);
-            if (!scrollPosition.HasValue)
+            string error = GetConditionError(controller, transition);
+            if (error != null)
             {
-                DrawBody(controller, transition, transitionProperty, availableWidth);
-                return Vector2.zero;
+                EditorGUILayout.HelpBox(error, MessageType.Error);
+                return;
             }
-
-            using var scroll = new EditorGUILayout.ScrollViewScope(scrollPosition.Value);
             DrawBody(controller, transition, transitionProperty, availableWidth);
-            return scroll.scrollPosition;
         }
+
+        // 作者编辑中的参数可能重名或缺失。不要让运行时索引在校验中途抛错并留下部分缓存。
+        private string GetParameterError(RuntimeFsmController controller)
+        {
+            _parameterNames.Clear();
+            if (controller.parameters == null)
+            {
+                return "参数列表缺失，请先修复配置。";
+            }
+            foreach (var parameter in controller.parameters)
+            {
+                if (string.IsNullOrWhiteSpace(parameter?.name))
+                {
+                    return "参数列表中存在缺失项或空名称，请先修复配置。";
+                }
+                if (!_parameterNames.Add(parameter.name))
+                {
+                    return $"参数名称「{parameter.name}」重复，请先修复配置。";
+                }
+            }
+            return null;
+        }
+
+        private static FsmParameterData FindParameter(RuntimeFsmController controller, string name) =>
+            string.IsNullOrEmpty(name) ? null : controller.parameters?.Find(parameter => parameter?.name == name);
+
+        internal static bool MissingGroups(FsmTransitionData edge) =>
+            edge.conditions == null || edge.groupConditions == null ||
+            edge.groupConditions.Exists(group => group?.conditions == null);
+
+        private string GetConditionError(RuntimeFsmController controller, FsmTransitionData edge) =>
+            MissingGroups(edge) ? "条件列表缺失，请先修复过渡配置。" : GetParameterError(controller);
+
+        private static bool HasConditions(FsmTransitionData transition) =>
+            transition.conditions.Count > 0 ||
+            transition.groupConditions.Exists(group => group != null && group.conditions.Count > 0);
 
         private void DrawBody(RuntimeFsmController controller, FsmTransitionData transition,
             SerializedProperty transitionProperty, float availableWidth)
         {
-            bool hasConditions = transition.conditions.Count > 0 ||
-                transition.groupConditions.Exists(group => group != null && group.conditions.Count > 0);
+            bool hasConditions = HasConditions(transition);
             if (!hasConditions)
             {
                 DrawAutoSwitch(controller, transition);
@@ -366,8 +404,9 @@ namespace YLFramework.Editor.StateMachine
         private bool CanEdit(RuntimeFsmController controller, FsmTransitionData transition, GroupCondition group)
         {
             var helper = target as FsmTransitionInspectorHelper;
-            return !EditorApplication.isPlaying && helper && controller && helper.controller == controller &&
-                ReferenceEquals(helper.transition, transition) && controller.transitions.Contains(transition) &&
+            return !EditorApplication.isPlayingOrWillChangePlaymode && helper && controller && helper.controller == controller &&
+                ReferenceEquals(helper.transition, transition) && transition != null && !MissingGroups(transition) &&
+                controller.transitions?.Contains(transition) == true &&
                 (group == null || transition.groupConditions.Contains(group));
         }
 
@@ -388,14 +427,7 @@ namespace YLFramework.Editor.StateMachine
 
             if (add)
             {
-                if (group == null)
-                {
-                    FsmConditionFactory.CreateCondition(controller, transition);
-                }
-                else
-                {
-                    FsmConditionFactory.AddGroupCondition(controller, group);
-                }
+                AddCondition(controller, transition, group);
             }
             else
             {
@@ -405,15 +437,7 @@ namespace YLFramework.Editor.StateMachine
                     return;
                 }
 
-                if (group == null)
-                {
-                    FsmConditionFactory.DeleteCondition(controller, transition, index);
-                }
-                else
-                {
-                    FsmConditionFactory.RemoveGroupCondition(controller, group, index);
-                }
-
+                RemoveCondition(controller, transition, group, index);
                 list.ClearSelection();
                 GUIUtility.keyboardControl = 0;
                 EditorGUIUtility.editingTextField = false;
@@ -428,6 +452,31 @@ namespace YLFramework.Editor.StateMachine
             list.serializedProperty = group == null
                 ? transitionProperty.FindPropertyRelative(nameof(FsmTransitionData.conditions))
                 : GetGroupConditionsProperty(transitionProperty, transition.groupConditions.IndexOf(group));
+        }
+
+        private static void AddCondition(RuntimeFsmController controller, FsmTransitionData transition, GroupCondition group)
+        {
+            if (group == null)
+            {
+                FsmConditionFactory.CreateCondition(controller, transition);
+            }
+            else
+            {
+                FsmConditionFactory.AddGroupCondition(controller, group);
+            }
+        }
+
+        private static void RemoveCondition(RuntimeFsmController controller, FsmTransitionData transition,
+            GroupCondition group, int index)
+        {
+            if (group == null)
+            {
+                FsmConditionFactory.DeleteCondition(controller, transition, index);
+            }
+            else
+            {
+                FsmConditionFactory.RemoveGroupCondition(controller, group, index);
+            }
         }
 
         private void ApplyReorder(RuntimeFsmController controller, FsmTransitionData transition, GroupCondition group)
@@ -457,6 +506,7 @@ namespace YLFramework.Editor.StateMachine
             controller.Save();
             controller.ClearCache();
             ClearLists();
+            _detailsChanged = true;
             FsmEditorWindow.SyncGraphAfterConditionReorder(controller);
         }
 
@@ -488,6 +538,17 @@ namespace YLFramework.Editor.StateMachine
             }
         }
 
+        private static void ShowParameterPicker(Rect rect, FsmConditionData condition, RuntimeFsmController controller,
+            System.Func<bool> mayApply, System.Action<FsmParameterData> addSelected = null)
+        {
+            float width = Mathf.Max(MinParameterPopupWidth, rect.width);
+            PopupWindow.Show(rect, new FsmSelectParamWindow(width, condition, controller)
+            {
+                MayApply = mayApply,
+                AddSelected = addSelected
+            });
+        }
+
         private void DrawCondition(Rect rect, RuntimeFsmController controller, FsmConditionData condition)
         {
             rect.y += 2f;
@@ -498,7 +559,7 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            const float ColumnSpacing = 4f;
+            const float ColumnSpacing = FsmConditionInspector.ColumnSpacing;
             float parameterWidth = (rect.width - ColumnSpacing) * 0.44f;
             var parameterRect = new Rect(rect.x, rect.y, parameterWidth, rect.height);
             Rect valueRect;
@@ -521,12 +582,12 @@ namespace YLFramework.Editor.StateMachine
             {
                 if (EditorGUI.DropdownButton(parameterRect, parameterLabel, FocusType.Keyboard, popupStyle))
                 {
-                    float width = Mathf.Max(MinParameterPopupWidth, parameterRect.width);
-                    PopupWindow.Show(parameterRect, new FsmSelectParamWindow(width, condition, controller));
+                    ShowParameterPicker(parameterRect, condition, controller,
+                        () => this && controller && GetParameterError(controller) == null);
                 }
             }
 
-            var parameter = controller.GetParameterData(parameterName);
+            var parameter = FindParameter(controller, parameterName);
             if (parameter == null)
             {
                 EditorGUI.LabelField(valueRect, string.IsNullOrEmpty(parameterName) ? "尚未选择参数" : "参数已失效",
@@ -534,7 +595,14 @@ namespace YLFramework.Editor.StateMachine
             }
             else if (parameter.parameterType == ParameterType.Trigger)
             {
-                EditorGUI.LabelField(valueRect, _triggerConditionLabel, EditorStyles.miniLabel);
+                if (FsmConditionInspector.NeedsRawValue(ParameterType.Trigger, condition))
+                {
+                    FsmConditionInspector.DrawNumber(valueRect, condition, controller, ParameterType.Trigger);
+                }
+                else
+                {
+                    EditorGUI.LabelField(valueRect, _triggerConditionLabel, EditorStyles.miniLabel);
+                }
             }
             else if (_conditionInspectors.TryGetValue(parameter.parameterType, out var inspector))
             {

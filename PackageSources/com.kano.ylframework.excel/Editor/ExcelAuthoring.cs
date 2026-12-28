@@ -26,14 +26,17 @@ namespace YLFramework.Integrations.Excel.Editor
         /// <exception cref="InvalidOperationException">存在空行对象、列类型冲突或没有可导出的字段。</exception>
         /// <exception cref="FormatException">输出扩展名不符或引用字段无法表示为稳定资产标识。</exception>
         /// <exception cref="DirectoryNotFoundException">目标目录不存在。</exception>
-        public static void ListToExcel<T>(IEnumerable<T> values, string path, string sheetName = "Sheet1")
+        public static void ListToExcel<T>(IEnumerable<T> values, string path, string sheetName = "Sheet1") =>
+            ExportList(values, new ExcelOutput(path), sheetName);
+
+        internal static void ExportList<T>(IEnumerable<T> values, ExcelOutput output, string sheetName = "Sheet1")
         {
             if (values == null)
             {
                 throw new ArgumentNullException(nameof(values));
             }
 
-            Export(values.Cast<object>().ToList(), typeof(T), path, sheetName, includeType: false);
+            Export(values.Cast<object>().ToList(), typeof(T), output, sheetName, includeType: false);
         }
 
         /// <summary>将工作表转换为新行对象，预览确认后整体替换列表内容。</summary>
@@ -157,8 +160,8 @@ namespace YLFramework.Integrations.Excel.Editor
                 }
 
                 var table = ExcelTable.Read(path, sheetName, excludePrefix);
-                string originalHash = ExcelFiles.Hash(jsonPath);
-                string original = File.Exists(jsonPath) ? File.ReadAllText(jsonPath) : null;
+                var output = ExcelOutput.Capture(jsonPath, "JSON 目标在预览后已变更。请重新生成预览。");
+                string original = output.ExistedAtCapture ? File.ReadAllText(output.Path) : null;
                 var data = new List<Dictionary<string, object>>();
                 foreach (var row in table.Rows)
                 {
@@ -181,16 +184,11 @@ namespace YLFramework.Integrations.Excel.Editor
                     ? new Dictionary<string, string>()
                     : new Dictionary<string, string> { [jsonPath] = original };
                 plan.Diff(before, new Dictionary<string, string> { [jsonPath] = json });
-                plan.Prepare(() =>
+                plan.Prepare(() => output.Write(temporary =>
                 {
+                    File.WriteAllText(temporary, json, new UTF8Encoding(false));
                     table.AssertUnchanged();
-                    if (originalHash != ExcelFiles.Hash(jsonPath))
-                    {
-                        throw new InvalidOperationException("JSON 目标在预览后已变更。请重新生成预览。");
-                    }
-
-                    ExcelFiles.WriteAtomic(jsonPath, temporary => File.WriteAllText(temporary, json, new UTF8Encoding(false)));
-                });
+                }));
             }
             catch (Exception e)
             {
@@ -299,7 +297,8 @@ namespace YLFramework.Integrations.Excel.Editor
             return snapshot;
         }
         // 合并声明类型与所需具体类型的列定义，拒绝同名异型列后按协议导出各行。
-        private static void Export(IReadOnlyList<object> values, Type baseType, string path, string sheetName, bool includeType)
+        private static void Export(IReadOnlyList<object> values, Type baseType, ExcelOutput output,
+            string sheetName, bool includeType)
         {
             if (values.Any(value => value == null))
             {
@@ -361,7 +360,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
                 data.Add(row);
             }
-            ExcelTable.Write(path, columns, data, sheetName);
+            ExcelTable.Write(output, columns, data, sheetName);
         }
     }
 }

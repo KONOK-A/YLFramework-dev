@@ -6,6 +6,7 @@ using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchFocus;
 
 namespace YLFramework.Editor.Resource
@@ -38,7 +39,7 @@ namespace YLFramework.Editor.Resource
             {
                 get;
             }
-            internal Label Arrow
+            internal YLEditorIcon Arrow
             {
                 get;
             }
@@ -50,7 +51,7 @@ namespace YLFramework.Editor.Resource
                 Header = Styled(new VisualElement { name = "workbench-" + id + "s-header" }, "yl-sidebar-section-header");
                 Toggle = Styled(new Button { name = "workbench-toggle-" + id + "s" }, "yl-sidebar-section-toggle");
                 Toggle.displayTooltipWhenElided = false;
-                Arrow = Styled(LiteralLabel("▾"), "yl-sidebar-arrow");
+                Arrow = Styled(new YLEditorIcon("chevron-right", 13), "yl-sidebar-arrow");
                 var title = Styled(LiteralLabel(caption), "yl-pane-title");
                 Count = Styled(LiteralLabel(""), "yl-sidebar-section-count");
                 Count.name = "workbench-" + id + "s-count";
@@ -163,7 +164,7 @@ namespace YLFramework.Editor.Resource
                 {
                     section.Toggle.Focus();
                     // 标题换父级会中断原生过渡。挂回面板后再让指针操作从上一朝向起步。
-                    ResourceWorkbenchInteraction.Enter(section.Arrow, "yl-arrow-enter");
+                    YLEditorInteraction.Enter(section.Arrow, "yl-arrow-enter");
                 }
 
                 bool hasExpandedSection = groups.IsExpanded || labels.IsExpanded;
@@ -192,16 +193,12 @@ namespace YLFramework.Editor.Resource
             toggle.name = "workbench-toggle-group-search";
             toggle.tooltip = "搜索分组";
             toggle.SetEnabled(_settings);
-            toggle.Add(new Image
-            {
-                image = EditorGUIUtility.IconContent("Search Icon").image,
-                pickingMode = PickingMode.Ignore
-            });
+            toggle.Add(new YLEditorIcon("search"));
             groups.Header.Insert(1, toggle);
-            var header = Styled(new VisualElement(), "yl-group-search");
+            var header = Styled(new VisualElement(), "yl-search-wrapper", "yl-group-search");
             header.style.display = DisplayStyle.None;
             header.Add(_groupSearch);
-            ResourceWorkbenchInteraction.BindSearchFocus(_groupSearch);
+            YLEditorSearch.Bind(_groupSearch);
             groups.Header.Insert(1, header);
             _noGroups.AddToClassList("yl-clear-group-search");
             _noGroups.clicked += () =>
@@ -301,11 +298,7 @@ namespace YLFramework.Editor.Resource
         {
             var button = SidebarButton(caption, click);
             button.name = name;
-            button.Insert(0, Styled(new Image
-            {
-                image = EditorGUIUtility.IconContent(iconName).image,
-                pickingMode = PickingMode.Ignore
-            }, "yl-sidebar-view-icon"));
+            button.Insert(0, Styled(new YLEditorIcon(iconName), "yl-sidebar-view-icon"));
             count = CreateSidebarCount(0);
             button.Add(count);
             return button;
@@ -406,7 +399,7 @@ namespace YLFramework.Editor.Resource
         private static void MarkSidebarFilter(Button button)
         {
             button.AddToClassList("yl-choice-filter");
-            var check = Styled(new Label("✓") { pickingMode = PickingMode.Ignore }, "yl-choice-check");
+            var check = Styled(new YLEditorIcon("check"), "yl-choice-check");
             var count = button.Q<Label>(className: "yl-group-count");
             button.Insert(count == null ? button.childCount : button.IndexOf(count), check);
         }
@@ -429,7 +422,8 @@ namespace YLFramework.Editor.Resource
             }
             if (group.DefaultLabel is string defaultLabel)
             {
-                var badge = Styled(LiteralLabel(defaultLabel), "yl-group-status", "yl-group-status-default");
+                var caption = defaultLabel == "默认分组" ? "默认" : defaultLabel;
+                var badge = Styled(LiteralLabel(caption), "yl-group-status", "yl-group-status-default");
                 badge.name = "workbench-group-default-badge";
                 badge.pickingMode = PickingMode.Ignore;
                 badges.Add(badge);
@@ -457,7 +451,7 @@ namespace YLFramework.Editor.Resource
             var label = Styled(LiteralLabel(caption), "yl-group-button-label");
             label.pickingMode = PickingMode.Ignore;
             button.Add(label);
-            ResourceWorkbenchInteraction.ShowClippedText(button, label);
+            YLEditorInteraction.ShowClippedText(button, label);
             return button;
         }
 
@@ -522,8 +516,8 @@ namespace YLFramework.Editor.Resource
                 var title = Styled(LiteralLabel(caption), "yl-filter-title");
                 title.pickingMode = PickingMode.Ignore;
                 chip.Add(title);
-                chip.Add(Styled(new Label("×") { pickingMode = PickingMode.Ignore }, "yl-filter-remove"));
-                ResourceWorkbenchInteraction.ShowClippedText(chip, title, tooltipIncludesFullText: true);
+                chip.Add(Styled(new YLEditorIcon("x", 12), "yl-filter-remove"));
+                YLEditorInteraction.ShowClippedText(chip, title, tooltipIncludesFullText: true);
                 _filterChips.Add(chip);
                 return chip;
             }

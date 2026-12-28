@@ -7,6 +7,7 @@ using UnityEngine.TestTools;
 using YLFramework.Attributes;
 using YLFramework.Editor.Foundation;
 using YLFramework.Editor.Common;
+using YLFramework.Testing.Editor;
 
 namespace YLFramework.Core.Editor.Tests
 {
@@ -149,15 +150,16 @@ namespace YLFramework.Core.Editor.Tests
         public void SerializedPropertyClipboardConsumerResolvesUnityEditorTypeAndRoundTripsValue()
         {
             var target = ScriptableObject.CreateInstance<Fixture>();
-            string clipboard = EditorGUIUtility.systemCopyBuffer;
             try
             {
                 using var serialized = new SerializedObject(target);
                 var source = serialized.FindProperty("data.value");
                 var destination = serialized.FindProperty("readOnlyData.value");
                 source.intValue = 42;
-                source.CopyToClipboard();
+                using var clipboard = new TestClipboard();
+                clipboard.Write(() => source.CopyToClipboard());
                 Assert.That(destination.IsCanPaste(), Is.True);
+                clipboard.RequireCurrent();
                 destination.PasteFromClipboard();
                 Assert.That(destination.intValue, Is.EqualTo(42));
                 serialized.ApplyModifiedProperties();
@@ -165,7 +167,6 @@ namespace YLFramework.Core.Editor.Tests
             }
             finally
             {
-                EditorGUIUtility.systemCopyBuffer = clipboard;
                 UnityEngine.Object.DestroyImmediate(target);
             }
         }

@@ -4,6 +4,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchFocus;
 
 namespace YLFramework.Editor.Resource
@@ -129,7 +130,7 @@ namespace YLFramework.Editor.Resource
             _label = _state.Label;
             _isShowingGroupDetail = _state.IsShowingGroupDetail;
             _isMissingFilterActive = _state.IsMissingFilterActive;
-            Root = Styled(new VisualElement { name = "workbench-authoring" }, "yl-authoring");
+            Root = Styled(new VisualElement { name = "workbench-authoring" }, "yl-authoring", YLEditorFeedback.Scope);
             Root.style.flexGrow = 1;
             Root.style.minHeight = 0;
             Root.RegisterCallback<GeometryChangedEvent>(OnResize);
@@ -139,9 +140,9 @@ namespace YLFramework.Editor.Resource
             sidebar.RegisterCallback<GeometryChangedEvent>(evt =>
                 sidebar.EnableInClassList("yl-sidebar-short", evt.newRect.height < 350));
             var views = Styled(new VisualElement { name = "workbench-sidebar-views" }, "yl-sidebar-views");
-            _allEntries = CreateQuickView("workbench-group-all", "全部条目", "DefaultAsset Icon",
+            _allEntries = CreateQuickView("workbench-group-all", "全部条目", "list",
                 () => SelectGroup(null), out _allCount);
-            _missingAssets = CreateQuickView("workbench-show-missing-assets", "丢失资产", "console.warnicon.sml",
+            _missingAssets = CreateQuickView("workbench-show-missing-assets", "丢失资产", "triangle-alert",
                 () => SelectMissingAssets(!_isMissingFilterActive), out _missingCount);
             _missingAssets.AddToClassList("yl-missing-filter");
             MarkSidebarFilter(_missingAssets);
@@ -150,7 +151,9 @@ namespace YLFramework.Editor.Resource
             views.Add(_missingAssets);
             sidebar.Add(views);
 
-            var newGroup = Button("+ 新建", "yl-sidebar-action", () => BeginGroupLifecycle(ResourceGroupLifecycleEdits.Operation.Create));
+            var newGroup = Button("新建", "yl-sidebar-action",
+                () => BeginGroupLifecycle(ResourceGroupLifecycleEdits.Operation.Create));
+            YLEditorIcon.Leading(newGroup, "plus");
             newGroup.name = "workbench-new-group";
             newGroup.SetEnabled(_settings);
             _clearLabel = Button("清除", "yl-sidebar-action", () => SelectLabel(null));
@@ -185,7 +188,7 @@ namespace YLFramework.Editor.Resource
             var actions = Styled(new VisualElement(), "yl-entry-tools-actions");
             tools.Add(actions);
             _summary = Styled(new Label { name = "workbench-entry-count" }, "yl-muted", "yl-selected-summary");
-            ResourceWorkbenchInteraction.ShowClippedText(_summary, _summary, tooltipIncludesFullText: true);
+            YLEditorInteraction.ShowClippedText(_summary, _summary, tooltipIncludesFullText: true);
             actions.Add(_summary);
             actions.Add(Styled(new VisualElement(), "yl-entry-command-divider"));
             var commands = Styled(new VisualElement(), "yl-entry-actions");
@@ -204,9 +207,10 @@ namespace YLFramework.Editor.Resource
             _address.name = "workbench-edit-addresses";
             _labels = Button("编辑标签", "yl-secondary", () => BeginSelectedEdit(ResourceEntryEditView.Operation.Labels));
             _labels.name = "workbench-edit-labels";
-            _moreActions = Button("更多 ▾", "yl-secondary", OpenMoreActions);
+            _moreActions = Button("更多", "yl-secondary", OpenMoreActions);
+            YLEditorIcon.Dropdown(_moreActions);
             _moreActions.name = "workbench-more-actions";
-            ResourceWorkbenchMenu.BindTrigger(_moreActions);
+            YLEditorMenu.BindTrigger(_moreActions);
             commands.Add(_add);
             commands.Add(_viewDetails);
             commands.Add(_createAtlas);
@@ -237,7 +241,7 @@ namespace YLFramework.Editor.Resource
             main.Add(_entryFeedbackActions);
 
             _table = CreateTable();
-            ResourceWorkbenchInteraction.BindColumnLayout(_table.Q<ScrollView>().contentViewport, UpdateTableColumns);
+            YLEditorInteraction.BindColumnLayout(_table.Q<ScrollView>().contentViewport, UpdateTableColumns);
             RegisterTableInteractions();
             var entries = new VisualElement { name = "workbench-entry-drop-zone" };
             entries.style.flexGrow = 1;
@@ -276,7 +280,8 @@ namespace YLFramework.Editor.Resource
             _details.style.minHeight = 0;
             var detailBar = Styled(new VisualElement(), "yl-authoring-details-header");
             detailBar.Add(Styled(new Label("详情"), "yl-pane-title"));
-            _closeDetails = Button("×", "yl-secondary", () => CloseDrawer(animate: true));
+            _closeDetails = Button("", "yl-secondary", () => CloseDrawer(animate: true));
+            _closeDetails.Add(new YLEditorIcon("x"));
             _closeDetails.name = "workbench-close-details";
             _closeDetails.tooltip = "收起详情";
             _closeDetails.AddToClassList("yl-detail-close");
@@ -292,7 +297,7 @@ namespace YLFramework.Editor.Resource
             _details.Add(_policyHost);
             _detailsPane.Add(_details);
             RegisterDetailInteractions();
-            ResourceWorkbenchInteraction.BindCollection(_table);
+            YLEditorInteraction.BindCollection(_table);
             UpdateDrawer();
             Refresh(restoreState: true);
         }

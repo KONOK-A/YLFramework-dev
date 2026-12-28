@@ -5,9 +5,11 @@ using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Editor.Core;
 using YLFramework.Editor.Core.Analyzers;
 using YLFramework.Editor.Help;
@@ -190,7 +192,9 @@ namespace YLFramework.Tests.Help
                 {
                     window.SelectModule(registration.Id);
                     var query = registration.Id == "core" ? "YL0011" : "CustomPropertyGui";
-                    Set(window, "search", query);
+                    var root = window.rootVisualElement;
+                    var search = root.Q<ToolbarSearchField>("ProjectHelpSearch");
+                    search.value = query;
                     window.Repaint();
                     for (var frame = 0; frame < 60 && (Get<bool>(window, "_needsReload") ||
                         Get<HelpPage[]>(window, "_visibleTopics").All(p => !p.Matches(query))); frame++)
@@ -203,11 +207,15 @@ namespace YLFramework.Tests.Help
                     var highlights = Get<HelpSearchHighlight>(window, "_highlights");
                     var ranges = Get<System.Collections.Generic.Dictionary<string, HelpSearchHighlight.Range[]>>(highlights, "_ranges");
                     Assert.That(ranges.Keys.Any(text => text.Contains(query)), Is.True, "The actual reader must render the guide.");
-                    Click(window, new HelpHeaderLayout(window.position.width).Clear.center);
-                    Click(window, new HelpHeaderLayout(window.position.width).Tab(1).center);
+                    search.value = "";
+                    var api = root.Q<Button>("help-tab-1");
+                    for (var frame = 0; frame < 60 && !(api.worldBound.width > 0); frame++)
+                    {
+                        yield return null;
+                    }
+                    Click(window, api.worldBound.center);
                     Assert.That(Get<int>(window, "tab"), Is.EqualTo(1));
-                    Set(window, "search", registration.Id == "core" ? "View.RegisterEvent" : "EventBus.Register");
-                    Set(window, "_filterKey", null);
+                    search.value = registration.Id == "core" ? "View.RegisterEvent" : "EventBus.Register";
                     window.Repaint();
                     yield return null;
                     yield return null;
@@ -303,7 +311,6 @@ namespace YLFramework.Tests.Help
         private static int RegistrySubscribers() => ((Delegate)typeof(HelpRegistry)
             .GetField("Changed", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null))?.GetInvocationList().Length ?? 0;
         private static T Get<T>(object instance, string name) => (T)instance.GetType().GetField(name, PrivateInstance).GetValue(instance);
-        private static void Set(HelpWindow window, string name, object value) => typeof(HelpWindow).GetField(name, PrivateInstance).SetValue(window, value);
         private static void Click(EditorWindow window, Vector2 point)
         {
             window.SendEvent(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = point });

@@ -137,7 +137,7 @@ namespace YLFramework.Editor.StateMachine
 
                     if (controller != null && !string.IsNullOrEmpty(controller.OriginGuid) && _runtimeFsmControllerGuid != controller.OriginGuid)
                     {
-                        EditorPrefs.SetString("YL.AssetFSMRuntimeFSMControllerGUID", controller.OriginGuid);
+                        FsmPreferences.ControllerGuid = controller.OriginGuid;
                         _runtimeFsmControllerGuid = controller.OriginGuid;
                     }
 
@@ -241,11 +241,11 @@ namespace YLFramework.Editor.StateMachine
         {
             get
             {
-                return EditorPrefs.GetInt("YL.AssetFSMControllerInstanceID", 0);
+                return FsmPreferences.GetInt("YL.AssetFSMControllerInstanceID");
             }
             set
             {
-                EditorPrefs.SetInt("YL.AssetFSMControllerInstanceID", value);
+                FsmPreferences.SetInt("YL.AssetFSMControllerInstanceID", value);
 
                 UnityEngine.Object obj = null;
 
@@ -274,11 +274,11 @@ namespace YLFramework.Editor.StateMachine
         {
             get
             {
-                return EditorPrefs.GetString("YL.AssetFSMRuntimeFSMControllerGUID", string.Empty);
+                return FsmPreferences.ControllerGuid;
             }
             set
             {
-                EditorPrefs.SetString("YL.AssetFSMRuntimeFSMControllerGUID", value);
+                FsmPreferences.ControllerGuid = value;
                 string path = AssetDatabase.GUIDToAssetPath(value);
                 RuntimeFsmController = AssetDatabase.LoadAssetAtPath<RuntimeFsmController>(path);
             }
@@ -289,7 +289,7 @@ namespace YLFramework.Editor.StateMachine
         {
             get
             {
-                return EditorPrefs.GetInt("FSMControllerIndex", 0);
+                return FsmPreferences.GetInt("FSMControllerIndex");
             }
             set
             {
@@ -298,7 +298,7 @@ namespace YLFramework.Editor.StateMachine
                     return;
                 }
 
-                EditorPrefs.SetInt("FSMControllerIndex", value);
+                FsmPreferences.SetInt("FSMControllerIndex", value);
 
                 RefreshRuntimeFsmControllerGuid();
             }

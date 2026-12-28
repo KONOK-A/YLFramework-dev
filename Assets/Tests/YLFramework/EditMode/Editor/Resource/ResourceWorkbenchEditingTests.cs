@@ -236,6 +236,54 @@ namespace YLFramework.Tests.Resource
         }
 
         [Test]
+        public void IconPreviewSeparatesTheSourceFromPlaceholdersAndClearsRecycledRows()
+        {
+            var resolver = EditorAssetTool.PreviewResolver;
+            var view = new Image();
+            var source = new TextAsset("预览目标");
+            try
+            {
+                EditorAssetTool.PreviewResolver = (_, _) => throw new InvalidOperationException("地址冲突");
+                Assert.That(EditorAssetTool.GetIconPreview(null, "").IsEmpty, Is.True);
+                var partial = EditorAssetTool.GetIconPreview("ui", "");
+                Assert.That(partial.Error, Does.Contain("补全"));
+                var missing = EditorAssetTool.GetIconPreview("ui", "hero");
+                Assert.That(missing.Asset, Is.Null);
+                Assert.That(missing.Hint, Does.Contain("地址冲突"));
+                Assert.That(missing.ToGUIContent().image, Is.Not.Null);
+                YLEditorIcon.BindPreview(view, missing);
+                Assert.That(view.ClassListContains("yl-icon-triangle-alert"), Is.True);
+                Assert.That(view.image, Is.Null);
+
+                var noTexture = new EditorAssetTool.IconPreview(source, null);
+                YLEditorIcon.BindPreview(view, noTexture);
+                Assert.That(view.ClassListContains("yl-icon-image-off"), Is.True);
+                Assert.That(view.ClassListContains("yl-icon-triangle-alert"), Is.False);
+                EditorAssetTool.PreviewResolver = (_, _) => source;
+                var resolved = EditorAssetTool.GetIconPreview("ui", "hero");
+                Assert.That(resolved.Asset, Is.SameAs(source));
+                Assert.That(resolved.Image, Is.Not.SameAs(source));
+
+                EditorAssetTool.PreviewResolver = (_, _) => Texture2D.whiteTexture;
+                YLEditorIcon.BindPreview(view, EditorAssetTool.GetIconPreview("ui", "hero"));
+                Assert.That(view.image, Is.SameAs(Texture2D.whiteTexture));
+                Assert.That(view.ClassListContains("yl-icon-image-off"), Is.False);
+                Assert.That(view.ClassListContains("yl-icon-triangle-alert"), Is.False);
+                Assert.That(view.tooltip, Is.Null.Or.Empty);
+                YLEditorIcon.BindPreview(view, default);
+                Assert.That(view.image, Is.Null);
+
+                EditorAssetTool.PreviewResolver = (_, _) => throw new NotSupportedException();
+                Assert.Throws<NotSupportedException>(() => EditorAssetTool.GetIconPreview("ui", "hero"));
+            }
+            finally
+            {
+                EditorAssetTool.PreviewResolver = resolver;
+                Object.DestroyImmediate(source);
+            }
+        }
+
+        [Test]
         public void IconPreviewUsesOnlyTheRegisteredProjectAddressAndHonorsExplicitOverrides()
         {
             Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");
@@ -1180,7 +1228,7 @@ namespace YLFramework.Tests.Resource
                 var apply = dialog.Q<Button>("workbench-apply-edit");
                 var preview = dialog.Q<ListView>("workbench-edit-changes");
                 yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "original folder registration");
-                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection");
+                var mode = dialog.Q<YLEditorMenu.SelectField<CollectionMode>>("workbench-add-collection");
                 Assert.That(mode, Is.Not.Null, "The Add dialog must offer a folder expansion mode.");
                 var depth = dialog.Q<IntegerField>("workbench-add-depth");
                 Assert.That(depth, Is.Not.Null, "The Add dialog must allow selecting an exact folder depth.");
@@ -1194,7 +1242,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(depth.parent.style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(depth.tooltip, Does.Contain("直接子文件夹").And.Contain("第 1 层"));
                 Assert.That(depth.parent.Q(className: "yl-depth-hint"), Is.Null);
-                var relative = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var relative = dialog.Q<YLEditorMenu.SelectField<AddressRule>>("workbench-add-address-mode");
                 relative.value = AddressRule.Relative;
                 Assert.That(dialog.Q("workbench-keep-extension").style.display.value, Is.EqualTo(DisplayStyle.None));
                 depth.value = -1;
@@ -1224,7 +1272,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(preview.itemsSource.Count, Is.EqualTo(2));
                 Assert.That(_settings.FindAssetEntry(shop), Is.Null);
                 mode.value = CollectionMode.DirectAssets;
-                var filter = dialog.Q<ResourceWorkbenchMenu.SelectField<Filter>>("workbench-add-type");
+                var filter = dialog.Q<YLEditorMenu.SelectField<Filter>>("workbench-add-type");
                 filter.value = Filter.TextAsset;
                 yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "top-level main assets");
                 Assert.That(preview.itemsSource.Cast<string>().Single(), Does.Contain("/direct.txt"));
@@ -1275,9 +1323,9 @@ namespace YLFramework.Tests.Resource
                 var apply = dialog.Q<Button>("workbench-apply-edit");
                 var preview = dialog.Q<ListView>("workbench-edit-changes");
                 var messages = dialog.Q("workbench-edit-messages");
-                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection");
-                var filter = dialog.Q<ResourceWorkbenchMenu.SelectField<Filter>>("workbench-add-type");
-                var address = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var mode = dialog.Q<YLEditorMenu.SelectField<CollectionMode>>("workbench-add-collection");
+                var filter = dialog.Q<YLEditorMenu.SelectField<Filter>>("workbench-add-type");
+                var address = dialog.Q<YLEditorMenu.SelectField<AddressRule>>("workbench-add-address-mode");
                 mode.value = CollectionMode.RecursiveAssets;
                 address.value = AddressRule.Filename;
                 yield return WaitForDialogLayout(() => preview.itemsSource?.Count == 24, "conflicting filenames");
@@ -1468,7 +1516,7 @@ namespace YLFramework.Tests.Resource
                 Chapter().value = true;
                 yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "labelled files");
                 Assert.That(policy.text, Does.Contain("不发布标签"));
-                dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
+                dialog.Q<YLEditorMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
                     CollectionMode.KeepFolders;
                 yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "unlabelled folder");
                 Assert.That(policy.text, Does.Not.Contain("不发布标签"));
@@ -1485,7 +1533,7 @@ namespace YLFramework.Tests.Resource
 
             IEnumerator CheckAddress(VisualElement dialog)
             {
-                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var mode = dialog.Q<YLEditorMenu.SelectField<AddressRule>>("workbench-add-address-mode");
                 var apply = dialog.Q<Button>("workbench-apply-edit");
                 var changes = dialog.Q<ListView>("workbench-edit-changes");
                 var custom = dialog.Q<TextField>("workbench-add-custom-address");
@@ -1530,7 +1578,7 @@ namespace YLFramework.Tests.Resource
 
             IEnumerator CheckRegistration(VisualElement dialog)
             {
-                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var mode = dialog.Q<YLEditorMenu.SelectField<AddressRule>>("workbench-add-address-mode");
                 var apply = dialog.Q<Button>("workbench-apply-edit");
                 yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "new entry");
                 mode.value = mode.Choices.Last();
@@ -1594,6 +1642,10 @@ namespace YLFramework.Tests.Resource
                 var display = picker.Q(className: "unity-object-field-display");
                 var selector = picker.Q(className: "unity-object-field__selector");
                 Assert.That(display.visible && selector.visible, Is.True);
+                Assert.That(selector.worldBound.center.y, Is.EqualTo(display.worldBound.center.y).Within(1));
+                Assert.That(selector.worldBound.height, Is.GreaterThanOrEqualTo(display.worldBound.height - 1));
+                Assert.That(selector.worldBound.width, Is.GreaterThanOrEqualTo(20));
+                Assert.That(selector.panel.Pick(selector.worldBound.center), Is.SameAs(selector));
                 Assert.That(display.Query<Image>().ToList().Any(image => image.image && image.visible &&
                     image.resolvedStyle.display != DisplayStyle.None && image.worldBound.Overlaps(prompt.worldBound)), Is.False);
                 var first = sources.GetRootElementForIndex(0).Q<Label>("workbench-source-name");
@@ -1676,7 +1728,7 @@ namespace YLFramework.Tests.Resource
 
             IEnumerator CheckDraft(VisualElement dialog)
             {
-                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var mode = dialog.Q<YLEditorMenu.SelectField<AddressRule>>("workbench-add-address-mode");
                 var field = dialog.Q<TextField>("workbench-add-custom-address");
                 var picker = dialog.Q<ObjectField>("workbench-add-asset-picker");
                 var sources = dialog.Q<ListView>("workbench-add-sources");
@@ -1737,7 +1789,7 @@ namespace YLFramework.Tests.Resource
 
             IEnumerator CheckReplacement(VisualElement dialog)
             {
-                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var mode = dialog.Q<YLEditorMenu.SelectField<AddressRule>>("workbench-add-address-mode");
                 var custom = dialog.Q<TextField>("workbench-add-custom-address");
                 var apply = dialog.Q<Button>("workbench-apply-edit");
                 yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "original source");
@@ -1797,7 +1849,7 @@ namespace YLFramework.Tests.Resource
                 window.Focus();
                 if (expandedFolder)
                 {
-                    dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
+                    dialog.Q<YLEditorMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
                         CollectionMode.RecursiveAssets;
                 }
                 else
@@ -1805,7 +1857,7 @@ namespace YLFramework.Tests.Resource
                     dialog.Q<ObjectField>("workbench-add-asset-picker").value =
                         AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(shop));
                 }
-                dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode").value =
+                dialog.Q<YLEditorMenu.SelectField<AddressRule>>("workbench-add-address-mode").value =
                     AddressRule.Filename;
                 var prefix = dialog.Q<TextField>("workbench-add-prefix");
                 var apply = dialog.Q<Button>("workbench-apply-edit");
@@ -1970,7 +2022,7 @@ namespace YLFramework.Tests.Resource
                 window.Focus();
                 if (expandedFolder)
                 {
-                    dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
+                    dialog.Q<YLEditorMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
                         CollectionMode.RecursiveAssets;
                 }
                 else
@@ -2105,7 +2157,7 @@ namespace YLFramework.Tests.Resource
 
             IEnumerator CheckPrefix(VisualElement dialog)
             {
-                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var mode = dialog.Q<YLEditorMenu.SelectField<AddressRule>>("workbench-add-address-mode");
                 var apply = dialog.Q<Button>("workbench-apply-edit");
                 var prefix = dialog.Q<TextField>("workbench-add-prefix");
                 yield return WaitForDialogLayout(() => apply.enabledInHierarchy, "single asset");
@@ -2147,7 +2199,7 @@ namespace YLFramework.Tests.Resource
 
             IEnumerator CheckCollection(VisualElement dialog)
             {
-                dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
+                dialog.Q<YLEditorMenu.SelectField<CollectionMode>>("workbench-add-collection").value =
                     CollectionMode.RecursiveAssets;
                 yield return WaitForDialogLayout(() => dialog.Q<Button>("workbench-apply-edit").enabledInHierarchy,
                     "recursive collection");
@@ -2213,9 +2265,9 @@ namespace YLFramework.Tests.Resource
                 root.Q("workbench-shell").Add(ResourceWorkbenchAuthoringView.CreateModal(dialog, () => { }));
                 var apply = dialog.Q<Button>("workbench-apply-edit");
                 var preview = dialog.Q<ListView>("workbench-edit-changes");
-                var mode = dialog.Q<ResourceWorkbenchMenu.SelectField<CollectionMode>>("workbench-add-collection");
+                var mode = dialog.Q<YLEditorMenu.SelectField<CollectionMode>>("workbench-add-collection");
                 mode.value = CollectionMode.RecursiveAssets;
-                var address = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var address = dialog.Q<YLEditorMenu.SelectField<AddressRule>>("workbench-add-address-mode");
                 Assert.That(address.Choices, Has.Member(AddressRule.Relative));
                 address.value = AddressRule.Relative;
                 mode.value = CollectionMode.KeepFolders;
@@ -2375,7 +2427,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(drop.ClassListContains("yl-entry-drop-target"), Is.False);
                 DragAndDrop.PrepareStartDrag();
 
-                var target = dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-target-group");
+                var target = dialog.Q<YLEditorMenu.SelectField<string>>("workbench-edit-target-group");
                 var mode = dialog.Q("workbench-add-address-mode");
                 var oldWidth = dialog.style.width;
                 foreach (int width in new[] { 680, 380 })
@@ -2396,7 +2448,7 @@ namespace YLFramework.Tests.Resource
                 dialog.style.width = oldWidth;
                 yield return WaitForDialogLayout(() => target.layout.width > 0 && dialog.layout.width > 380, "restore add form");
                 target.value = _destination.Name;
-                var addressMode = dialog.Q<ResourceWorkbenchMenu.SelectField<AddressRule>>("workbench-add-address-mode");
+                var addressMode = dialog.Q<YLEditorMenu.SelectField<AddressRule>>("workbench-add-address-mode");
                 addressMode.value = AddressRule.Filename;
                 var keepExtension = dialog.Q<Toggle>("workbench-keep-extension");
                 Assert.That(keepExtension.text, Is.EqualTo("保留扩展名"));
@@ -2522,7 +2574,7 @@ namespace YLFramework.Tests.Resource
                 window.SendEvent(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = mousePosition });
                 window.SendEvent(new Event { type = EventType.MouseUp, button = 0, clickCount = 1, mousePosition = mousePosition });
                 yield return WaitForDialogLayout(() => table.selectedIndex == 0 && HasFocus(table), "pointer selection");
-                Assert.That(ResourceWorkbenchInteraction.IsPointer(table), Is.True);
+                Assert.That(YLEditorInteraction.IsPointer(table), Is.True);
 
                 SendEditKey(window, KeyCode.Delete, '\u007f');
                 var dialog = root.Q("workbench-edit-preview");
@@ -2922,7 +2974,7 @@ namespace YLFramework.Tests.Resource
                     var list = dialog.Q<ListView>(isAddress ? "workbench-edit-address-list" : "workbench-edit-label-list");
                     var scroll = list.Q<ScrollView>();
                     var cancel = dialog.Q<Button>("workbench-cancel-edit");
-                    VisualElement before = isAddress ? dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-edit-address-mode") : cancel;
+                    VisualElement before = isAddress ? dialog.Q<YLEditorMenu.SelectField<string>>("workbench-edit-address-mode") : cancel;
                     var preview = dialog.Q<ListView>("workbench-edit-changes");
                     VisualElement after = isAddress ? preview : dialog.Query<TextField>().ToList().Last();
                     yield return WaitForDialogLayout(() => preview.itemsSource?.Count == guids.Length &&

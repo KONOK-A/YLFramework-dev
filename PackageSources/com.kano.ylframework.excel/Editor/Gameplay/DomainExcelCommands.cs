@@ -52,6 +52,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                 });
             try
             {
+                plan.PreviewNameField = nameof(SkillConfigData.skillName);
                 CheckEntryOwners(plan, root, root.skills);
                 if (plan.CanCommit)
                 {
@@ -98,6 +99,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                 });
             try
             {
+                plan.PreviewNameField = nameof(BuffConfigData.buffName);
                 CheckEntryOwners(plan, root, root.buffs);
                 if (plan.CanCommit)
                 {
@@ -144,6 +146,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                 });
             try
             {
+                plan.PreviewNameField = nameof(MissionConfigData.missionName);
                 CheckEntryOwners(plan, root, root.missions);
                 if (plan.CanCommit)
                 {
@@ -188,6 +191,7 @@ namespace YLFramework.Integrations.DomainExcel.Editor
                 });
             try
             {
+                plan.PreviewNameField = nameof(EquipmentConfigData.equipmentName);
                 CheckEntryOwners(plan, root, root.Equipments);
                 if (plan.CanCommit)
                 {
@@ -243,11 +247,14 @@ namespace YLFramework.Integrations.DomainExcel.Editor
         /// <exception cref="InvalidOperationException">根不满足编辑条件、行与类型绑定不兼容或 ID 校验失败。</exception>
         /// <exception cref="FormatException">输出文件扩展名不符或资产引用无法稳定导出。</exception>
         /// <exception cref="DirectoryNotFoundException">输出目录不存在。</exception>
-        public static void ExportEquipment(EquipmentsConfig root, string path)
+        public static void ExportEquipment(EquipmentsConfig root, string path) =>
+            ExportEquipmentWorkbook(root, new ExcelOutput(path));
+
+        private static void ExportEquipmentWorkbook(EquipmentsConfig root, ExcelOutput output)
         {
             RequireEditableRoot(root);
-            ExcelAuthoring.ScriptableObjectToExcel(root.Equipments, path, "equipments", root.GetDataType());
-            RememberEquipmentWorkbook(root, path);
+            ExcelAuthoring.ExportScriptableObjects(root.Equipments, output, "equipments", root.GetDataType());
+            RememberEquipmentWorkbook(root, output.Path);
         }
         // 在系统文件浏览器中定位当前装备根记住的工作簿。
         [MenuItem(OpenEquipmentWorkbookMenu, false, 2115)]
@@ -451,26 +458,46 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             {
                 throw new InvalidOperationException("请选择技能、Buff、任务或装备配表，或其中的条目。");
             }
-            var path = SavePath(root.name);
-            if (path.Length == 0)
+            var path = EditorUtility.SaveFilePanel("导出条目工作簿", string.Empty, root.name, "xlsx");
+            ExportWorkbook(root, path, isMissionParameterWorkbook: false, ConfirmOverwrite);
+        }
+
+        private static bool ConfirmOverwrite(string message) =>
+            EditorUtility.DisplayDialog("覆盖整个工作簿", message, "覆盖", "取消");
+
+        private static void ExportWorkbook(ScriptableObject root, string path, bool isMissionParameterWorkbook,
+            Func<string, bool> confirmOverwrite)
+        {
+            string message = "现有工作表及格式将被替换。";
+            if (isMissionParameterWorkbook)
+            {
+                message += "请将任务参数导出到独立的 .params.xlsx 文件。";
+            }
+            var output = ExcelAuthoringCommands.ConfirmOutput(path, destination => confirmOverwrite(message + "\n" + destination));
+            if (output == null || !root)
             {
                 return;
             }
-            if (root is SkillsConfig skill)
+
+            if (isMissionParameterWorkbook)
             {
-                ExcelAuthoring.ScriptableObjectToExcel(skill.skills, path, "skills", skill.GetDataType());
+                ExcelAuthoring.ExportList(((MissionsConfig)root).parameters, output, "params");
+            }
+            else if (root is SkillsConfig skill)
+            {
+                ExcelAuthoring.ExportScriptableObjects(skill.skills, output, "skills", skill.GetDataType());
             }
             else if (root is BuffsConfig buff)
             {
-                ExcelAuthoring.ScriptableObjectToExcel(buff.buffs, path, "buffs", buff.GetDataType());
+                ExcelAuthoring.ExportScriptableObjects(buff.buffs, output, "buffs", buff.GetDataType());
             }
             else if (root is MissionsConfig mission)
             {
-                ExcelAuthoring.ScriptableObjectToExcel(mission.missions, path, "missions", mission.GetDataType());
+                ExcelAuthoring.ExportScriptableObjects(mission.missions, output, "missions", mission.GetDataType());
             }
             else if (root is EquipmentsConfig equipment)
             {
-                ExportEquipment(equipment, path);
+                ExportEquipmentWorkbook(equipment, output);
             }
         }
         // 参数复用公共预览，计划负责两阶段只读校验；成功后才保存根并刷新缓存。
@@ -499,11 +526,8 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             {
                 throw new InvalidOperationException("请选择任务配表或其中的条目。");
             }
-            var path = SavePath(root.name + ".params", isMissionParameterWorkbook: true);
-            if (path.Length != 0)
-            {
-                ExportParameters(root.parameters, path);
-            }
+            var path = EditorUtility.SaveFilePanel("导出任务参数工作簿", string.Empty, root.name + ".params", "xlsx");
+            ExportWorkbook(root, path, isMissionParameterWorkbook: true, ConfirmOverwrite);
         }
 
         [MenuItem(PreviewEntriesMenu, true)]
@@ -570,26 +594,6 @@ namespace YLFramework.Integrations.DomainExcel.Editor
             {
                 throw new InvalidOperationException($"领域脚本类型无效: ID={id}, class={name}");
             }
-        }
-        // 选择整本工作簿的输出路径并确认覆盖。导出任务参数时提醒使用独立工作簿。
-        private static string SavePath(string name, bool isMissionParameterWorkbook = false)
-        {
-            string title = isMissionParameterWorkbook ? "导出任务参数工作簿" : "导出条目工作簿";
-            var path = EditorUtility.SaveFilePanel(title, string.Empty, name, "xlsx");
-            if (path.Length == 0 || !File.Exists(path))
-            {
-                return path;
-            }
-
-            string message = "现有工作表及格式将被替换。";
-            if (isMissionParameterWorkbook)
-            {
-                message += "请将任务参数导出到独立的 .params.xlsx 文件。";
-            }
-
-            return EditorUtility.DisplayDialog("覆盖整个工作簿", message + "\n" + path, "覆盖", "取消")
-                ? path
-                : string.Empty;
         }
     }
 }

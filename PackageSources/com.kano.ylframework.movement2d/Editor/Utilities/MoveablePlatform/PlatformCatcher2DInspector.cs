@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using YLFramework.Platform2D;
@@ -6,9 +7,11 @@ using YLFramework.Platform2D;
 namespace YLFramework.Editor.Platform2D
 {
     /// <summary>编辑平台的局部检测线段，并只读显示最近已完成的检测。</summary>
-    [CustomEditor(typeof(PlatformCatcher2D))]
+    [CustomEditor(typeof(PlatformCatcher2D), true, isFallback = true)]
     public class PlatformCatcher2DInspector : UnityEditor.Editor
     {
+        private List<SerializedProperty> _extraFields;
+        private bool _showExtraFields = true;
         private SerializedProperty _areas;
         private bool _showHits;
         private int _sceneAreaCount;
@@ -23,12 +26,14 @@ namespace YLFramework.Editor.Platform2D
 
         private void OnEnable()
         {
+            _extraFields = MovementInspectorFields.Collect(serializedObject, typeof(PlatformCatcher2D));
             _areas = serializedObject.FindProperty("areas");
             _areas.isExpanded = true;
         }
 
         private void OnDisable()
         {
+            MovementInspectorFields.Release(_extraFields);
             MovementSceneEditing.Finish(this);
             _areas?.Dispose();
         }
@@ -52,6 +57,7 @@ namespace YLFramework.Editor.Platform2D
                 MovementSceneEditing.Finish(this);
             }
 
+            MovementInspectorFields.Draw(_extraFields, ref _showExtraFields);
             if (serializedObject.ApplyModifiedProperties())
             {
                 SceneView.RepaintAll();

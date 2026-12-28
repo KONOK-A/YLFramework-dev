@@ -7,13 +7,18 @@ using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.Playables;
 using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using YLFramework.Buff;
 using YLFramework.Mission;
+using YLFramework.Testing.EditorFixtures;
 using YLFramework.Skill;
 using YLFramework.Editor.Buff;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Mission;
 using YLFramework.Editor.Skill;
 #if UNITY_6000_2_OR_NEWER
@@ -36,6 +41,108 @@ namespace YLFramework.Tests.Extensions.Domain
             AssetDatabase.CreateFolder("Assets", System.IO.Path.GetFileName(_folder));
         }
         [TearDown] public void Cleanup() => DomainTestAssets.DeleteFolder(_folder, _absentParents);
+
+        [UnityTest]
+        public IEnumerator DerivedSkillWindowCanOwnInputBeforeOptingIntoTheDefaultSplit()
+        {
+            var previous = EditorWindow.focusedWindow;
+            var table = ScriptableObject.CreateInstance<SkillsConfig>();
+            var window = ScriptableObject.CreateInstance<CustomSkillWindow>();
+            try
+            {
+                window.SetCurrentConfigs(table);
+                window.ShowUtility();
+                window.position = new Rect(64, 80, 900, 510);
+                window.Focus();
+                for (int frame = 0; frame < 60 && !window.HasDrawn; frame++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                Assert.That(window.HasDrawn, Is.True);
+                var root = window.rootVisualElement;
+                var point = root.LocalToWorld(CustomSkillWindow.Target.center);
+                foreach (var type in new[] { EventType.MouseDown, EventType.MouseUp })
+                {
+                    window.SendEvent(new Event { type = type, mousePosition = point, button = 0, clickCount = 1 });
+                }
+                Assert.That(window.Clicks, Is.EqualTo(1));
+                window.SetCurrentConfigs(null);
+                yield return null;
+                window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.K });
+                Assert.That(window.Keys, Is.EqualTo(1));
+                Assert.That(root.Q("gameplay-toolbar"), Is.Null);
+
+                window.SetCurrentConfigs(table);
+                Assert.That(root.Q("gameplay-toolbar"), Is.Null);
+                window.HorizontalSplitPercent = 0.4f;
+                window.UseDefaultLayout = true;
+                for (int frame = 0; frame < 60 && Mathf.Abs(window.Left.width - 360) > 1; frame++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                Assert.That(window.Left.width, Is.EqualTo(360).Within(1));
+                Assert.That(window.Right.xMin, Is.GreaterThanOrEqualTo(window.Left.xMax));
+                Assert.That(window.Right.width, Is.GreaterThan(500));
+                Assert.That(root.Q("gameplay-search").visible, Is.True);
+                Assert.That(root.Q("gameplay-details"), Is.Not.Null);
+            }
+            finally
+            {
+                window.Close();
+                UnityEngine.Object.DestroyImmediate(table);
+                if (previous)
+                {
+                    previous.Focus();
+                }
+            }
+        }
+
+        private sealed class CustomSkillWindow : YLFramework.Editor.Skill.ConfigsWindow
+        {
+            internal static readonly Rect Target = new Rect(610, 120, 180, 32);
+            internal bool HasDrawn;
+            internal bool UseDefaultLayout;
+            internal int Clicks;
+            internal int Keys;
+            internal Rect Left;
+            internal Rect Right;
+
+            protected override void OnGUI()
+            {
+                if (UseDefaultLayout)
+                {
+                    base.OnGUI();
+                    return;
+                }
+                if (Event.current.type == EventType.Repaint)
+                {
+                    HasDrawn = true;
+                }
+                if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.K)
+                {
+                    Keys++;
+                    Event.current.Use();
+                }
+                if (GUI.Button(Target, "自绘整窗"))
+                {
+                    Clicks++;
+                }
+            }
+
+            protected override void DrawGuiLeft(Rect rect)
+            {
+                Left = rect;
+                base.DrawGuiLeft(rect);
+            }
+
+            protected override void DrawGuiRight(Rect rect)
+            {
+                Right = rect;
+                base.DrawGuiRight(rect);
+            }
+        }
 
         [TestCase("Skill")]
         [TestCase("Buff")]
@@ -773,7 +880,7 @@ namespace YLFramework.Tests.Extensions.Domain
                 Assert.That(Values()[0], Is.SameAs(first));
                 Undo.PerformRedo();
                 Assert.That((int)id.GetValue(Values()[0]), Is.EqualTo(copiedId));
-                treeType.GetMethod("Delete" + module, BindingFlags.NonPublic | BindingFlags.Instance).Invoke(tree, new object[] { (int)id.GetValue(first) });
+                DomainTestAssets.ConfirmEntryRemoval(tree, first);
                 Assert.That(Values().Count, Is.EqualTo(1));
                 var copy = (ScriptableObject)Values()[0];
                 EditorUtility.SetDirty(copy);
@@ -819,6 +926,74 @@ namespace YLFramework.Tests.Extensions.Domain
             Assert.That(EditorJsonUtility.ToJson(root), Does.Not.Contain("excel_path"));
         }
 
+        private sealed class MissionPickerHost : EditorWindow
+        {
+        }
+
+        [UnityTest]
+        public IEnumerator MissionPickerSkipsAmbiguousAndInvalidParametersWithoutLosingSearchResults()
+        {
+            var host = ScriptableObject.CreateInstance<MissionPickerHost>();
+            var table = ScriptableObject.CreateInstance<MissionsConfig>();
+            var mission = ScriptableObject.CreateInstance<MissionConfigData>();
+            mission.parent = table;
+            table.missions.Add(mission);
+            table.parameters.Add(new MissionParameter { name = "速度", type = MissionParamType.Float });
+            table.parameters.Add(new MissionParameter { name = "速度", type = MissionParamType.Int });
+            table.parameters.Add(new MissionParameter { name = "方向", type = MissionParamType.Int });
+            table.parameters.Add(new MissionParameter { name = "失效", type = (MissionParamType)999 });
+            table.parameters.Add(new MissionParameter { name = "完成", type = MissionParamType.Bool });
+            var picker = new SelectParamPopWindow(240, table, mission) { MayApply = () => true };
+            try
+            {
+                host.ShowUtility();
+                host.position = new Rect(64, 80, 240, 240);
+                host.Focus();
+                var root = host.rootVisualElement;
+                picker.BuildContent(root);
+                var list = root.Q<ListView>("parameter-picker-list");
+                var search = root.Q<ToolbarSearchField>("parameter-picker-search");
+                for (int i = 0; i < 60 && !(list.GetRootElementForIndex(4)?.worldBound.height > 0); i++)
+                {
+                    yield return null;
+                }
+                Assert.That(list.GetRootElementForIndex(4)?.worldBound.height, Is.GreaterThan(0));
+                Assert.That(list.selectedIndex, Is.EqualTo(2));
+                search.Focus();
+                Press(KeyCode.DownArrow);
+                Assert.That(list.selectedIndex, Is.EqualTo(2));
+                Press(KeyCode.DownArrow);
+                Assert.That(list.selectedIndex, Is.EqualTo(4));
+                Press(KeyCode.UpArrow);
+                Assert.That(list.selectedIndex, Is.EqualTo(2));
+
+                search.value = "Float";
+                Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+                Assert.That(list.selectedIndex, Is.EqualTo(-1));
+                Press(KeyCode.Return);
+                Assert.That(mission.conditions, Is.Empty);
+                search.value = "";
+                Assert.That(list.selectedIndex, Is.EqualTo(2));
+                Press(KeyCode.KeypadEnter);
+                Assert.That(mission.conditions.Single().paramName, Is.EqualTo("方向"));
+                Assert.That(mission.conditions[0].compareType, Is.EqualTo(CompareType.Greater));
+            }
+            finally
+            {
+                picker.OnClose();
+                host.Close();
+                Undo.ClearUndo(mission);
+                UnityEngine.Object.DestroyImmediate(mission);
+                UnityEngine.Object.DestroyImmediate(table);
+            }
+
+            void Press(KeyCode key)
+            {
+                host.SendEvent(new Event { type = EventType.KeyDown, keyCode = key });
+                host.SendEvent(new Event { type = EventType.KeyUp, keyCode = key });
+            }
+        }
+
         [Test]
         public void MissionParameterRenameUpdatesOnlyItsConditionsAndCanUndo()
         {
@@ -848,8 +1023,175 @@ namespace YLFramework.Tests.Extensions.Domain
         }
     }
 
+    public sealed class DomainInspectorTests
+    {
+        private sealed class SkillTable : SkillsConfig
+        {
+            [InspectorFieldProbe.Track] public int bonus = 1;
+        }
+
+        private sealed class BuffTable : BuffsConfig
+        {
+            [InspectorFieldProbe.Track] public int bonus = 2;
+        }
+
+        private sealed class MissionTable : MissionsConfig
+        {
+            [InspectorFieldProbe.Track] public int bonus = 3;
+        }
+
+        private sealed class EquipmentTable : YLFramework.Equipment.EquipmentsConfig
+        {
+            [InspectorFieldProbe.Track] public int bonus = 4;
+            [InspectorFieldProbe.Track, HideInInspector] public int hidden = 5;
+        }
+
+        private sealed class EquipmentEntry : YLFramework.Equipment.EquipmentConfigData
+        {
+            [InspectorFieldProbe.Track] public int durability = 25;
+        }
+
+        private sealed class ExtraEffect : EffectData
+        {
+            [InspectorFieldProbe.Track] public int bonus = 6;
+        }
+
+        private sealed class CustomTable : SkillsConfig
+        {
+        }
+
+        [CustomEditor(typeof(CustomTable))]
+        private sealed class BusinessInspector : UnityEditor.Editor
+        {
+        }
+
+        [Category("YL.Window")]
+        [TestCase(typeof(SkillsConfig), typeof(SkillsConfigInspector))]
+        [TestCase(typeof(BuffsConfig), typeof(BuffsConfigInspector))]
+        [TestCase(typeof(MissionsConfig), typeof(MissionConfigInspector))]
+        [TestCase(typeof(YLFramework.Equipment.EquipmentsConfig), typeof(YLFramework.Editor.Equipment.EquipmentsConfigInspector))]
+        [TestCase(typeof(EffectData), typeof(EffectDataInspector))]
+        [TestCase(typeof(CustomTable), typeof(BusinessInspector))]
+        public void BaseInspectorsAndExplicitBusinessInspectorKeepTheirTargets(Type targetType, Type inspectorType)
+        {
+            var asset = ScriptableObject.CreateInstance(targetType);
+            UnityEditor.Editor inspector = null;
+            try
+            {
+                inspector = UnityEditor.Editor.CreateEditor(asset);
+                Assert.That(inspector, Is.TypeOf(inspectorType));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(inspector);
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator DerivedInspectorsDrawVisibleFieldsOnceAndRespectEditability()
+        {
+            yield return Check(typeof(SkillTable), typeof(SkillsConfigInspector));
+            yield return Check(typeof(BuffTable), typeof(BuffsConfigInspector));
+            yield return Check(typeof(MissionTable), typeof(MissionConfigInspector));
+            yield return Check(typeof(EquipmentTable), typeof(YLFramework.Editor.Equipment.EquipmentsConfigInspector));
+            yield return Check(typeof(EquipmentTable), typeof(YLFramework.Editor.Equipment.EquipmentsConfigInspector),
+                locked: true);
+            yield return Check(typeof(ExtraEffect), typeof(EffectDataInspector));
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator EquipmentIconKeepsTheFollowingFieldEditableAndBorrowsThePreview()
+        {
+            const string IconPath = "UI/Inventory/Seasons/Autumn/Equipment/ExpeditionSatchel";
+            var item = ScriptableObject.CreateInstance<EquipmentEntry>();
+            var borrowed = new Texture2D(2, 2);
+            var previous = EditorAssetTool.PreviewResolver;
+            try
+            {
+                item.icon.projectName = "ui";
+                item.icon.iconName = IconPath;
+                item.projectName = "gear";
+                item.assetName = "Prefabs/Satchel";
+                bool requested = false;
+                EditorAssetTool.PreviewResolver = (project, path) =>
+                {
+                    if (project == "ui" && path == IconPath)
+                    {
+                        requested = true;
+                        return borrowed;
+                    }
+                    return previous?.Invoke(project, path);
+                };
+
+                // 临时纹理不可定位。禁用范围应只包住预览按钮，不影响后面的业务字段。
+                yield return InspectorFieldProbe.Check(item,
+                    typeof(YLFramework.Editor.Equipment.EquipmentConfigDataInspector),
+                    nameof(EquipmentEntry.durability), editable: true);
+                Assert.That(requested, Is.True);
+                Assert.That(borrowed != null, Is.True);
+                Assert.That(item.icon.iconName, Is.EqualTo(IconPath));
+                Assert.That(item.assetName, Is.EqualTo("Prefabs/Satchel"));
+            }
+            finally
+            {
+                EditorAssetTool.PreviewResolver = previous;
+                UnityEngine.Object.DestroyImmediate(borrowed);
+                UnityEngine.Object.DestroyImmediate(item);
+            }
+        }
+
+        private static IEnumerator Check(Type targetType, Type inspectorType, bool locked = false)
+        {
+            var asset = ScriptableObject.CreateInstance(targetType);
+            try
+            {
+                if (locked)
+                {
+                    asset.hideFlags |= HideFlags.NotEditable;
+                }
+                bool editable = !locked && asset is not EffectData;
+                yield return InspectorFieldProbe.Check(asset, inspectorType, "bonus", editable);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+    }
+
     internal static class DomainTestAssets
     {
+        internal static void ConfirmEntryRemoval(object tree, object target)
+        {
+            int prompts = 0;
+            bool Confirm(string title, string message, string accept, string cancel)
+            {
+                prompts++;
+                Assert.That(message, Does.Contain("删除文件无法撤销"));
+                Assert.That(accept, Is.EqualTo("删除"));
+                Assert.That(cancel, Is.EqualTo("取消"));
+                return true;
+            }
+
+            switch (tree, target)
+            {
+                case (SkillListTree skills, SkillConfigData skill):
+                    skills.ConfirmDelete(new[] { skill }, Confirm);
+                    break;
+                case (BuffListTree buffs, BuffConfigData buff):
+                    buffs.ConfirmDelete(new[] { buff }, Confirm);
+                    break;
+                case (MissionListTree missions, MissionConfigData mission):
+                    missions.ConfirmDelete(new[] { mission }, Confirm);
+                    break;
+                default:
+                    Assert.Fail("测试传入的树与条目类型不匹配。");
+                    break;
+            }
+            Assert.That(prompts, Is.EqualTo(1));
+        }
+
         internal static string[] CaptureAbsentParents() => new[]
         {
             "Assets/YLFrameworkData/Skill/Skills", "Assets/YLFrameworkData/Buff/Buffs", "Assets/YLFrameworkData/Skill",

@@ -1,6 +1,9 @@
+using System;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
 using YLFramework.Buff;
 using YLFramework.Editor.Common;
 using YLFramework.Editor.Domain;
@@ -14,28 +17,71 @@ using EffectTreeState = UnityEditor.IMGUI.Controls.TreeViewState;
 namespace YLFramework.Editor.Buff
 {
     /// <summary>以脚本类型分组浏览效果资产，并在宽窄布局中维护单项定义。</summary>
-    public class EffectConfigsWindow : SplitWindow
+    public partial class EffectConfigsWindow : SplitWindow
     {
-        private readonly GameplayWindowGUI _gui = new GameplayWindowGUI();
         [SerializeField] private EffectTreeState effectListState;
         [SerializeField] private bool showDetails;
 
-        internal EffectListTree EffectListTree;
         internal EffectData CurrentEffectData;
 
+        private readonly EffectGroups _groups = new();
+        private const string SettingsConflict = "磁盘设置已变化，请打开「分类设置」重新读取。";
+        private BuffSystemSettings _settings;
+        private GameplayWindowView _view;
+        private MultiColumnTreeView _tree;
+        private YLEditorReorder _reorder;
+        private Button _categoryFilter;
+        private DomainFields _fields;
         private EffectData _detail;
+        private EffectData[] _selection = Array.Empty<EffectData>();
         private EffectData _pendingReveal;
-        private EffectData _editedEffect;
-        private Vector2 _detailScroll;
-        private bool _needsRefresh = true;
-        private int _selectedCount;
-        private GUIStyle _toolbarPopup;
+        private string _query = string.Empty;
+        private int? _category;
+        private bool _refreshing;
+        private bool _needsRefresh;
+        private int _revision;
 
-        /// <summary>选择变化后等待 Layout 切换效果详情的事件数。</summary>
+        private bool IsFiltered => !string.IsNullOrWhiteSpace(_query) || _category.HasValue;
+
+        /// <summary>兼容旧窗口的选择等待计数，原生控件切换详情后归零。</summary>
         public int idChangeCount;
 
         [MenuItem("YLFramework/玩法/效果配置", false, 35)]
         private static void Open() => OpenEffect(null);
+
+        // Inspector 只定位原资产。先用效果树相同的重号规则核对登记，避免打开窗口后选中其他资产或触发空表同步。
+        internal static string InspectorOpenIssue(EffectData effect)
+        {
+            try
+            {
+                if (!BuffSystemSettings.HasSettingsFile)
+                {
+                    return "尚无效果登记设置。请先打开「YLFramework/玩法/效果配置」初始化登记。";
+                }
+                var settings = BuffSystemSettings.Instance;
+                if (!settings.ContainsEffect(effect))
+                {
+                    return "该效果未登记。请在「项目设置 → YLFramework → Buff」核对登记。" +
+                        "\n已有资产可用 BuffSystemSettings.Instance.AddEffectData 登记。";
+                }
+                if (settings.RegisteredEffects.Any(item => !item))
+                {
+                    return "登记中有失效引用。请先打开「YLFramework/玩法/效果配置」更新登记。";
+                }
+                var groups = new EffectGroups();
+                groups.Refresh(string.Empty, null, synchronize: false);
+                if (!groups.ById.TryGetValue(effect.id, out var visible))
+                {
+                    return "该效果缺少类型分组。请在「项目设置 → YLFramework → Buff」核对「按 C# 类型分组」及登记。";
+                }
+                return visible == effect ? null :
+                    $"效果 ID {effect.id} 重复。请先在「效果配置」核对同 ID 的条目并修正编号，再重试。";
+            }
+            catch (Exception error) when (IsSettingsError(error))
+            {
+                return $"请检查「项目设置 → YLFramework → Buff」。\n{error.Message}";
+            }
+        }
 
         /// <summary>打开效果窗口。指定资产时清除筛选并展开它所在的分组。</summary>
         internal static void OpenEffect(EffectData effect)
@@ -63,239 +109,271 @@ namespace YLFramework.Editor.Buff
             minSize = new Vector2(300, 240);
             Undo.undoRedoPerformed += QueueRefresh;
             EditorApplication.projectChanged += QueueRefresh;
+            BuffSettingsProvider.SettingsReloaded += QueueRefresh;
         }
 
         private void OnDisable()
         {
             Undo.undoRedoPerformed -= QueueRefresh;
             EditorApplication.projectChanged -= QueueRefresh;
-            if (EffectListTree != null)
+            BuffSettingsProvider.SettingsReloaded -= QueueRefresh;
+            ReleaseView();
+        }
+
+        private void ReleaseView()
+        {
+            _revision++;
+            _reorder?.Dispose();
+            _reorder = null;
+            _fields?.Dispose();
+            _fields = null;
+            _detail = null;
+            _settings = null;
+            if (_tree != null)
             {
-                EffectListTree.DetailsRequested -= ShowDetails;
-                EffectListTree.Dispose();
-                EffectListTree = null;
-                EffectDataInspector.Instance.ReleaseSelection();
+                SaveExpansion();
+                effectListState.scrollPos = _tree.Q<ScrollView>().scrollOffset;
+                _tree = null;
             }
+            _view = null;
         }
 
         private void QueueRefresh()
         {
+            if (_needsRefresh || _view == null)
+            {
+                return;
+            }
             _needsRefresh = true;
-            Repaint();
+            rootVisualElement.schedule.Execute(() =>
+            {
+                if (_needsRefresh && _view != null)
+                {
+                    Refresh();
+                }
+            });
         }
 
-        /// <summary>请求下一次布局时刷新列表。若有当前效果，会清除筛选并尝试重新定位。</summary>
+        /// <summary>请求刷新列表。若有当前效果，会清除筛选并尝试重新定位。</summary>
         public void RefreshList()
         {
             _pendingReveal = CurrentEffectData;
             QueueRefresh();
         }
 
-        internal void RefreshEditedEffect(EffectData effect)
+        private void CreateGUI()
         {
-            _editedEffect = effect;
-            QueueRefresh();
+            if (GetType() == typeof(EffectConfigsWindow))
+            {
+                InitializeView();
+            }
         }
 
-        private void UpdateTree()
+        private void InitializeView()
         {
-            if (EffectListTree == null)
+            ReleaseView();
+            _needsRefresh = false;
+            effectListState ??= new EffectTreeState();
+            _view = new GameplayWindowView(this, "效果", showDetails, value => showDetails = value);
+            BuildToolbar();
+            BuildTree();
+            Refresh(initial: true);
+        }
+
+        private void BuildToolbar()
+        {
+            _categoryFilter = new Button
             {
-                effectListState ??= new EffectTreeState();
-                EffectListTree = new EffectListTree(effectListState, EffectListTree.CreateDefaultMultiColumnHeaderState());
-                EffectListTree.DetailsRequested += ShowDetails;
-                EffectListTree.Reload();
-                if (!_pendingReveal && effectListState.selectedIDs.Count == 0)
+                name = "effect-category-filter",
+                enableRichText = false,
+                displayTooltipWhenElided = false
+            };
+            _categoryFilter.style.flexGrow = 1;
+            _categoryFilter.style.flexShrink = 1;
+            _categoryFilter.style.minWidth = 0;
+            _categoryFilter.style.overflow = Overflow.Hidden;
+            _categoryFilter.style.textOverflow = TextOverflow.Ellipsis;
+            YLEditorIcon.Dropdown(_categoryFilter);
+            YLEditorMenu.BindTrigger(_categoryFilter);
+            _categoryFilter.clicked += () => CategoryMenu(_categoryFilter, null);
+            _view.Toolbar.Add(_categoryFilter);
+            _view.Toolbar.Add(new Button(() => _tree.ExpandAll()) { name = "effect-expand", text = "展开", tooltip = "展开全部分组" });
+            _view.Toolbar.Add(new Button(() => _tree.CollapseAll()) { name = "effect-collapse", text = "折叠", tooltip = "折叠全部分组" });
+            _view.Toolbar.Add(new Button(BuffSettingsProvider.Open) { name = "effect-settings", text = "分类设置" });
+            _view.AddListTools(_query, query => Filter(query, _category), button => OpenMenu(button),
+                "搜索名称、ID、分类或脚本类型");
+        }
+
+        private void Filter(string query, int? category)
+        {
+            SaveExpansion();
+            _query = query;
+            _category = category;
+            _view.SetSearch(query);
+            Refresh(filterChanged: true);
+        }
+
+        private void SaveExpansion()
+        {
+            if (!IsFiltered)
+            {
+                effectListState.expandedIDs = _groups.Visible.Where((group, index) => _tree.IsExpanded(index + 1))
+                    .Select(group => group.Id).ToList();
+            }
+        }
+
+        private void Refresh(bool initial = false, bool filterChanged = false)
+        {
+            _needsRefresh = false;
+            if (!initial && !filterChanged)
+            {
+                SaveExpansion();
+            }
+            _revision++;
+            _reorder.Cancel();
+            _refreshing = true;
+            try
+            {
+                bool reveal = _pendingReveal;
+                if (reveal)
                 {
-                    var first = BuffSystemSettings.Instance.AllEffectDatas.FirstOrDefault(effect => effect);
-                    if (first)
+                    _selection = new[] { _pendingReveal };
+                    _pendingReveal = null;
+                    _query = string.Empty;
+                    _category = null;
+                    _view.SetSearch(_query);
+                }
+
+                var settings = BuffSystemSettings.Instance;
+                // 重读会换掉设置实例。只展示磁盘上的登记，避免刚读出的空表被扫描结果覆盖。
+                bool synchronize = !filterChanged && (initial || settings == _settings);
+                _settings = settings;
+                _groups.Refresh(_query, _category, synchronize);
+                if (initial && !reveal && _selection.Length == 0)
+                {
+                    _selection = effectListState.selectedIDs.Where(id => _groups.ById.ContainsKey(id))
+                        .Select(id => _groups.ById[id]).ToArray();
+                    if (effectListState.selectedIDs.Count == 0 && _groups.ById.Count > 0)
                     {
-                        EffectListTree.SelectEffect(first);
+                        _selection = new[] { _groups.ById.Values.First() };
                     }
                 }
-            }
-            else if (_needsRefresh)
-            {
-                var selected = EffectListTree.GetSelection().Select(EffectListTree.GetVisibleEffectData)
-                    .Where(effect => effect).ToArray();
-                EffectListTree.Reload();
-                var ids = selected.Where(effect => EffectListTree.GetVisibleEffectData(effect.id) == effect)
-                    .Select(effect => effect.id).ToArray();
-                EffectListTree.SetSelection(ids);
-            }
-
-            if (_pendingReveal)
-            {
-                EffectListTree.ClearFilters();
-                if (EffectListTree.SelectEffect(_pendingReveal))
+                _selection = _selection.Where(item => item && _groups.ById.TryGetValue(item.id, out var current)
+                    && current == item).ToArray();
+                RebuildTree(initial || reveal);
+                UpdateDetails(true);
+                if (reveal && _detail)
                 {
-                    ShowDetails();
+                    _view.ShowDetails(true);
+                }
+                else if (initial)
+                {
+                    _tree.Q<ScrollView>().scrollOffset = effectListState.scrollPos;
                 }
             }
-            else if (_editedEffect)
+            catch (Exception error) when (IsSettingsError(error))
             {
-                EffectListTree.SelectEffect(_editedEffect);
+                ShowFailure(error);
             }
-
-            _pendingReveal = null;
-            _editedEffect = null;
-            _needsRefresh = false;
+            finally
+            {
+                _refreshing = false;
+            }
         }
 
-        private void ShowDetails()
+        private static bool IsSettingsError(Exception error) =>
+            error is IOException or UnauthorizedAccessException or InvalidOperationException;
+
+        private void ShowFailure(Exception error)
         {
-            showDetails = true;
-            Repaint();
+            _revision++;
+            if (_settings && _settings.HasFileConflict)
+            {
+                // 保留列表与重读入口，排序失败时不能把未写入的顺序留在表头。
+                ClearStaleSort();
+                _view.Status.text = SettingsConflict;
+                return;
+            }
+            _view.ShowEmpty($"无法读写效果配置。请检查项目设置与资产路径。\n{error.Message}",
+                "重新加载", InitializeView);
         }
 
-        /// <summary>在布局阶段处理刷新和定位请求，绘制分组列表与效果详情。</summary>
-        protected override void OnGUI()
+        private void RunCommand(Action change)
         {
-            if (Event.current.type == EventType.Layout && (_needsRefresh || EffectListTree == null))
+            try
             {
-                UpdateTree();
+                change();
+                Refresh();
             }
+            catch (Exception error) when (IsSettingsError(error))
+            {
+                ShowFailure(error);
+            }
+        }
 
-            if (EffectListTree == null)
+        private bool MatchesFilter(EffectData effect) => effect && _groups.ById.TryGetValue(effect.id, out var registered) &&
+            registered == effect && _rowIds.ContainsKey(effect);
+
+        private bool IsVisible(EffectData effect) => _tree != null && MatchesFilter(effect) &&
+            _settings && _settings == BuffSystemSettings.Instance && _settings.ContainsEffect(effect) &&
+            _tree.viewController.GetIndexForId(_rowIds[effect]) >= 0;
+
+        private void UpdateDetails(bool rebuild)
+        {
+            var visible = _selection.Where(IsVisible).ToArray();
+            effectListState.selectedIDs = _selection.Select(effect => effect.id).ToList();
+            int matches = _groups.Visible.Sum(group => group.Effects.Count);
+            string count = IsFiltered ? $"匹配 {matches} / {_groups.ById.Count} 项" : $"共 {matches} 项";
+            _view.Status.text = _settings.HasFileConflict ? SettingsConflict :
+                $"{count}    ·    {_groups.Visible.Count} 个分组    ·    已选择 {visible.Length} 项";
+            CurrentEffectData = visible.Length == 1 ? visible[0] : null;
+            if (!rebuild && _detail && _detail == CurrentEffectData)
             {
                 return;
             }
 
-            UpdateDetail();
-            DrawToolbar();
-            string count = EffectListTree.IsFiltered
-                ? $"匹配 {EffectListTree.MatchCount} / {EffectListTree.TotalCount} 项"
-                : $"共 {EffectListTree.TotalCount} 项";
-            _gui.DrawBody(this, ref horizontalSplitPercent, ref showDetails, "效果", DrawGuiLeft, DrawGuiRight,
-                $"{count}    ·    {EffectListTree.GroupCount} 个分组    ·    已选择 {_selectedCount} 项");
-        }
-
-        private void DrawToolbar()
-        {
-            var row = _gui.DrawToolbarBackground(position.width);
-            _toolbarPopup ??= new GUIStyle(EditorStyles.popup) { fixedHeight = 0 };
-            var create = new Rect(row.x, row.y, 116, row.height);
-            if (EditorGUI.DropdownButton(create, new GUIContent("＋ 新建效果"), FocusType.Keyboard, _toolbarPopup))
-            {
-                EffectListTree.ShowCreateMenu(create);
-            }
-
-            var categories = new Rect(row.xMax - 96, row.y, 96, row.height);
-            if (GUI.Button(categories, "效果分类设置"))
-            {
-                BuffSettingsProvider.Open();
-            }
-        }
-
-        /// <summary>绘制文本搜索、分类筛选及按脚本类型分组的效果树。</summary>
-        /// <param name="rect">分配给效果列表的区域。</param>
-        protected override void DrawGuiLeft(Rect rect)
-        {
-            var search = new Rect(rect.x + 8, rect.y + 8, rect.width - 16, 20);
-            string query = _gui.DrawSearch(search, EffectListTree.Query, "搜索名称、ID、分类或脚本类型");
-            if (query != EffectListTree.Query)
-            {
-                EffectListTree.SetFilters(query, EffectListTree.Category);
-            }
-
-            var filter = new Rect(search.x, search.yMax + 5, search.width - 120, 24);
-            int? category = EffectListTree.Category;
-            string label = category.HasValue ? EffectListTree.CategoryName(category.Value) : "全部分类";
-            if (EditorGUI.DropdownButton(filter, new GUIContent(label, "按业务分类筛选"), FocusType.Keyboard,
-                EditorStyles.miniPullDown))
-            {
-                var menu = new GenericMenu();
-                menu.AddItem(new GUIContent("全部分类"), !category.HasValue, () => ChangeCategory(null));
-                menu.AddItem(new GUIContent("未分类"), category == 0, () => ChangeCategory(0));
-                foreach (var item in BuffSystemSettings.Instance.AllEffectType.Where(item => item != null && item.type != 0))
-                {
-                    int id = item.type;
-                    string name = EffectListTree.CategoryName(id).Replace('/', '／');
-                    menu.AddItem(new GUIContent(name), category == id, () => ChangeCategory(id));
-                }
-                menu.DropDown(filter);
-            }
-
-            var expand = new Rect(filter.xMax + 4, filter.y, 56, filter.height);
-            if (GUI.Button(expand, "展开全部", EditorStyles.miniButton))
-            {
-                EffectListTree.ExpandAll();
-            }
-            var collapse = new Rect(expand.xMax + 4, filter.y, 56, filter.height);
-            if (GUI.Button(collapse, "折叠全部", EditorStyles.miniButton))
-            {
-                EffectListTree.CollapseAll();
-            }
-
-            var list = new Rect(rect.x, filter.yMax + 8, rect.width, Mathf.Max(0, rect.yMax - filter.yMax - 8));
-            EffectListTree.OnGUI(list);
-            var content = new Rect(list.x, list.y + 24, list.width, Mathf.Max(0, list.height - 24));
-            if (EffectListTree.TotalCount == 0)
-            {
-                var center = new Rect(content.center.x - 50, content.center.y + 2, 100, 24);
-                GameplayWindowGUI.DrawEmpty(content, "还没有效果定义", "新建效果", () => EffectListTree.ShowCreateMenu(center));
-            }
-            else if (EffectListTree.MatchCount == 0)
-            {
-                GameplayWindowGUI.DrawEmpty(content, "没有匹配的效果", "清除筛选", EffectListTree.ClearFilters);
-            }
-        }
-
-        private void ChangeCategory(int? category)
-        {
-            if (EffectListTree != null)
-            {
-                EffectListTree.SetFilters(EffectListTree.Query, category);
-                Repaint();
-            }
-        }
-
-        private void UpdateDetail()
-        {
-            var selected = EffectListTree.GetSelection().Select(EffectListTree.GetVisibleEffectData)
-                .Where(effect => effect).ToArray();
-            var effect = selected.Length == 1 ? selected[0] : null;
-            if (_detail == effect && _selectedCount == selected.Length)
-            {
-                return;
-            }
-
-            // 延迟字段在下一次 Layout 前继续绑定旧目标，避免焦点切换把输入提交给另一个效果。
-            if (Event.current.type != EventType.Layout)
-            {
-                idChangeCount++;
-                Repaint();
-                return;
-            }
-
-            if (_detail && EditorGUIUtility.editingTextField && !_gui.SearchHasFocus)
-            {
-                GUI.FocusControl(null);
-            }
-            _detail = effect;
-            CurrentEffectData = effect;
-            _selectedCount = selected.Length;
+            _fields?.Dispose();
+            _fields = null;
+            _detail = CurrentEffectData;
             idChangeCount = 0;
-            _detailScroll = Vector2.zero;
-            EffectDataInspector.Instance.ReleaseSelection();
-        }
-
-        /// <summary>绘制当前效果的可编辑字段，未选中单项时显示提示。</summary>
-        /// <param name="rect">分配给效果详情的区域。</param>
-        protected override void DrawGuiRight(Rect rect)
-        {
             if (!_detail)
             {
-                string text = _selectedCount > 1
-                    ? $"已选择 {_selectedCount} 项效果，请选择单个条目进行编辑"
-                    : "请选择要编辑的效果";
-                GameplayWindowGUI.DrawEmpty(rect, text);
+                _view.ShowPlaceholder(visible.Length > 1
+                    ? $"已选择 {visible.Length} 项效果，请选择单个条目进行编辑"
+                    : "请选择要编辑的效果");
+                return;
+            }
+            _view.ShowEntry(Title(_detail), $"ID {_detail.id}", _detail);
+            _fields = new DomainFields(_detail, (_, _) => _tree.RefreshItems(), _settings);
+            AddFields(_detail, _fields);
+        }
+
+        private static string Title(EffectData effect) =>
+            string.IsNullOrWhiteSpace(effect.effectName) ? effect.name : effect.effectName;
+
+        /// <summary>同步分栏比例，仅为派生窗口调度可见栏的扩展绘制。</summary>
+        /// <remarks>派生窗口调用基类一次以使用默认布局。整窗自绘时不调用基类，默认控件不会挂载。</remarks>
+        protected override void OnGUI()
+        {
+            if (GetType() == typeof(EffectConfigsWindow))
+            {
+                _view?.Split.SyncRatio();
                 return;
             }
 
-            string name = string.IsNullOrWhiteSpace(_detail.effectName) ? _detail.name : _detail.effectName;
-            _gui.DrawDetail(rect, name, $"ID {_detail.id}", _detail, ref _detailScroll,
-                () => EffectDataInspector.Instance.OnInspectorGUI(this, _detail));
+            if (_view == null)
+            {
+                InitializeView();
+            }
+            _view.Split.DrawExtensions(DrawGuiLeft, DrawGuiRight);
         }
+
+        /// <summary>请求显示默认效果树。</summary>
+        /// <param name="rect">分配给列表的区域。</param>
+        protected override void DrawGuiLeft(Rect rect) => _view?.Split.UseLeft();
+
+        /// <summary>请求显示默认效果详情。</summary>
+        /// <param name="rect">分配给详情的区域。</param>
+        protected override void DrawGuiRight(Rect rect) => _view?.Split.UseRight();
     }
 }

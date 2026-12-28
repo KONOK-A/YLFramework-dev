@@ -1,6 +1,9 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
 using YLFramework.Editor.Common;
 using YLFramework.Editor.Domain;
 using YLFramework.Skill;
@@ -14,16 +17,14 @@ namespace YLFramework.Editor.Skill
         [SerializeField] private TreeViewStateGroup treeViewStateGroup = new TreeViewStateGroup();
         [SerializeField] private bool showDetails;
 
-        internal SkillListTree SkillListTree;
+
         internal SkillsConfig CurrentSkillConfig;
 
-        private readonly GameplayWindowGUI _gui = new();
-        private Vector2 _rightScrollPosition;
-        private SkillConfigData _detail;
-        private int _selectedCount;
+        private GameplayWindowView _view;
+        private Entries _entries;
         private int? _pendingSelection;
-        private bool _isRefreshPending = true;
-        /// <summary>发现详情选择变化后等待 Layout 的事件计数，绑定新详情或释放列表时归零。</summary>
+
+        /// <summary>保留已有序列化计数。切换选择时同步绑定详情，不再等待下一轮布局。</summary>
         public int idChangeCount;
 
         internal static string SelectGuid
@@ -52,33 +53,60 @@ namespace YLFramework.Editor.Skill
         {
             titleContent = new GUIContent("YL 技能配置", "技能配置窗口");
             minSize = new Vector2(300, 240);
-            _isRefreshPending = true;
-        }
-
-        private void OnProjectChange()
-        {
-            _isRefreshPending = true;
-            Repaint();
+            Undo.undoRedoPerformed += HandleUndo;
         }
 
         private void OnDisable()
         {
-            ReleaseTree();
+            Undo.undoRedoPerformed -= HandleUndo;
+            _entries?.Dispose();
+            _entries = null;
+            _view = null;
         }
 
-        private void ReleaseTree()
+        private void CreateGUI()
         {
-            if (SkillListTree != null)
+            if (GetType() == typeof(ConfigsWindow))
             {
-                SkillListTree.DetailsRequested -= ShowDetails;
-                SkillListTree.Dispose();
-                SkillListTree = null;
-                SkillConfigDataInspector.Instance.ReleaseSelection();
+                InitializeView();
             }
-            _detail = null;
-            _selectedCount = 0;
-            idChangeCount = 0;
-            _rightScrollPosition = Vector2.zero;
+        }
+
+        private void InitializeView()
+        {
+            if (!CurrentSkillConfig)
+            {
+                CurrentSkillConfig = GetCurrentConfig();
+            }
+            BuildView();
+        }
+
+        private void OnProjectChange()
+        {
+            if (_view == null)
+            {
+                return;
+            }
+            if (!CurrentSkillConfig)
+            {
+                SetCurrentConfigs(GetCurrentConfig());
+            }
+            else
+            {
+                _entries?.RefreshProject();
+            }
+        }
+
+        private void HandleUndo()
+        {
+            if (CurrentSkillConfig)
+            {
+                _entries?.Refresh(rebuildFields: true);
+            }
+            else
+            {
+                OnProjectChange();
+            }
         }
 
         internal SkillsConfig GetCurrentConfig()
@@ -88,18 +116,18 @@ namespace YLFramework.Editor.Skill
             return saved ? saved : SkillsConfigController.GetAllConfigs().FirstOrDefault();
         }
 
-        /// <summary>按配表恢复各自的树状态，清除旧详情和输入焦点。</summary>
-        /// <param name="item">要编辑的技能配表。传入空引用时释放当前列表。</param>
+
+        /// <summary>切换配表，按表恢复搜索、选区与滚动位置。</summary>
+        /// <param name="item">目标技能配表。传入空引用时释放当前列表。</param>
         public void SetCurrentConfigs(SkillsConfig item)
         {
-            ReleaseTree();
+            if (_view != null && !_view.CommitFields())
+            {
+                return;
+            }
             CurrentSkillConfig = item;
             _pendingSelection = null;
             showDetails = false;
-            if (Event.current != null)
-            {
-                GUI.FocusControl(null);
-            }
             if (item)
             {
                 string guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(item));
@@ -107,145 +135,81 @@ namespace YLFramework.Editor.Skill
                 {
                     SelectGuid = guid;
                 }
-                var state = treeViewStateGroup.Get(item.GetHashCode());
-                SkillListTree = new SkillListTree(state, item);
-                SkillListTree.DetailsRequested += ShowDetails;
-                SkillListTree.Reload();
             }
-            _isRefreshPending = false;
-            Repaint();
+            if (_view != null)
+            {
+                BuildView();
+            }
         }
 
-        private void RefreshTree()
+        private void BuildView()
         {
-            if (!CurrentSkillConfig || SkillListTree == null || SkillListTree.SkillsConfig != CurrentSkillConfig)
+            _entries?.Dispose();
+            _entries = null;
+            idChangeCount = 0;
+            _view = new GameplayWindowView(this, "技能", showDetails, value => showDetails = value);
+            var table = CurrentSkillConfig;
+            if (!table)
             {
-                int? pending = _pendingSelection;
-                SetCurrentConfigs(CurrentSkillConfig ? CurrentSkillConfig : GetCurrentConfig());
-                if (pending.HasValue && SkillListTree != null)
-                {
-                    SetSelection(pending.Value);
-                }
-            }
-            else
-            {
-                SkillListTree.Reload();
-            }
-            _isRefreshPending = false;
-        }
-
-        /// <summary>支持从 Inspector 打开后立即定位技能，以及修改技能 ID 后重新选中原条目。</summary>
-        /// <param name="id">当前表内的技能 ID。列表建好后会清除搜索并定位该行。</param>
-        public void SetSelection(int id)
-        {
-            if (SkillListTree == null)
-            {
-                _pendingSelection = id;
-                _isRefreshPending = true;
-                Repaint();
+                _view.ShowEmpty("尚未创建技能配表", "新建配表", CreateNew);
                 return;
             }
-            SkillListTree.SelectAndReveal(new[] { id });
+
+            _view.AddTableToolbar(table, SkillsConfigController.GetAllConfigs, TableName, SetCurrentConfigs, CreateNew);
+            _entries = new Entries(_view, table, treeViewStateGroup);
+            _entries.Restore();
+            if (_pendingSelection is int id)
+            {
+                _pendingSelection = null;
+                SetSelection(id);
+            }
         }
 
-        private void ShowDetails()
+        /// <summary>清除搜索并定位到唯一的技能条目。视图尚未创建时暂存选择。</summary>
+        /// <param name="id">当前配表中的技能ID。</param>
+        public void SetSelection(int id)
         {
-            showDetails = true;
-            Repaint();
+            if (_entries == null)
+            {
+                _pendingSelection = id;
+                return;
+            }
+            if (_view.CommitFields())
+            {
+                _entries.SelectAndReveal(id);
+            }
         }
 
         private static string TableName(SkillsConfig table) =>
             string.IsNullOrWhiteSpace(table.displayName) ? table.name : table.displayName;
 
-        /// <summary>在布局阶段刷新技能列表及详情绑定，绘制配表工具栏和当前页面。</summary>
+        /// <summary>同步分栏比例，仅为派生窗口调度可见栏的扩展绘制。</summary>
+        /// <remarks>派生窗口调用基类一次以使用默认布局。整窗自绘时不调用基类，默认控件不会挂载。</remarks>
         protected override void OnGUI()
         {
-            if (Event.current.type == EventType.Layout && _isRefreshPending)
+            if (GetType() == typeof(ConfigsWindow))
             {
-                RefreshTree();
-            }
-
-            float width = position.width;
-            if (!CurrentSkillConfig || SkillListTree == null)
-            {
-                GameplayWindowGUI.DrawEmpty(new Rect(0, 0, width, position.height), "尚未创建技能配表", "新建配表", CreateNew);
+                _view?.Split.SyncRatio();
                 return;
             }
 
-            UpdateDetail();
-            _gui.DrawTableToolbar(width, CurrentSkillConfig, SkillsConfigController.GetAllConfigs, TableName,
-                SetCurrentConfigs, CreateNew);
-            _gui.DrawBody(this, ref horizontalSplitPercent, ref showDetails, "技能", DrawGuiLeft, DrawGuiRight, GetStatus());
+            if (_view == null)
+            {
+                InitializeView();
+            }
+            if (_entries != null)
+            {
+                _view.Split.DrawExtensions(DrawGuiLeft, DrawGuiRight);
+            }
         }
 
-        /// <summary>绘制技能搜索、创建菜单和可重排列表。</summary>
+        /// <summary>让左侧显示默认列表。派生类完全接管该栏时无需调用基类。</summary>
         /// <param name="rect">分配给列表的窗口区域。</param>
-        protected override void DrawGuiLeft(Rect rect)
-        {
-            _gui.DrawEntries(rect, SkillListTree, "技能", SkillListTree.TotalCount,
-                SkillListTree.ShowCreateMenu);
-        }
+        protected override void DrawGuiLeft(Rect rect) => _view?.Split.UseLeft();
 
-        // 仅在 Layout 时绑定新详情，防止上一个条目的延迟输入或布局数据落在新条目上。
-        private void UpdateDetail()
-        {
-            int count = 0;
-            int id = 0;
-            foreach (var selected in SkillListTree.VisibleSelection())
-            {
-                id = selected;
-                count++;
-            }
-
-            var data = count == 1 ? CurrentSkillConfig.GetSkillConfigData(id) : null;
-            if (_detail == data && _selectedCount == count)
-            {
-                return;
-            }
-            if (Event.current.type != EventType.Layout)
-            {
-                idChangeCount++;
-                Repaint();
-                return;
-            }
-            if (_detail && EditorGUIUtility.editingTextField && !_gui.SearchHasFocus)
-            {
-                GUI.FocusControl(null);
-            }
-            _detail = data;
-            _selectedCount = count;
-            idChangeCount = 0;
-            _rightScrollPosition = Vector2.zero;
-            SkillConfigDataInspector.Instance.ReleaseSelection();
-        }
-
-        /// <summary>为唯一可见的选中技能绘制详情，其他选择状态只显示提示。</summary>
+        /// <summary>让右侧显示默认详情。派生类完全接管该栏时无需调用基类。</summary>
         /// <param name="rect">分配给详情的窗口区域。</param>
-        protected override void DrawGuiRight(Rect rect)
-        {
-            if (!_detail)
-            {
-                string text = _selectedCount > 1
-                    ? $"已选择 {_selectedCount} 项技能，请选择单个条目进行编辑"
-                    : "请选择要编辑的技能";
-                GameplayWindowGUI.DrawEmpty(rect, text);
-                return;
-            }
-
-            string title = string.IsNullOrWhiteSpace(_detail.skillName) ? "（未命名技能）" : _detail.skillName;
-            _gui.DrawDetail(rect, title, $"ID {_detail.id}", _detail, ref _rightScrollPosition,
-                () => SkillConfigDataInspector.Instance.OnInspectorGUI(_detail, this, CurrentSkillConfig));
-        }
-
-        private string GetStatus()
-        {
-            string count = string.IsNullOrEmpty(SkillListTree.searchString)
-                ? $"共 {SkillListTree.TotalCount} 项"
-                : $"匹配 {SkillListTree.MatchCount} / {SkillListTree.TotalCount} 项";
-            int missing = CurrentSkillConfig.skills.Count - SkillListTree.TotalCount;
-            string warning = missing > 0 ? $"    ·    {missing} 项引用失效，请检查配表" : string.Empty;
-            return $"{count}    ·    已选择 {_selectedCount} 项{warning}";
-        }
+        protected override void DrawGuiRight(Rect rect) => _view?.Split.UseRight();
 
         private void CreateNew()
         {
@@ -259,10 +223,60 @@ namespace YLFramework.Editor.Skill
                 SkillsConfigController.GetAllConfigs().Select(item => item.startId));
             SkillsConfigController.CreateAsset(table, path);
             SetCurrentConfigs(table);
-            if (Event.current != null)
+        }
+
+        private sealed class Entries : GameplayEntriesView<SkillConfigData>
+        {
+            private readonly SkillsConfig _table;
+
+            internal Entries(GameplayWindowView view, SkillsConfig table, TreeViewStateGroup states)
+                : base(view, table, states.Get(table.GetHashCode()), "技能")
             {
-                GUIUtility.ExitGUI();
+                _table = table;
             }
+
+            protected override IList<SkillConfigData> Rows => _table.skills;
+
+            protected override int Id(SkillConfigData data) => data.id;
+
+            protected override string Title(SkillConfigData data) =>
+                string.IsNullOrWhiteSpace(data.skillName) ? "（未命名技能）" : data.skillName;
+
+            protected override void BindRow(GameplayEntryRow row, int slot, SkillConfigData data)
+            {
+                var icon = GameplayWindowGUI.GetIcon(data.icon?.projectName, data.icon?.iconName);
+                row.Bind(slot, icon, data.id.ToString(), Title(data), data.description);
+            }
+
+            protected override Foldout BuildFields(DomainFields fields, SkillConfigData data)
+            {
+                var details = View.Details;
+                fields.AddSection(details, "基础信息", nameof(data.skillName), nameof(data.id),
+                    nameof(data.parent), nameof(data.icon), nameof(data.description));
+                fields.AddSection(details, "技能参数", nameof(data.cooldownSeconds), nameof(data.duration),
+                    nameof(data.allowCancellation));
+                fields.AddSpecial(details, nameof(data.simultaneousSkillIds), (parent, _) =>
+                    RefreshReferences = SkillLinksView.Add(parent, _table, data, () => IsCurrent(data),
+                        version => ReferenceChanged(data, version)));
+                return fields.AddSection(details, "脚本绑定", nameof(data.skillClassFullName), "m_Script");
+            }
+
+            protected override void AddCreationItems(YLEditorMenu menu, string prefix)
+            {
+                DomainScriptField.AddCreationItems(menu, prefix, () => _table.GetDataType(),
+                    typeof(SkillConfigData), typeof(SkillBase), (type, script) =>
+                    {
+                        if (CanWrite())
+                        {
+                            SelectAndReveal(SkillsConfigController.Create(type, _table, script));
+                        }
+                    });
+            }
+
+            protected override int[] Copy(SkillConfigData[] targets) => SkillsConfigController.Copy(_table, targets);
+
+            protected override bool Delete(SkillConfigData[] targets, Func<bool> isCurrent) =>
+                SkillAuthoring.ConfirmDelete(_table, targets, EditorUtility.DisplayDialog, isCurrent);
         }
     }
 }

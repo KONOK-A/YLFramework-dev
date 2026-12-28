@@ -1,53 +1,119 @@
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Help
 {
     public sealed partial class HelpWindow
     {
-        /// <summary>绘制只读代码块及复制反馈，按稳定键保留各块独立的滚动位置。</summary>
-        private void DrawCode(string key, string text)
+        private static readonly CustomStyleProperty<Color> _codeMatchColor = new("--yl-warning-surface");
+        private readonly Dictionary<string, ScrollView> _codeViews = new();
+
+        private VisualElement AddCodeBlock(VisualElement parent, string title, string text)
         {
-            var textSize = _codeRenderer.GetNaturalSize(text);
-            var codeWidth = textSize.x + 20;
-            var codeHeight = textSize.y + 20;
-            // 代码不自动换行，超宽时给横向滚动条留出高度，避免遮住最后一行。
-            var height = Mathf.Clamp(codeHeight + 46 + (codeWidth > _readingWidth - 24 ? 16 : 0), 96, 384);
-            var block = GUILayoutUtility.GetRect(_readingWidth, height, GUILayout.Width(_readingWidth));
-            EditorGUI.DrawRect(block, _palette.CodeBg);
-            HelpDraw.Outline(block, _palette.CodeBorder);
-            var header = new Rect(block.x, block.y, block.width, 30);
-            EditorGUI.DrawRect(header, _palette.CodeHeaderBg);
-            HelpDraw.Rule(new Rect(header.x + 1, header.yMax - 1, header.width - 2, 1), _palette.CodeBorder);
-            var tag = new GUIContent("C#");
-            var tagSize = _tag.CalcSize(tag);
-            var tagRect = new Rect(block.x + 10, block.y + 5, tagSize.x + 10, 20);
-            EditorGUI.DrawRect(tagRect, _palette.CodeTagBg);
-            GUI.Label(tagRect, tag, _tag);
-            var copyLabel = IsCopyFeedbackVisible(key) ? "已复制" : "复制";
-            if (GUI.Button(new Rect(block.xMax - 76, block.y + 3, 66, 24), copyLabel, _button))
+            var block = AddElement(parent, "help-code-block");
+            var header = AddElement(block, "help-code-header");
+            header.Add(new Label(title));
+            AddButton(header, "help-copy", "复制", () =>
+                YLEditorFeedback.CopyToClipboard(header, text, "已复制到剪贴板"));
+            EnsureCodeStyles();
+            return block;
+        }
+
+        private void AddCode(string key, string text)
+        {
+            var block = AddCodeBlock(_reader, "C#", text);
+            var size = _codeRenderer.GetNaturalSize(text);
+            // 短代码随正文纵向滚动，只在过长时开放第二层纵向滚动。
+            const float MaxHeight = 340;
+            float height = Mathf.Ceil(size.y) + 18;
+            bool shortBlock = height + 18 <= MaxHeight;
+            var scroll = new ScrollView(shortBlock ? ScrollViewMode.Horizontal : ScrollViewMode.VerticalAndHorizontal)
             {
-                CopyToClipboard(text, key, "已复制到剪贴板");
+                name = "help-code-scroll",
+                nestedInteractionKind = ScrollView.NestedInteractionKind.ForwardScrolling
+            };
+            _codeViews.Add(key, scroll);
+            block.Add(scroll);
+            var code = new IMGUIContainer { name = "help-code", cullingEnabled = true };
+            code.AddToClassList("help-source");
+            scroll.Add(code);
+            code.style.width = Mathf.Ceil(size.x);
+            code.style.height = Mathf.Ceil(size.y);
+            if (shortBlock)
+            {
+                scroll.verticalScrollerVisibility = ScrollerVisibility.Hidden;
+                scroll.style.height = height;
+                // 横条只在内容宽于实际视口时预留。左右各留 10 点内边距。
+                scroll.RegisterCallback<GeometryChangedEvent>(evt =>
+                {
+                    if (!Mathf.Approximately(evt.newRect.width, evt.oldRect.width))
+                    {
+                        scroll.style.height = height + (Mathf.Ceil(size.x) + 20 > evt.newRect.width ? 18 : 0);
+                    }
+                });
             }
-            var view = new Rect(block.x + 10, header.yMax + 6, block.width - 20, Mathf.Max(1, block.height - header.height - 12));
-            _codeScroll.TryGetValue(key, out var scroll);
-            var content = new Rect(0, 0, Mathf.Max(view.width - 16, codeWidth), Mathf.Max(view.height - 16, codeHeight));
-            scroll = GUI.BeginScrollView(view, scroll, content);
-            // 把正文与代码的裁剪交集转换到代码内容坐标。Unity 继续负责滚动条与像素裁剪。
-            var viewport = Rect.MinMaxRect(Mathf.Max(view.xMin, _readerViewport.xMin), Mathf.Max(view.yMin, _readerViewport.yMin),
-                Mathf.Min(view.xMax, _readerViewport.xMax), Mathf.Min(view.yMax, _readerViewport.yMax));
-            viewport.position += scroll - view.position;
-            var textRect = new Rect(new Vector2(10, 8), textSize);
-            var visible = _codeRenderer.GetVisibleRuns(textRect, text, viewport);
-            _highlights.SetQuery(search);
-            _highlights.DrawVisibleCode(EditorGUI.IndentedRect(textRect), text, _code, visible, _isDarkTheme);
-            // 原生选区覆盖行尾空白，并与不换行的着色布局一样使用稳定宽度。滚动视口负责裁剪。
-            var selectionWidth = Mathf.Max(textRect.width, position.width);
-            var selectionRect = new Rect(textRect.position, new Vector2(selectionWidth, textRect.height));
-            _codeRenderer.DrawSelectable(textRect, text, visible, selectionRect);
-            GUI.EndScrollView();
-            _codeScroll[key] = scroll;
-            GUILayout.Space(10);
+            else
+            {
+                scroll.style.height = MaxHeight;
+            }
+            code.onGUIHandler = () =>
+            {
+                EnsureCodeStyles();
+                var rect = new Rect(Vector2.zero, size);
+                // 将外层阅读器与代码视口的交集转换到原文坐标，保留只露出部分的首尾行。
+                var inner = scroll.contentViewport.worldBound;
+                var outer = _reader.contentViewport.worldBound;
+                var viewport = Rect.MinMaxRect(Mathf.Max(inner.xMin, outer.xMin), Mathf.Max(inner.yMin, outer.yMin),
+                    Mathf.Min(inner.xMax, outer.xMax), Mathf.Min(inner.yMax, outer.yMax));
+                viewport.position -= code.worldBound.position;
+                var visible = _codeRenderer.GetVisibleRuns(rect, text, viewport);
+                _highlights.DrawVisibleCode(EditorGUI.IndentedRect(rect), text, _code, visible, MatchColor(code));
+                var selection = new Rect(0, 0, Mathf.Max(size.x, code.layout.width), size.y);
+                _codeRenderer.DrawSelectable(rect, text, visible, selection);
+            };
+        }
+
+        private void AddSignature(VisualElement parent, string text, bool isDeclaration = false)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return;
+            }
+            var block = AddCodeBlock(parent, isDeclaration ? "C# 声明" : "C# 签名", text);
+            var code = new IMGUIContainer
+            {
+                name = isDeclaration ? "help-declaration" : "help-signature",
+                cullingEnabled = true
+            };
+            code.AddToClassList("help-source");
+            block.Add(code);
+            var content = new GUIContent(text);
+            code.style.height = _codeWrap.lineHeight;
+            code.RegisterCallback<GeometryChangedEvent>(evt =>
+            {
+                var width = evt.newRect.width;
+                if (width > 0 && !Mathf.Approximately(evt.oldRect.width, width))
+                {
+                    code.style.height = Mathf.Ceil(Mathf.Max(_codeWrap.lineHeight, _codeWrap.CalcHeight(content, width)));
+                }
+            });
+            code.onGUIHandler = () =>
+            {
+                EnsureCodeStyles();
+                var rect = code.contentRect;
+                _highlights.Draw(EditorGUI.IndentedRect(rect), text, _codeWrap, MatchColor(code));
+                _wrappedCodeRenderer.DrawSelectable(rect, text);
+            };
+        }
+
+        private static Color MatchColor(VisualElement code)
+        {
+            // 直接使用提示底色，避免亮色混合过多后降低注释和指令的对比度。
+            code.customStyle.TryGetValue(_codeMatchColor, out var color);
+            return color;
         }
     }
 }

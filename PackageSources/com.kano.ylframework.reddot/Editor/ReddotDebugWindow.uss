@@ -1,0 +1,158 @@
+.yl-shell #reddot-toolbar { padding: 0 6px; }
+.yl-shell #reddot-toolbar .yl-search-wrapper { flex: 1; min-width: 0; max-width: 400px; }
+.yl-shell #reddot-toolbar .unity-toggle {
+    flex-shrink: 0;
+    margin: 0 0 0 8px;
+    font-size: 12px;
+}
+.yl-shell #reddot-refresh {
+    align-self: center;
+    flex-shrink: 0;
+    margin: 0 0 0 auto;
+    padding: 0 9px;
+}
+.yl-shell #reddot-summary {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 2px 8px;
+    border-bottom-width: 1px;
+    border-bottom-color: var(--yl-line);
+}
+.yl-shell .reddot-summary-grid { flex-direction: row; flex-wrap: wrap; margin: 0; }
+.yl-shell #reddot-summary .reddot-row {
+    width: 50%;
+    min-height: 20px;
+    font-size: 12px;
+    padding-right: 6px;
+}
+.yl-shell #reddot-split,
+.yl-shell #reddot-tree,
+.yl-shell #reddot-details {
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+}
+.yl-shell #reddot-tree-pane { min-width: 240px; background-color: var(--yl-surface); }
+.yl-shell #reddot-detail-pane { min-width: 320px; background-color: var(--yl-panel); }
+.yl-shell .reddot-single #reddot-tree-pane,
+.yl-shell .reddot-single #reddot-detail-pane { min-width: 0; }
+.yl-shell #reddot-header,
+.yl-shell #reddot-actions {
+    height: 34px;
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+    border-bottom-width: 1px;
+    border-bottom-color: var(--yl-line);
+}
+.yl-shell #reddot-actions .unity-button {
+    flex-shrink: 0;
+    height: var(--yl-control-height);
+    padding: 0 7px;
+}
+.yl-shell #reddot-copy { margin: 0 0 0 6px; }
+.yl-shell #reddot-back { margin: 0 6px 0 0; }
+.yl-shell #reddot-clear { align-self: center; }
+.yl-shell #reddot-split .yl-empty-copy {
+    align-self: center;
+    margin: 8px 0;
+}
+.yl-shell .reddot-row {
+    flex-direction: row;
+    min-height: 24px;
+    flex-shrink: 0;
+    justify-content: space-between;
+    align-items: center;
+}
+.yl-shell #reddot-tree .reddot-row { flex: 1; min-width: 0; padding-right: 6px; }
+.yl-shell #reddot-node,
+.yl-shell .reddot-key,
+.yl-shell .reddot-number,
+.yl-shell #reddot-value,
+.yl-shell #reddot-status {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.yl-shell #reddot-node,
+.yl-shell .reddot-key { flex: 1; }
+.yl-shell .reddot-number,
+.yl-shell #reddot-value {
+    max-width: 58%;
+    -unity-text-align: middle-right;
+    margin-left: 6px;
+}
+.yl-shell #reddot-details .unity-scroll-view__content-container { padding: 0 12px 12px; }
+.yl-shell .reddot-heading {
+    flex-shrink: 0;
+    margin: 12px 0 6px;
+    white-space: normal;
+    -unity-font-style: bold;
+}
+.yl-shell #reddot-path {
+    min-width: 0;
+    flex: 1;
+    margin: 0;
+    color: var(--yl-selected-text);
+    -unity-font-style: bold;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    -unity-text-overflow-position: middle;
+}
+.yl-shell #reddot-metrics { margin-top: 8px; }
+.yl-shell #reddot-details .reddot-field {
+    justify-content: flex-start;
+    min-height: 23px;
+}
+.yl-shell #reddot-details .reddot-field > .yl-muted { width: 94px; }
+.yl-shell #reddot-details .reddot-field .reddot-number {
+    flex: 1;
+    max-width: none;
+    -unity-text-align: middle-left;
+}
+.yl-shell .reddot-source-row {
+    flex-direction: row;
+    justify-content: flex-start;
+    flex-shrink: 0;
+}
+.yl-shell .reddot-source-row .reddot-key {
+    flex: 0 1 132px;
+    -unity-text-overflow-position: middle;
+}
+.yl-shell .reddot-source-row .reddot-number {
+    flex-shrink: 0;
+    max-width: none;
+    -unity-text-align: middle-left;
+}
+.yl-shell #reddot-sources-title { margin: 10px 0 3px; font-size: 12px; }
+.yl-shell #reddot-value.reddot-changed {
+    color: var(--yl-selected-text);
+    background-color: var(--yl-selected);
+    border-radius: 3px;
+}
+.yl-shell #reddot-tree .unity-tree-view__item-toggle { margin-top: 0; margin-bottom: 0; align-self: center; }
+.yl-shell #reddot-aggregate {
+    color: var(--yl-selected-text);
+    -unity-font-style: bold;
+}
+.yl-shell #reddot-status { flex: 1; margin: 0; }
+.yl-shell #reddot-sampling { flex-shrink: 0; margin: 0 0 0 8px; }
+.yl-shell #reddot-time {
+    width: 62px;
+    flex-shrink: 0;
+    margin: 0 0 0 6px;
+    -unity-text-align: middle-right;
+}
+.yl-shell #reddot-footer {
+    flex-direction: row;
+    align-items: center;
+    padding: 4px 8px;
+    flex-shrink: 0;
+    font-size: 12px;
+    border-top-width: 1px;
+    border-top-color: var(--yl-line);
+}

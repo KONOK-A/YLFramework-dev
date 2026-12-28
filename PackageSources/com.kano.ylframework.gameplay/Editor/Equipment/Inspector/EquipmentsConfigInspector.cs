@@ -4,13 +4,13 @@ using YLFramework.Editor.Domain;
 
 namespace YLFramework.Editor.Equipment
 {
-    /// <summary>绘制配表根资产并提供配置窗口入口。</summary>
-    [CustomEditor(typeof(EquipmentsConfig), true)]
+    /// <summary>为装备配表及其派生类型提供默认检查器。业务自定义检查器优先。</summary>
+    [CustomEditor(typeof(EquipmentsConfig), true, isFallback = true)]
     public sealed class EquipmentsConfigInspector : UnityEditor.Editor
     {
         private readonly DomainRootInspectorGUI _inspector = new DomainRootInspectorGUI();
 
-        /// <summary>绘制装备配表名称、数据类型和条目数量，提供打开窗口和显式刷新目录的操作。</summary>
+        /// <summary>绘制配表名称、类型、条目数量和可见的派生字段，提供打开窗口和显式刷新目录的操作。</summary>
         public override void OnInspectorGUI() =>
             _inspector.Draw<EquipmentsConfig>(serializedObject, typeof(EquipmentConfigData), "equipments",
                 OpenEquipmentsConfig, refresh: EquipmentsConfigController.RefreshEntries);

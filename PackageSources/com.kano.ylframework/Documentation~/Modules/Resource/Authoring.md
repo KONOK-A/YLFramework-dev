@@ -28,7 +28,7 @@
 
 在 Project 右键单选 Settings、Group 或已登记主资产，选择 **YLFramework → 在资源工作台中定位**。通过文件夹登记的成员会定位到来源登记。选中一个或多个资产后，可通过 **YLFramework → 添加到资源工作台…** 打开添加表单。Project 菜单查找主资产和添加资产时优先使用窗口当前的 Settings，否则使用工程默认设置。Editor 脚本可调用 `ResourceWorkbenchWindow.OpenWorkbench()`。使用资源地址或官方引用的 `ResourceImage` 也提供 Inspector 定位。
 
-`ResourceImage` Inspector 按 `Location`、`Catalog`、`Atlas` 显示来源字段。`Catalog` 和 `Atlas` 会标出当前使用 `AssetReference` 还是 `Address`。在 Play Mode 中选中正在运行的对象，可查看最近请求和错误详情。「清空图片输入」会清空 URL／本地路径、`Address` 和 `AssetReference`，并通过 `ResourceImage.Clear()` 释放组件持有的图片。
+`ResourceImage` Inspector 按 `Location`、`Catalog`、`Atlas` 显示来源字段。`Catalog` 和 `Atlas` 会标出当前使用 `AssetReference` 还是 `Address`。在 Play Mode 中选中正在运行的对象，可查看最近请求和错误详情。「清空所有图片输入」会清空 URL／本地路径、`Address` 和 `AssetReference`，并通过 `ResourceImage.Clear()` 释放组件持有的图片。
 
 点击顶栏 **Profile** 可切换当前 Settings 的 Active Profile。下拉菜单会勾选当前 Profile，预览和构建使用它的路径变量。切换形成一次 Undo，需另行保存资源配置才会写入项目。旧格式、只读或活动 ID 失效时，可查看原因并在官方 Profiles 工具中处理。
 
@@ -127,6 +127,8 @@ Addressables 1.29.0 工程若使用旧 Profile 格式，请先在官方 Profiles
 在 **构建与交付** 页尾展开 **C# 常量生成**，输入或浏览输出目录。点 **预览代码** 会只读检查文件变化，成功后自动展开带语法颜色的源码。核对地址和标签数量后，可选择片段或复制原文。收起后点 **查看代码** 可再次展开。要生成时可直接点 **生成并写入代码**。若此前看过同一目标目录的预览，随后发布键或生成物被外部修改，工作台会展示最新预览，待再次确认后写入。默认输出是 `Assets/YLFrameworkData/Generated/ResourceReferences/YLResourceReferences.cs`，消费方 asmdef 引用 `YLFramework.Generated.ResourceNames`。未知文件、被手写修改的生成物或其他位置的同名 asmdef 会阻断生成。先保留文件及 `.meta`，核对消费者和程序集归属后再处理冲突。
 
 在 **资源编排** 的工具栏打开 **创建图集…**，工具栏较窄时可在 **更多** 中找到。向导自动带入 Project 选区中的 Sprite、Texture2D 和文件夹。也可把来源拖到提示区域，或用 **导入 Project 选区**、**添加来源** 补充。向导优先选择当前可写分组，其次选择已确认的可写默认分组。保存路径按首个来源建议，登记地址默认取图集文件名并去掉扩展名。手动编辑路径或地址后，自动建议会保留对应字段的输入。
+
+批量添加、创建图集和提取共享资源的目标分组选项超过 8 个时，可以直接搜索。若多个名称相同或与提示文字重复，请核对带标识的分组名。清空搜索可以恢复全部候选，按 Esc 取消选择。
 
 向导会随来源、目标组、保存路径和登记地址的改动自动校验。若未启用 Sprite Atlas V2，可点 **打开设置** 进入 Project Settings 的 Editor 页面。工作台不会代改设置，返回后会保留输入并重新检查。若有 Sprite 重名、地址冲突或输出占用，先按提示处理，检查通过后才能点 **创建图集**。点 **查看问题** 可回到出错位置。创建前请在操作区核对撤销范围。目标分组若未参与内容构建或关闭地址键发布，向导会另行提示。运行时要按登记地址加载图集，需让该组参与内容构建并发布地址键。创建成功后会定位新条目，可点 **编辑图集来源** 打开官方 Inspector。撤销会取消登记，图集文件及 GUID 保留。运行时读取具体 Sprite 时持有 Atlas Lease，销毁得到的 Sprite 克隆后再归还 Atlas。
 

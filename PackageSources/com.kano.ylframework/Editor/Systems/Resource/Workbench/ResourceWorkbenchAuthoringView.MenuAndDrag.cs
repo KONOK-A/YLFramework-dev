@@ -5,12 +5,18 @@ using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using static YLFramework.Editor.Resource.ResourceWorkbenchFocus;
 
 namespace YLFramework.Editor.Resource
 {
     internal sealed partial class ResourceWorkbenchAuthoringView
     {
+        internal Action<string> WriteClipboard
+        {
+            get; set;
+        }
+
         private void RegisterTableInteractions()
         {
             _table.RegisterCallback<KeyDownEvent>(OnTableKeyDown, TrickleDown.TrickleDown);
@@ -57,10 +63,10 @@ namespace YLFramework.Editor.Resource
 
         private void OpenMoreActions() => EntryMenu(null).Open(_moreActions);
 
-        private ResourceWorkbenchMenu EntryMenu(ResourceWorkbenchQuery.Row clickedRow)
+        private YLEditorMenu EntryMenu(ResourceWorkbenchQuery.Row clickedRow)
         {
             // “更多”只补充工具栏放不下的操作，行菜单额外提供复制及对当前单项的定位。
-            var menu = new ResourceWorkbenchMenu();
+            var menu = new YLEditorMenu();
             var selected = SelectedRows();
             bool isContextMenu = clickedRow != null;
             string count = selected.Length > 1 ? $"（{selected.Length} 项）" : "";
@@ -199,7 +205,7 @@ namespace YLFramework.Editor.Resource
             string defaultBlocked = manageBlocked ?? (group.DefaultLabel == "默认分组" ? "已是默认分组。" :
                 group.Asset.CanBeSetAsDefault() ? null : "该分组不能设为默认分组。");
             string deleteBlocked = manageBlocked ?? (group.DefaultLabel == null ? null : "不能删除当前默认分组。");
-            var menu = new ResourceWorkbenchMenu();
+            var menu = new YLEditorMenu();
             Add("添加资产到该组…",
                 () => BeginEdit(ResourceEntryEditView.Operation.Add, target: group.Asset, sources: Selection.objects),
                 editBlocked ?? (IsWritableTarget(group) ? null : "该分组只读。"));
@@ -279,8 +285,7 @@ namespace YLFramework.Editor.Resource
         }
 
         private void CopyAddresses(IEnumerable<ResourceWorkbenchQuery.Row> rows) =>
-            ResourceWorkbenchInteraction.CopyToClipboard(Root,
-                string.Join("\n", rows.Select(row => row.Address)), "已复制地址");
+            YLEditorFeedback.CopyToClipboard(Root, string.Join("\n", rows.Select(row => row.Address)), "已复制地址", WriteClipboard);
 
         // 浏览时只判断当前条目和已知错误。完整发布校验会遍历所有组和继承资产，留到显式复制时执行。
         private string ConstantBlock(ResourceWorkbenchQuery.Row row)
@@ -329,7 +334,7 @@ namespace YLFramework.Editor.Resource
 
             if (names.Count != 0)
             {
-                ResourceWorkbenchInteraction.CopyToClipboard(Root, string.Join("\n", names), "已复制常量名");
+                YLEditorFeedback.CopyToClipboard(Root, string.Join("\n", names), "已复制常量名", WriteClipboard);
             }
             RefreshConstantAction();
         }

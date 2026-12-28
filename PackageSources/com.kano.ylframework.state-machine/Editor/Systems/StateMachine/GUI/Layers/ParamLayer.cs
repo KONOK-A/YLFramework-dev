@@ -1,341 +1,574 @@
 using System;
+using System.Collections.Generic;
 using UnityEditor;
-using UnityEditorInternal;
 using UnityEngine;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.StateMachine;
 
 namespace YLFramework.Editor.StateMachine
 {
-    /// <summary>显示配置参数和运行副本的实时值。</summary>
-    internal sealed class ParamLayer : GraphLayer
+    /// <summary>参数编辑和运行预览。面板只保留当前绑定行和正在编辑的名称。</summary>
+    internal sealed class ParamLayer : IDisposable
     {
-        private const float Spacing = 8;
-        private const string NameField = "YL.Fsm.ParameterName";
+        private readonly Button _add = new() { name = "fsm-parameter-add", text = "添加参数" };
+        private readonly Button _remove = new() { name = "fsm-parameter-remove", text = "删除" };
+        private readonly Label _empty = new() { name = "fsm-parameter-empty" };
+        private readonly Label _valueHeader = new() { name = "fsm-parameter-value-header", text = "默认值" };
+        private readonly HashSet<Row> _visible = new();
+        private readonly ListView _parameters = new()
+        {
+            name = "fsm-parameter-list",
+            fixedItemHeight = 38,
+            selectionType = SelectionType.Single
+        };
 
         private RuntimeFsmController _controller;
-        private ReorderableList _parameters;
-        private Vector2 _scroll;
+        private YLEditorEntries<FsmParameterData> _entries;
         private bool _canEdit;
         private bool _isRuntime;
-        private FsmParameterData _renaming;
+        private Row _renaming;
         private string _nameBeforeEdit;
-        private string _nameDraft;
-        private int _nameControlId;
-        private bool _shouldClearNameFocus;
+        private List<FsmParameterData> _editedList;
 
-        public ParamLayer(EditorWindow editorWindow) : base(editorWindow)
+        internal VisualElement Root { get; } = new() { name = "fsm-parameter-panel" };
+
+        internal ParamLayer()
         {
+            Root.style.flexGrow = 1;
+            Root.style.minHeight = 0;
+            var toolbar = new VisualElement { name = "fsm-parameter-toolbar" };
+            toolbar.AddToClassList("yl-topbar");
+            YLEditorIcon.Dropdown(_add);
+            YLEditorMenu.BindTrigger(_add);
+            _add.clicked += ShowAddMenu;
+            _remove.clicked += RemoveParameter;
+            _remove.style.marginLeft = StyleKeyword.Auto;
+            toolbar.Add(_add);
+            toolbar.Add(_remove);
+            Root.Add(toolbar);
+
+            var header = new VisualElement { name = "fsm-parameter-header" };
+            AddColumns(header, new Label("参数"), new Label("类型"), _valueHeader);
+            _valueHeader.style.unityTextAlign = TextAnchor.MiddleRight;
+            Root.Add(header);
+            _empty.AddToClassList("yl-empty-copy");
+            _empty.style.marginLeft = 10;
+            _empty.style.marginTop = 12;
+            Root.Add(_empty);
+            _parameters.style.flexGrow = 1;
+            _parameters.style.minHeight = 0;
+            _parameters.makeItem = () => new Row(this);
+            _parameters.bindItem = (item, index) =>
+            {
+                var row = (Row)item;
+                _visible.Add(row);
+                row.Bind(index);
+            };
+            _parameters.unbindItem = (item, _) =>
+            {
+                var row = (Row)item;
+                _visible.Remove(row);
+                if (_renaming == row)
+                {
+                    CommitNameEdit();
+                }
+                row.Unbind();
+            };
+            _parameters.selectionChanged += _ =>
+            {
+                if (_renaming != null && _renaming.Index != _parameters.selectedIndex)
+                {
+                    CommitNameEdit();
+                }
+                UpdateRemove();
+            };
+            Root.Add(_parameters);
+            Refresh(true);
         }
 
-        public override void OnGUI(Rect rect)
+        private static void AddColumns(VisualElement row, VisualElement name, VisualElement type, VisualElement value)
         {
-            base.OnGUI(rect);
+            row.style.flexDirection = FlexDirection.Row;
+            row.style.alignItems = Align.Center;
+            row.style.paddingLeft = 6;
+            row.style.paddingRight = 6;
+            name.style.flexGrow = 1;
+            name.style.flexBasis = 0;
+            name.style.minWidth = 0;
+            type.style.width = 48;
+            type.style.flexShrink = 0;
+            value.style.width = 76;
+            value.style.flexShrink = 0;
+            row.Add(name);
+            row.Add(type);
+            row.Add(value);
+        }
+
+        internal void Refresh(bool force)
+        {
             var controller = Context.Instance.RuntimeFsmController;
             bool canEdit = controller && !EditorApplication.isPlayingOrWillChangePlaymode;
-            _isRuntime = FsmEditorWindow.IsRuntimePreview(controller);
-            if (controller != _controller || _canEdit != canEdit ||
-                (controller && !ReferenceEquals(_parameters?.list, controller.parameters)))
+            bool runtime = FsmEditorWindow.IsRuntimePreview(controller);
+            if (!ReferenceEquals(_controller, controller) || canEdit != _canEdit || runtime != _isRuntime ||
+                (_entries != null) != (controller && controller.parameters != null))
             {
-                Bind(controller, canEdit);
+                CancelNameEdit();
+                _entries?.Dispose();
+                _entries = null;
+                _parameters.ClearSelection();
+                _parameters.itemsSource = null;
+                _controller = controller;
+                _canEdit = canEdit;
+                _isRuntime = runtime;
+                if (controller && controller.parameters != null)
+                {
+                    _entries = new YLEditorEntries<FsmParameterData>(_parameters, controller,
+                        () => controller.parameters, () => CanEdit(controller) && _renaming == null);
+                    _entries.Reordered += UpdateRemove;
+                }
+                _valueHeader.text = runtime ? "实时值" : "默认值";
+                _parameters.Q<ScrollView>().scrollOffset = Vector2.zero;
+                force = true;
             }
 
-            ClearNameFocus();
-            var evt = Event.current;
-            bool clickInPanel = evt.type == EventType.MouseDown && evt.button == 0 &&
-                rect.Contains(evt.mousePosition);
-            rect.x += Spacing;
-            rect.width = Mathf.Max(0, rect.width - Spacing * 2);
-            using var area = new GUILayout.AreaScope(rect);
-            using var scroll = new EditorGUILayout.ScrollViewScope(_scroll);
-            _scroll = scroll.scrollPosition;
-            GUILayout.Space(8);
-
-            if (!_controller)
+            if (_entries != null && (force || !_entries.IsCurrent()))
             {
-                EditorGUILayout.HelpBox("选择控制器后可查看参数。", MessageType.Info);
+                CancelNameEdit();
+                _entries.Refresh();
+                force = true;
+            }
+            if (force)
+            {
+                bool empty = _entries == null || controller.parameters.Count == 0;
+                _empty.text = !controller ? "选择控制器后可查看参数。" :
+                    _entries == null ? "当前配置缺少参数列表。" :
+                    canEdit ? "暂无参数。点击「添加参数」选择类型。" : "暂无参数";
+                _empty.style.display = empty ? DisplayStyle.Flex : DisplayStyle.None;
+                _parameters.style.display = empty ? DisplayStyle.None : DisplayStyle.Flex;
+                _add.SetEnabled(canEdit && _entries != null);
+                _add.tooltip = canEdit ? "按类型添加参数" : "仅可在编辑模式下修改参数定义";
+                UpdateRemove();
+            }
+            foreach (var row in _visible)
+            {
+                row.Refresh();
+            }
+        }
+
+        private bool CanEdit(RuntimeFsmController target) => _canEdit && target && target == _controller &&
+            target == Context.Instance.RuntimeFsmController && !EditorApplication.isPlayingOrWillChangePlaymode &&
+            _entries?.IsCurrent() == true;
+
+        private void ShowAddMenu()
+        {
+            CommitNameEdit();
+            var owner = _controller;
+            if (!CanEdit(owner))
+            {
                 return;
             }
-
-            if (_parameters == null)
+            var menu = new YLEditorMenu();
+            foreach (ParameterType type in Enum.GetValues(typeof(ParameterType)))
             {
-                EditorGUILayout.HelpBox("当前配置缺少参数列表。", MessageType.Error);
+                menu.Add(type.ToString(), () => AddParameter(owner, type));
+            }
+            menu.Open(_add);
+        }
+
+        private void AddParameter(RuntimeFsmController owner, ParameterType type)
+        {
+            if (!CanEdit(owner))
+            {
                 return;
             }
+            var created = FsmParameterFactory.CreateParameter(owner, type);
+            Refresh(true);
+            Select(created);
+            // 首次添加时列表刚从空态切回，等待虚拟行完成布局后再将焦点交给名称。
+            _parameters.schedule.Execute(() =>
+            {
+                if (!CanEdit(owner) || Selected != created || _renaming != null)
+                {
+                    return;
+                }
+                foreach (var row in _visible)
+                {
+                    if (row.Parameter == created)
+                    {
+                        BeginRename(row);
+                        return;
+                    }
+                }
+            });
+        }
 
-            var listRect = GUILayoutUtility.GetRect(0f, _parameters.GetHeight(), GUILayout.ExpandWidth(true));
-            if (clickInPanel && evt.type == EventType.MouseDown && !listRect.Contains(evt.mousePosition))
+        private void UpdateRemove()
+        {
+            int index = _parameters.selectedIndex;
+            bool selected = CanEdit(_controller) && index >= 0 && index < _controller.parameters.Count &&
+                _controller.parameters[index] != null;
+            _remove.SetEnabled(selected);
+            _remove.tooltip = selected ? "删除选中的参数" :
+                _canEdit ? "先选中要删除的参数" : "仅可在编辑模式下修改参数定义";
+        }
+
+        private void RemoveParameter()
+        {
+            CommitNameEdit();
+            int index = _parameters.selectedIndex;
+            if (!CanEdit(_controller) || index < 0 || index >= _controller.parameters.Count ||
+                _controller.parameters[index] == null)
+            {
+                return;
+            }
+            int count = _controller.parameters.Count;
+            FsmParameterFactory.RemoveParameter(_controller, index);
+            if (_controller.parameters.Count != count)
             {
                 ClearSelection();
-                GUIUtility.keyboardControl = 0;
-                EditorGUIUtility.editingTextField = false;
-                ClearNameFocus();
-                evt.Use();
+                Refresh(true);
             }
+        }
 
-            _parameters.DoList(listRect);
-            int index = _parameters.index;
-            if (_renaming != null && (!_parameters.IsSelected(index) || index < 0 || index >= _parameters.list.Count ||
-                !ReferenceEquals(_parameters.list[index], _renaming)))
+        // YLEditorEntries 的可见项是源槽位，不能直接把 selectedItem 当作参数引用。
+        internal FsmParameterData Selected => _parameters.selectedItem is int slot && _entries?.IsCurrent() == true &&
+            slot >= 0 && slot < _controller.parameters.Count ? _controller.parameters[slot] : null;
+
+        internal void ShowRelatedLinks(bool visible)
+        {
+            // 少量参数时让关联过渡紧跟列表，行数多时仍由 ListView 在剩余空间内滚动。
+            Root.style.flexGrow = visible ? 0 : 1;
+            _parameters.style.flexBasis = visible
+                ? new StyleLength(_parameters.fixedItemHeight * _parameters.itemsSource.Count + 2)
+                : new StyleLength(StyleKeyword.Auto);
+        }
+
+        internal void Select(FsmParameterData parameter)
+        {
+            int index = _controller ? _controller.parameters?.IndexOf(parameter) ?? -1 : -1;
+            if (index >= 0 && _entries?.IsCurrent() == true)
             {
-                CommitNameEdit();
-                ClearNameFocus();
+                _parameters.selectedIndex = index;
+                _parameters.ScrollToItem(index);
+                _parameters.Focus();
             }
         }
 
         internal void ClearSelection()
         {
             CommitNameEdit();
-            _parameters?.ClearSelection();
+            _parameters.ClearSelection();
+            UpdateRemove();
+        }
+
+        private void BeginRename(Row row)
+        {
+            CommitNameEdit();
+            if (row.Parameter == null || !CanEdit(_controller))
+            {
+                return;
+            }
+            _parameters.selectedIndex = row.Index;
+            _editedList = _controller.parameters;
+            _nameBeforeEdit = row.Parameter.name;
+            _renaming = row;
+            row.EditName(_nameBeforeEdit);
         }
 
         internal void CommitNameEdit()
         {
-            var parameter = _renaming;
-            if (parameter == null)
+            if (_renaming == null)
             {
                 return;
             }
-
-            var controller = _controller;
-            string before = _nameBeforeEdit;
-            string draft = _nameDraft;
+            var row = _renaming;
+            var parameter = row.Parameter;
+            var editedList = _editedList;
+            string original = _nameBeforeEdit;
+            string draft = row.NameField.value;
             CancelNameEdit();
-
-            if (_canEdit && controller && !EditorApplication.isPlayingOrWillChangePlaymode &&
-                controller.parameters != null &&
-                ReferenceEquals(_parameters?.list, controller.parameters) &&
-                controller.parameters.Contains(parameter) && parameter.name == before && draft != before)
+            // 切换宿主会先改变全局上下文。草稿只可提交给发起编辑时的原控制器与原列表。
+            if (_canEdit && _controller && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                parameter != null && parameter.name == original && draft != original &&
+                ReferenceEquals(_controller.parameters, editedList) && editedList.Contains(parameter))
             {
-                FsmParameterFactory.RenameParameter(controller, parameter, draft);
+                FsmParameterFactory.RenameParameter(_controller, parameter, draft);
+                row.Refresh();
             }
         }
 
         internal void CancelNameEdit()
         {
+            var row = _renaming;
             _renaming = null;
             _nameBeforeEdit = null;
-            _nameDraft = null;
-            _shouldClearNameFocus = _nameControlId != 0;
+            _editedList = null;
+            row?.EndEdit();
         }
 
-        private void Bind(RuntimeFsmController controller, bool canEdit)
+        private void ChangeValue(Row row, float next)
         {
-            CancelNameEdit();
-            _controller = controller;
-            _canEdit = canEdit;
-            _scroll = Vector2.zero;
-            _parameters = null;
-            if (!_controller || _controller.parameters == null)
+            var parameter = row.Parameter;
+            var owner = _controller;
+            if (parameter == null || parameter.Value == next || !owner ||
+                owner != Context.Instance.RuntimeFsmController || _entries?.IsCurrent() != true ||
+                row.Index < 0 || owner.parameters[row.Index] != parameter)
             {
                 return;
             }
 
-            _parameters = new ReorderableList(_controller.parameters, typeof(FsmParameterData),
-                draggable: canEdit, displayHeader: true, displayAddButton: true, displayRemoveButton: true);
-            _parameters.drawHeaderCallback = DrawHeader;
-            _parameters.drawElementCallback = DrawParameter;
-            _parameters.onCanAddCallback = _ => _canEdit;
-            _parameters.onAddDropdownCallback = (anchor, _) => CreateAddMenu(_controller).DropDown(anchor);
-            _parameters.onCanRemoveCallback = CanRemoveParameter;
-            _parameters.onRemoveCallback = RemoveParameter;
-            _parameters.onReorderCallback = _ => _controller.Save();
-        }
-
-        private bool CanRemoveParameter(ReorderableList list)
-        {
-            // Unity 的 index 在没有选中项时会回退到最后一行。
-            int index = list.index;
-            return _canEdit && _controller && ReferenceEquals(list.list, _controller.parameters) &&
-                index >= 0 && index < list.count && list.IsSelected(index);
-        }
-
-        private void RemoveParameter(ReorderableList list)
-        {
-            if (!CanRemoveParameter(list))
+            if (CanEdit(owner))
             {
-                return;
-            }
-
-            int count = list.count;
-            FsmParameterFactory.RemoveParameter(_controller, list.index);
-            if (list.count < count)
-            {
-                list.ClearSelection();
-                GUIUtility.keyboardControl = 0;
-                EditorGUIUtility.editingTextField = false;
-            }
-        }
-
-        private static GenericMenu CreateAddMenu(RuntimeFsmController controller)
-        {
-            var menu = new GenericMenu();
-            foreach (ParameterType type in Enum.GetValues(typeof(ParameterType)))
-            {
-                menu.AddItem(new GUIContent(type.ToString()), false, () =>
-                {
-                    if (controller && controller == Context.Instance.RuntimeFsmController &&
-                        !EditorApplication.isPlayingOrWillChangePlaymode)
-                    {
-                        FsmParameterFactory.CreateParameter(controller, type);
-                    }
-                });
-            }
-
-            return menu;
-        }
-
-        private void DrawHeader(Rect rect)
-        {
-            rect.xMin += _canEdit ? 16 : 0;
-            GetColumns(rect, out var name, out var type, out var value);
-            GUI.Label(name, "名称", EditorStyles.miniLabel);
-            GUI.Label(type, "类型", EditorStyles.miniLabel);
-            GUI.Label(value, _isRuntime ? "实时值" : "默认值", EditorStyles.miniLabel);
-        }
-
-        private void DrawParameter(Rect rect, int index, bool isActive, bool _)
-        {
-            if (index < 0 || index >= _controller.parameters.Count || _controller.parameters[index] == null)
-            {
-                return;
-            }
-
-            var parameter = _controller.parameters[index];
-            rect.height = EditorGUIUtility.singleLineHeight;
-            rect.y += 1;
-            GetColumns(rect, out var name, out var type, out var value);
-            if (_canEdit)
-            {
-                DrawName(name, parameter, index, isActive);
+                Undo.RecordObject(owner, "修改状态机参数");
+                parameter.Value = next;
+                owner.Save();
             }
             else
             {
-                GUI.Label(name, StateStyles.FitLabel(parameter.name, EditorStyles.label, name.width));
-            }
-
-            GUI.Label(type, parameter.parameterType.ToString(), EditorStyles.miniLabel);
-
-            using var disabled = new EditorGUI.DisabledScope(!_canEdit && !_isRuntime);
-            float previous = parameter.Value;
-            EditorGUI.BeginChangeCheck();
-            float next = DrawValue(value, parameter.parameterType, previous);
-            if (EditorGUI.EndChangeCheck() && next != previous)
-            {
-                if (_canEdit)
-                {
-                    Undo.RecordObject(_controller, "修改状态机参数");
-                }
-
-                // 运行预览只改所选克隆的当前值，触发该层条件检查，不向其他层广播或写回源资产。
-                parameter.Value = next;
-                if (_canEdit)
-                {
-                    _controller.Save();
-                }
+                ChangeLiveValue(owner, parameter, next);
             }
         }
 
-        private void DrawName(Rect rect, FsmParameterData parameter, int index, bool isActive)
+        // 快捷开关与参数表共用克隆校验，值变化只通知所属层，不经宿主广播。
+        internal void ChangeLiveValue(RuntimeFsmController owner, FsmParameterData parameter, float next)
         {
-            var evt = Event.current;
-            if (ReferenceEquals(_renaming, parameter))
+            if (_isRuntime && owner && owner == _controller && owner == Context.Instance.RuntimeFsmController &&
+                FsmEditorWindow.IsRuntimePreview(owner) && _entries?.IsCurrent() == true &&
+                parameter != null && owner.parameters.Contains(parameter) && parameter.Value != next)
             {
-                if (!GUI.enabled || parameter.name != _nameBeforeEdit)
+                parameter.Value = next;
+            }
+        }
+
+        public void Dispose()
+        {
+            CancelNameEdit();
+            _entries?.Dispose();
+            _entries = null;
+            _parameters.itemsSource = null;
+            _controller = null;
+            _visible.Clear();
+        }
+
+        private sealed class Row : VisualElement
+        {
+            private readonly ParamLayer _layer;
+            private readonly FsmGraphIcon _icon = new(FsmGraphIcon.ParameterKind(ParameterType.Float), 15)
+            {
+                name = "fsm-parameter-icon"
+            };
+            private readonly Label _name = new() { name = "fsm-parameter-name", enableRichText = false };
+            private readonly Label _type = new() { name = "fsm-parameter-type" };
+            private readonly VisualElement _value = new();
+            private readonly FsmFloatField _float = new() { name = "fsm-parameter-value", isDelayed = true };
+            private readonly IntegerField _int = new() { name = "fsm-parameter-value", isDelayed = true };
+            private readonly Toggle _toggle = new() { name = "fsm-parameter-value" };
+            private readonly Label _idle = new("—")
+            {
+                name = "fsm-parameter-value",
+                tooltip = "在运行预览中点击「触发」置位。"
+            };
+            private readonly Button _trigger = new() { name = "fsm-parameter-value" };
+            private ParameterType? _kind;
+            private bool _editingValue;
+
+            internal TextField NameField { get; } = new() { name = "fsm-parameter-rename" };
+            internal FsmParameterData Parameter
+            {
+                get; private set;
+            }
+            internal int Index { get; private set; } = -1;
+
+            internal Row(ParamLayer layer)
+            {
+                _layer = layer;
+                AddToClassList("fsm-parameter-row");
+                _icon.style.marginRight = 5;
+                _name.style.flexGrow = 1;
+                _name.style.flexBasis = 0;
+                _name.style.minWidth = 0;
+                NameField.style.flexGrow = 1;
+                NameField.style.flexBasis = 0;
+                NameField.style.minWidth = 0;
+                _name.style.overflow = Overflow.Hidden;
+                _name.style.whiteSpace = WhiteSpace.NoWrap;
+                _name.style.textOverflow = TextOverflow.Ellipsis;
+                YLEditorInteraction.ShowClippedText(_name, _name);
+                _name.RegisterCallback<ClickEvent>(evt =>
                 {
-                    CancelNameEdit();
-                }
-                else if (GUIUtility.keyboardControl != _nameControlId ||
-                    (evt.rawType == EventType.MouseDown && !rect.Contains(evt.mousePosition)))
+                    if (evt.button == 0 && evt.clickCount == 2)
+                    {
+                        layer.BeginRename(this);
+                    }
+                });
+                NameField.RegisterCallback<FocusOutEvent>(_ =>
                 {
-                    CommitNameEdit();
-                }
-                else if (evt.type == EventType.KeyDown)
+                    if (layer._renaming == this)
+                    {
+                        layer.CommitNameEdit();
+                    }
+                });
+                NameField.RegisterCallback<KeyDownEvent>(evt =>
                 {
+                    if (!string.IsNullOrEmpty(Input.compositionString))
+                    {
+                        return;
+                    }
                     if (evt.keyCode == KeyCode.Escape)
                     {
-                        CancelNameEdit();
-                        evt.Use();
+                        layer.CancelNameEdit();
                     }
-                    else if (evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter)
+                    else if (evt.keyCode is KeyCode.Return or KeyCode.KeypadEnter)
                     {
-                        CommitNameEdit();
-                        evt.Use();
+                        layer.CommitNameEdit();
                     }
-                }
-
-                ClearNameFocus();
-            }
-
-            bool startsRename = GUI.enabled && !ReferenceEquals(_renaming, parameter) &&
-                evt.type == EventType.MouseDown && evt.button == 0 && evt.clickCount == 2 &&
-                rect.Contains(evt.mousePosition);
-            if (startsRename)
-            {
-                CommitNameEdit();
-                ClearNameFocus();
-                _parameters.index = index;
-                _renaming = parameter;
-                _nameBeforeEdit = parameter.name;
-                _nameDraft = parameter.name;
-            }
-
-            if (!ReferenceEquals(_renaming, parameter))
-            {
-                string tooltip = parameter.name;
-                if (isActive)
+                    else
+                    {
+                        return;
+                    }
+                    evt.StopImmediatePropagation();
+                    layer._parameters.Focus();
+                }, TrickleDown.TrickleDown);
+                // ListView 对外报告的是列表焦点。直接跟踪值单元的输入，防止运行层轮询覆盖草稿。
+                _value.RegisterCallback<FocusInEvent>(_ => _editingValue = true);
+                _value.RegisterCallback<FocusOutEvent>(_ => _editingValue = false);
+                _float.RegisterValueChangedCallback(evt => layer.ChangeValue(this, evt.newValue));
+                _int.RegisterValueChangedCallback(evt => layer.ChangeValue(this, evt.newValue));
+                _toggle.AddToClassList("fsm-parameter-bool");
+                _toggle.RegisterValueChangedCallback(evt =>
                 {
-                    EditorGUIUtility.AddCursorRect(rect, MouseCursor.Text);
-                    tooltip += "\n双击重命名";
+                    if (_toggle.parent == _value)
+                    {
+                        layer.ChangeValue(this, evt.newValue ? 1 : 0);
+                        Refresh();
+                    }
+                });
+                _idle.AddToClassList("yl-muted");
+                _idle.style.unityTextAlign = TextAnchor.MiddleRight;
+                _trigger.tooltip = "只改变当前运行层的置位值，不清除已排队的触发。";
+                _trigger.clicked += () =>
+                {
+                    if (Parameter?.parameterType == ParameterType.Trigger && _layer._isRuntime)
+                    {
+                        layer.ChangeValue(this, Parameter.Value == 1 ? 0 : 1);
+                        Refresh();
+                    }
+                };
+                var title = new VisualElement();
+                title.style.flexDirection = FlexDirection.Row;
+                title.style.alignItems = Align.Center;
+                title.Add(_icon);
+                title.Add(_name);
+                title.Add(NameField);
+                EndEdit();
+                AddColumns(this, title, _type, _value);
+                _type.AddToClassList("yl-muted");
+            }
+
+            internal void Bind(int index)
+            {
+                Index = index;
+                Parameter = _layer._controller.parameters[index];
+                _value.SetEnabled(_layer._canEdit || _layer._isRuntime);
+                _name.tooltip = _layer._canEdit ? "双击重命名" : null;
+                Refresh();
+            }
+
+            internal void Unbind()
+            {
+                Parameter = null;
+                Index = -1;
+                _kind = null;
+                _editingValue = false;
+                _value.Clear();
+            }
+
+            internal void EditName(string original)
+            {
+                _name.style.display = DisplayStyle.None;
+                NameField.SetValueWithoutNotify(original);
+                NameField.style.display = DisplayStyle.Flex;
+                NameField.Focus();
+                NameField.SelectAll();
+            }
+
+            internal void EndEdit()
+            {
+                _name.style.display = DisplayStyle.Flex;
+                NameField.style.display = DisplayStyle.None;
+            }
+
+            internal void Refresh()
+            {
+                if (Parameter == null)
+                {
+                    _icon.style.display = DisplayStyle.None;
+                    _name.text = "参数缺失";
+                    _type.text = "";
+                    _value.Clear();
+                    return;
+                }
+                if (_layer._renaming == this && Parameter.name != _layer._nameBeforeEdit)
+                {
+                    _layer.CancelNameEdit();
+                }
+                _name.text = Parameter.name;
+                var kind = Parameter.parameterType;
+                // 兼容已保存的置位值，保留关闭入口。未置位的 Trigger 不提供默认值开关。
+                VisualElement field = kind switch
+                {
+                    ParameterType.Int => _int,
+                    ParameterType.Float => _float,
+                    ParameterType.Trigger when _layer._isRuntime => _trigger,
+                    ParameterType.Trigger when Parameter.Value == 0 => _idle,
+                    ParameterType.Trigger when Parameter.Value != 1 => _float,
+                    _ => _toggle
+                };
+                if (field.parent != _value)
+                {
+                    _value.Clear();
+                    _value.Add(field);
+                }
+                if (_kind != kind)
+                {
+                    _kind = kind;
+                    _icon.style.display = DisplayStyle.Flex;
+                    _icon.SetGlyph(FsmGraphIcon.ParameterKind(kind));
+                    _type.text = kind.ToString();
                 }
 
-                GUI.Label(rect, StateStyles.FitLabel(parameter.name, EditorStyles.label, rect.width, tooltip));
-                return;
-            }
-
-            GUI.SetNextControlName(NameField);
-            // 列表选择可能先移除输入框，草稿要在输入时保留。
-            _nameDraft = EditorGUI.TextField(rect, _nameDraft);
-            if (GUI.GetNameOfFocusedControl() == NameField)
-            {
-                _nameControlId = GUIUtility.keyboardControl;
+                if (field == _toggle)
+                {
+                    bool isOn = Parameter.Value == 1;
+                    if (_toggle.value != isOn)
+                    {
+                        _toggle.SetValueWithoutNotify(isOn);
+                    }
+                    _toggle.label = isOn ? "True" : "False";
+                    return;
+                }
+                if (field == _trigger)
+                {
+                    bool fired = Parameter.Value == 1;
+                    _trigger.text = fired ? "重置" : "触发";
+                    _trigger.EnableInClassList("fsm-fired", fired);
+                    return;
+                }
+                // 不在轮询中覆盖用户尚未提交的数字。
+                if (_editingValue)
+                {
+                    return;
+                }
+                if (field == _float && _float.value != Parameter.Value)
+                {
+                    _float.SetValueWithoutNotify(Parameter.Value);
+                }
+                else if (field == _int && _int.value != (int)Parameter.Value)
+                {
+                    _int.SetValueWithoutNotify((int)Parameter.Value);
+                }
             }
         }
-
-        private void ClearNameFocus()
-        {
-            if (!_shouldClearNameFocus)
-            {
-                return;
-            }
-
-            if (GUIUtility.keyboardControl == _nameControlId)
-            {
-                GUI.FocusControl(null);
-                EditorGUIUtility.editingTextField = false;
-            }
-
-            _nameControlId = 0;
-            _shouldClearNameFocus = false;
-        }
-
-        private static void GetColumns(Rect rect, out Rect name, out Rect type, out Rect value)
-        {
-            float valueWidth = Mathf.Clamp(rect.width * 0.27f, 48, 72);
-            const float TypeWidth = 44;
-            const float Gap = 5;
-            name = new Rect(rect.x, rect.y, Mathf.Max(20, rect.width - valueWidth - TypeWidth - Gap * 2), rect.height);
-            type = new Rect(name.xMax + Gap, rect.y, TypeWidth, rect.height);
-            value = new Rect(type.xMax + Gap, rect.y, valueWidth, rect.height);
-        }
-
-        private static float DrawValue(Rect rect, ParameterType type, float value) => type switch
-        {
-            ParameterType.Float => EditorGUI.FloatField(rect, value),
-            ParameterType.Int => EditorGUI.IntField(rect, (int)value),
-            ParameterType.Bool => EditorGUI.Toggle(rect, value == 1) ? 1 : 0,
-            ParameterType.Trigger => EditorGUI.Toggle(rect, value == 1,
-                StateStyles.Named("Radio", EditorStyles.radioButton)) ? 1 : 0,
-            _ => value
-        };
     }
 }

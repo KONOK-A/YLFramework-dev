@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Newtonsoft.Json;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
@@ -16,18 +15,9 @@ namespace YLFramework.Editor.Mission
     /// <remarks>列表重排的 Undo 由基类记录，窗口负责释放树的订阅；资产创建和文件删除不因此获得统一 Undo。</remarks>
     public class MissionListTree : ReorderableTreeView<MissionConfigData>
     {
-        private const string MissionCopyFlag = "YLFramework.Mission.Objects.v1:";
-
         private MissionsConfig _missionsConfig;
 
         private bool _isContextClickItem;
-
-        internal event Action DetailsRequested;
-        internal int TotalCount
-        {
-            get; private set;
-        }
-        internal int MatchCount => GetRows().Count;
 
         /// <summary>当前树绑定的源任务配表。</summary>
         public MissionsConfig MissionsConfig => _missionsConfig;
@@ -68,7 +58,7 @@ namespace YLFramework.Editor.Mission
 
         {
             _missionsConfig.ClearCache();
-            TotalCount = 0;
+
             for (int i = 0; i < datas.Count; i++)
             {
                 MissionConfigData info = datas[i];
@@ -83,7 +73,7 @@ namespace YLFramework.Editor.Mission
 #endif
 
                 root.AddChild(child);
-                TotalCount++;
+
             }
         }
 
@@ -112,28 +102,13 @@ namespace YLFramework.Editor.Mission
                 searchString = string.Empty;
             }
             SetSelection(ids, TreeViewSelectionOptions.RevealAndFrame);
-            if (ids.Count == 1)
-            {
-                DetailsRequested?.Invoke();
-            }
         }
 
-        internal void RefreshSearch(int id)
-        {
-            Reload();
-            if (!string.IsNullOrEmpty(searchString) && !GetRows().Any(row => row.id == id))
-            {
-                searchString = string.Empty;
-                FrameItem(id);
-            }
-        }
-
-        /// <summary>选中双击的任务并请求展示详情。</summary>
+        /// <summary>选中双击的任务。</summary>
         /// <param name="id">双击行的任务 ID。</param>
         protected override void DoubleClickedItem(int id)
         {
             SetSelection(new[] { id });
-            DetailsRequested?.Invoke();
         }
 
 #if UNITY_6000_2_OR_NEWER
@@ -179,7 +154,7 @@ namespace YLFramework.Editor.Mission
             AddCreationItems(menu, "新建任务/");
             menu.AddSeparator(string.Empty);
             menu.AddItem(new GUIContent("创建副本"), false, () => Duplicate(targets));
-            menu.AddItem(new GUIContent("复制"), false, () => CopyToClipboard(targets));
+            menu.AddItem(new GUIContent("复制"), false, () => MissionAuthoring.CopyToClipboard(targets));
             AddPasteItem(menu);
             if (targets.Length == 1)
             {
@@ -190,16 +165,9 @@ namespace YLFramework.Editor.Mission
             menu.ShowAsContext();
         }
 
-        internal void ShowCreateMenu(Rect rect)
-        {
-            var menu = new GenericMenu();
-            AddCreationItems(menu, string.Empty);
-            menu.DropDown(rect);
-        }
-
         private void AddPasteItem(GenericMenu menu)
         {
-            if (GUIUtility.systemCopyBuffer.StartsWith(MissionCopyFlag, StringComparison.Ordinal))
+            if (GUIUtility.systemCopyBuffer.StartsWith(MissionAuthoring.MissionCopyFlag, StringComparison.Ordinal))
             {
                 menu.AddItem(new GUIContent("粘贴"), false, PasteSelection);
             }
@@ -238,87 +206,23 @@ namespace YLFramework.Editor.Mission
 
         internal void ConfirmDelete(MissionConfigData[] targets, Func<string, string, string, string, bool> confirm)
         {
-            if (!StillInTable(targets))
+            if (MissionAuthoring.ConfirmDelete(_missionsConfig, targets, confirm, () => StillInTable(targets)))
             {
-                return;
+                Reload();
+                SetSelection(Array.Empty<int>());
             }
-
-            string names = string.Join("\n", targets.Take(8).Select(data => $"• {data.missionName}（ID {data.id}）"));
-            if (targets.Length > 8)
-            {
-                names += $"\n另有 {targets.Length - 8} 项";
-            }
-            string message = $"从「{_missionsConfig.name}」移除以下 {targets.Length} 项任务？\n\n{names}\n\n" +
-                "配表内的子资产和受管目录下的独占任务文件会被删除，外部资产仅解除引用。删除文件无法撤销。";
-            if (!confirm("删除任务", message, "删除", "取消") || !StillInTable(targets))
-            {
-                return;
-            }
-
-            foreach (var data in targets)
-            {
-                DeleteMission(data.id);
-            }
-            SetSelection(Array.Empty<int>());
         }
 
         /// <summary>把已保存的选中资产身份写入剪贴板，不在复制时序列化任务内容。</summary>
-        private void CopySelection() => CopyToClipboard(VisibleSelection().Select(_missionsConfig.GetMissionConfigData));
+        private void CopySelection() => MissionAuthoring.CopyToClipboard(VisibleSelection().Select(_missionsConfig.GetMissionConfigData));
 
-        private static void CopyToClipboard(IEnumerable<MissionConfigData> targets)
-        {
-            var objects = new List<string>();
-            foreach (var data in targets)
-            {
-                if (data && AssetDatabase.Contains(data))
-                {
-                    objects.Add(GlobalObjectId.GetGlobalObjectIdSlow(data).ToString());
-                }
-            }
-            GUIUtility.systemCopyBuffer = MissionCopyFlag + JsonConvert.SerializeObject(objects);
-        }
-
-        /// <summary>校验全部剪贴板身份，按粘贴时的源内容创建副本并定位。</summary>
         private void PasteSelection()
         {
-            var text = GUIUtility.systemCopyBuffer;
-            if (!text.StartsWith(MissionCopyFlag, StringComparison.Ordinal))
+            var ids = MissionAuthoring.Paste(_missionsConfig);
+            if (ids.Length > 0)
             {
-                return;
+                SelectAndReveal(ids);
             }
-
-            var identities = JsonConvert.DeserializeObject<List<string>>(text.Substring(MissionCopyFlag.Length), new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None })
-                ?? throw new InvalidOperationException("任务剪贴板没有对象身份列表。");
-            var sources = new List<MissionConfigData>();
-            foreach (var identity in identities)
-            {
-                if (!GlobalObjectId.TryParse(identity, out var id) || !(GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) is MissionConfigData data))
-                {
-                    throw new InvalidOperationException("任务剪贴板对象已失效: " + identity);
-                }
-
-                sources.Add(data);
-            }
-            SelectAndReveal(MissionsConfigController.Copy(_missionsConfig, sources));
-        }
-
-        /// <summary>经资产所有权边界移除任务条目，清理配表缓存并重载列表。</summary>
-        private void DeleteMission(int id)
-        {
-            if (_missionsConfig == null)
-            {
-                return;
-            }
-
-            MissionConfigData data = _missionsConfig.GetMissionConfigData(id);
-            if (data == null)
-            {
-                return;
-            }
-
-            YLFramework.Editor.Domain.DomainAssetOwnership.DeleteEntry(_missionsConfig, _missionsConfig.missions, data, MissionAuthoring.GeneratedDirectory(_missionsConfig));
-            _missionsConfig.ClearCache();
-            Reload();
         }
 
         /// <summary>返回指定数据基类及脚本扫描到的派生类型，不过滤抽象类或保证运行任务类型有效。</summary>

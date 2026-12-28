@@ -9,6 +9,7 @@ using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using YLFramework.Editor.Resource;
 using YLFramework.Resource;
+using YLFramework.Testing.Editor;
 
 namespace YLFramework.Tests.Resource
 {
@@ -72,7 +73,6 @@ namespace YLFramework.Tests.Resource
             var state = new ResourceWorkbenchSnapshotView.State { IsHistoryExpanded = true };
             state.Record(latest, history);
             var window = OpenWindow();
-            string clipboard = EditorGUIUtility.systemCopyBuffer;
             try
             {
                 using (var view = new ResourceWorkbenchSnapshotView(state))
@@ -111,12 +111,14 @@ namespace YLFramework.Tests.Resource
                 Assert.That(reopened.Root.Q<Label>("workbench-snapshot-summary").text, Does.Contain("历史快照"));
                 Assert.That(reopened.Root.Q("workbench-snapshot-privacy").style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(reopened.Root.Q<Button>("workbench-snapshot-history-0"), Is.Not.Null);
-                Submit(reopened.Root.Q<Button>("workbench-snapshot-copy"));
-                string copied = EditorGUIUtility.systemCopyBuffer;
-                Assert.That(copied, Does.Contain("UTC").And.Contain("服务状态 已关闭").And.Contain("请求 2"));
+                using var clipboard = new TestClipboard();
+                clipboard.Write(() => Submit(reopened.Root.Q<Button>("workbench-snapshot-copy")));
+                string copied = clipboard.ReadText();
+                Assert.That(copied.Contains("UTC") && copied.Contains("服务状态 已关闭") && copied.Contains("请求 2"),
+                    Is.True, "快照摘要未包含 UTC 时间、服务状态或请求数。");
                 foreach (string secret in new[] { Key, Owner, Url, Cause })
                 {
-                    Assert.That(copied, Does.Not.Contain(secret));
+                    Assert.That(copied.Contains(secret), Is.False, "快照摘要包含未脱敏信息。");
                 }
 
                 var feedback = reopened.Root.Q<Label>("workbench-copy-feedback");
@@ -128,7 +130,6 @@ namespace YLFramework.Tests.Resource
             }
             finally
             {
-                EditorGUIUtility.systemCopyBuffer = clipboard;
                 window.Close();
             }
         }

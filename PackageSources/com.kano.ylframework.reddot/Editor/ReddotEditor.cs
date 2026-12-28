@@ -56,6 +56,11 @@ namespace YLFramework.RedDots.Editor
                     if (GUILayout.Button(new GUIContent("复制路径", "复制运行时用于匹配的路径。"), GUILayout.Width(88f)))
                     {
                         GUIUtility.systemCopyBuffer = normalizedPath;
+                        var owner = EditorWindow.focusedWindow;
+                        if (owner)
+                        {
+                            owner.ShowNotification(new GUIContent("已复制路径"), 1);
+                        }
                     }
                 }
             }

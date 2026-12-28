@@ -2,58 +2,54 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
 
 namespace YLFramework.Integrations.HybridCLR.Editor
 {
     /// <summary>编排 Addressables 原生基座及内容更新构建。</summary>
-    public sealed class HybridCLRWindow : EditorWindow
+    public sealed partial class HybridCLRWindow : EditorWindow
     {
-        private const float ToolbarPadding = 6;
-        private const float ToolbarControlHeight = 20;
-        private const float ToolbarHeight = ToolbarControlHeight + ToolbarPadding * 2;
-        private const float FooterHeight = 22;
-        private const float PaneGap = 8;
         private const float WideWindowWidth = 720;
-        private const float TabHeight = 22;
-
-        private static readonly string[] _wideTabs = { "构建", "结果" };
-        private static readonly string[] _narrowTabs = { "配置", "构建", "结果" };
-        private static readonly string[] _identityFields =
-        {
-            nameof(HybridCLRBuildProfile.projectId), nameof(HybridCLRBuildProfile.target),
-            nameof(HybridCLRBuildProfile.development), nameof(HybridCLRBuildProfile.appContentCompatibilityId),
-            nameof(HybridCLRBuildProfile.schemaVersion)
-        };
-        private static readonly string[] _addressablesFields =
-        {
-            nameof(HybridCLRBuildProfile.addressableSettings), nameof(HybridCLRBuildProfile.codeGroup)
-        };
-        private static readonly string[] _pathFields =
-        {
-            nameof(HybridCLRBuildProfile.generatedAssetDirectory), nameof(HybridCLRBuildProfile.baselineDirectory),
-            nameof(HybridCLRBuildProfile.baseProfile)
-        };
-        private static readonly string[] _assemblyFields = { nameof(HybridCLRBuildProfile.hotUpdateAssemblies) };
 
         [SerializeField] private HybridCLRBuildProfile profile;
         private HybridCLRBuildProfile _displayedProfile;
+        private SerializedObject _profileData;
         private Page _page;
-        private Vector2 _profileScroll;
-        private Vector2 _buildScroll;
-        private Vector2 _resultScroll;
-        private bool _showIdentity = true;
-        private bool _showAddressables = true;
-        private bool _showPaths = true;
-        private bool _showAssemblies;
-        private bool _showDiagnostics;
-        private bool _isDarkSkin;
-        private GUIStyle _toolbarStyle;
-        private GUIStyle _valueStyle;
         private OperationResult _result;
+        private readonly HashSet<string> _collapsedSections = new();
+        private bool _isWide;
+        private VisualElement _view;
+        private ObjectField _picker;
+        private Button _locate;
+        private Button _save;
+        private VisualElement _empty;
+        private VisualElement _tabs;
+        private VisualElement _panes;
+        private VisualElement _profileTab;
+        private VisualElement _buildTab;
+        private VisualElement _resultTab;
+        private ScrollView _profilePane;
+        private ScrollView _buildPane;
+        private VisualElement _resultPage;
+        private ScrollView _resultPane;
+        private Label _target;
+        private Label _baseOwner;
+        private Button _buildBase;
+        private Button _buildUpdate;
+        private VisualElement _saveRow;
+        private Label _saveHint;
+        private Button _saveBeforeBuild;
+        private Label _resultTitle;
+        private Button _copyReport;
+        private VisualElement _staleRow;
+        private Label _stale;
+        private Label _inspectionWarnings;
+        private Label _footer;
 
         [MenuItem("YLFramework/HybridCLR 构建", false, 11)]
         private static void Open() => GetWindow<HybridCLRWindow>();
@@ -62,136 +58,380 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         {
             titleContent = new GUIContent("YL HybridCLR 构建");
             minSize = new Vector2(360, 240);
+            Undo.undoRedoPerformed += RefreshState;
         }
 
-        private void OnGUI()
+        private void OnDisable()
         {
-            SelectProfile(profile);
-            if (Event.current.type == EventType.Layout)
+            Undo.undoRedoPerformed -= RefreshState;
+            ReleaseProfile();
+            _view = null;
+        }
+
+        // 从基座资产的 Inspector 回到构建窗口时，保存状态可能已经改变。
+        private void OnFocus() => RefreshState();
+
+        private void OnInspectorUpdate()
+        {
+            if (_view != null)
             {
-                _result?.RefreshProfileState();
+                SelectProfile(profile);
+                RefreshState();
+            }
+        }
+
+        private void CreateGUI()
+        {
+            ReleaseProfile();
+            var root = rootVisualElement;
+            bool wasLight = root.ClassListContains("yl-light");
+            bool wasDark = root.ClassListContains("yl-dark");
+            _view = null;
+            root.Clear();
+            if (!YLEditorTheme.Apply(root))
+            {
+                return;
+            }
+            if (wasLight || wasDark)
+            {
+                YLEditorTheme.SetDark(root, wasDark);
             }
 
-            var previous = profile;
-            DrawToolbar(position.width);
-            if (!ReferenceEquals(profile, previous))
+            string path = FrameworkPackagePaths.AssetPath(typeof(HybridCLRWindow).Assembly, "Editor/HybridCLRWindow.uss");
+            var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(path);
+            if (!sheet)
             {
-                GUI.FocusControl(null);
-                GUIUtility.ExitGUI();
+                root.Add(new HelpBox($"未导入窗口样式，请检查 {path}。", HelpBoxMessageType.Error));
+                return;
             }
 
-            var body = new Rect(0, ToolbarHeight, position.width,
-                Mathf.Max(0, position.height - ToolbarHeight - FooterHeight));
+            _view = new VisualElement { name = "hybrid-window" };
+            _view.styleSheets.Add(sheet);
+            root.Add(_view);
+            BuildToolbar();
+            BuildNavigation();
+
+            _empty = AddRow(_view, "hybrid-empty");
+            AddText(_empty, "请从顶栏选择或新建构建配置。", "yl-empty-title");
+            _panes = AddRow(_view, "hybrid-panes");
+            _profilePane = AddPane(_panes, "hybrid-fields");
+            _buildPane = AddPane(_panes, "hybrid-build");
+            _resultPage = new VisualElement { name = "hybrid-result-page" };
+            _panes.Add(_resultPage);
+            _staleRow = AddRow(_resultPage, "hybrid-stale-row");
+            _resultPane = AddPane(_resultPage, "hybrid-result");
+            BuildActions();
+            _footer = AddText(_view, "", "yl-muted");
+            _footer.name = "hybrid-status";
+            YLEditorInteraction.ShowClippedText(_footer, _footer);
+
+            _isWide = position.width >= WideWindowWidth;
+            _view.RegisterCallback<GeometryChangedEvent>(evt =>
+            {
+                bool wide = evt.newRect.width >= WideWindowWidth;
+                if (wide != _isWide)
+                {
+                    _isWide = wide;
+                    UpdatePanes();
+                }
+            });
+            BindProfile();
+        }
+
+        private void BuildToolbar()
+        {
+            var toolbar = AddRow(_view, "hybrid-toolbar");
+            toolbar.AddToClassList("yl-topbar");
+            _picker = new ObjectField("构建配置")
+            {
+                name = "hybrid-profile",
+                objectType = typeof(HybridCLRBuildProfile),
+                allowSceneObjects = false
+            };
+            toolbar.Add(_picker);
+            _picker.RegisterValueChangedCallback(evt =>
+            {
+                if (evt.target == _picker)
+                {
+                    SelectProfile(evt.newValue as HybridCLRBuildProfile);
+                }
+            });
+            _locate = AddButton(toolbar, "hybrid-locate", "定位", () => EditorGUIUtility.PingObject(profile));
+            _locate.tooltip = "在 Project 中定位当前构建配置";
+            AddButton(toolbar, "hybrid-create", "新建", CreateProfile).tooltip = "新建 HybridCLR 构建配置";
+            _save = AddButton(toolbar, "hybrid-save", "保存", SaveProfile);
+            _save.tooltip = "请先选择已有构建配置。";
+        }
+
+        private void BuildNavigation()
+        {
+            var navigation = AddRow(_view, "hybrid-nav");
+            var links = AddRow(navigation, "hybrid-links");
+            AddButton(links, "hybrid-settings", "官方设置",
+                () => SettingsService.OpenProjectSettings("Project/HybridCLR Settings")).tooltip = "打开 HybridCLR 官方设置";
+            AddButton(links, "hybrid-resources", "资源工作台", () => ResourceWorkbenchWindow.OpenWorkbench());
+
+            _tabs = AddRow(navigation, "hybrid-tabs");
+            _tabs.AddToClassList("yl-tab-strip");
+            _profileTab = AddTab(Page.Profile, "hybrid-tab-profile", "配置");
+            _buildTab = AddTab(Page.Build, "hybrid-tab-build", "构建");
+            _resultTab = AddTab(Page.Result, "hybrid-tab-result", "结果");
+        }
+
+        private VisualElement AddTab(Page page, string name, string caption)
+        {
+            var item = new VisualElement();
+            item.AddToClassList("yl-tab-item");
+            _tabs.Add(item);
+            var button = new Button(() =>
+            {
+                _page = page;
+                UpdatePanes();
+            })
+            {
+                name = name,
+                text = caption
+            };
+            button.AddToClassList("yl-tab-key-target");
+            item.Add(button);
+            var underline = new VisualElement { pickingMode = PickingMode.Ignore };
+            underline.AddToClassList("yl-tab-underline");
+            item.Add(underline);
+            return item;
+        }
+
+        private void UpdatePanes()
+        {
+            _view.EnableInClassList("hybrid-wide", _isWide);
+            _empty.style.display = profile ? DisplayStyle.None : DisplayStyle.Flex;
+            _panes.style.display = profile ? DisplayStyle.Flex : DisplayStyle.None;
+            _tabs.style.display = profile ? DisplayStyle.Flex : DisplayStyle.None;
+            _profileTab.style.display = _isWide ? DisplayStyle.None : DisplayStyle.Flex;
+            bool showBuild = _page == Page.Build || (_isWide && _page == Page.Profile);
+            _profileTab.EnableInClassList("yl-tab-active", _page == Page.Profile);
+            _buildTab.EnableInClassList("yl-tab-active", showBuild);
+            _resultTab.EnableInClassList("yl-tab-active", _page == Page.Result);
+            _profilePane.style.display = profile && (_isWide || _page == Page.Profile) ? DisplayStyle.Flex : DisplayStyle.None;
+            _buildPane.style.display = profile && showBuild ? DisplayStyle.Flex : DisplayStyle.None;
+            _resultPage.style.display = profile && _page == Page.Result ? DisplayStyle.Flex : DisplayStyle.None;
+            // 退出编辑页可能刚提交字段，不等下一次 Inspector 刷新才更新构建权限。
+            RefreshState();
+        }
+
+        private void SelectProfile(HybridCLRBuildProfile selected)
+        {
+            profile = selected ? selected : null;
+            if (_view != null && !ReferenceEquals(_displayedProfile, profile))
+            {
+                ReleaseProfile();
+                BindProfile();
+            }
+        }
+
+        private void ReleaseProfile()
+        {
+            if (_profileData != null)
+            {
+                _profilePane.Unbind();
+                _profilePane.Clear();
+                _profileData.Dispose();
+                _profileData = null;
+            }
+        }
+
+        private void BindProfile()
+        {
+            if (!ReferenceEquals(_displayedProfile, profile))
+            {
+                _displayedProfile = profile;
+                _page = Page.Profile;
+                _result = null;
+                _profilePane.scrollOffset = Vector2.zero;
+                _buildPane.scrollOffset = Vector2.zero;
+            }
+            _picker.SetValueWithoutNotify(profile);
+            _locate.SetEnabled(profile);
             if (profile)
             {
-                DrawBody(body);
-            }
-            else
-            {
-                GUILayout.BeginArea(new Rect(PaneGap, body.y + PaneGap, body.width - PaneGap * 2,
-                    Mathf.Max(0, body.height - PaneGap)));
-                try
-                {
-                    EditorGUILayout.HelpBox("请从顶栏选择或新建构建配置。", MessageType.Info);
-                    DrawRelatedTools(body.width);
-                }
-                finally
-                {
-                    GUILayout.EndArea();
-                }
+                _profileData = new SerializedObject(profile);
+                AddSection("构建身份", nameof(profile.projectId), nameof(profile.target), nameof(profile.development),
+                    nameof(profile.appContentCompatibilityId), nameof(profile.schemaVersion));
+                AddSection("Addressables", nameof(profile.addressableSettings), nameof(profile.codeGroup));
+                AddSection("路径与基座", nameof(profile.generatedAssetDirectory), nameof(profile.baselineDirectory),
+                    nameof(profile.baseProfile));
+
+                var assemblies = AddCard(_profilePane);
+                AddProperty(assemblies, nameof(profile.hotUpdateAssemblies));
+                AddText(assemblies, "留空时使用官方登记的全部热更新程序集。", "yl-card-copy");
+                _profilePane.Bind(_profileData);
+                _profilePane.TrackSerializedObjectValue(_profileData, _ => RefreshState());
             }
 
-            DrawFooter();
+            BuildResult();
+            UpdatePanes();
         }
 
-        private void DrawToolbar(float width)
+        private void AddSection(string title, params string[] fields)
         {
-            // 原生工具栏背景有固定高度。按实际矩形绘制，给控件和底线各自留出空间。
-            bool isDark = EditorGUIUtility.isProSkin;
-            if (_toolbarStyle == null || _isDarkSkin != isDark)
+            var section = new Foldout { text = title, value = !_collapsedSections.Contains(title) };
+            section.RegisterValueChangedCallback(evt =>
             {
-                _isDarkSkin = isDark;
-                _toolbarStyle = new GUIStyle(EditorStyles.toolbar) { fixedHeight = 0 };
-                _valueStyle = null;
-            }
-
-            GUI.Box(new Rect(0, 0, width, ToolbarHeight), GUIContent.none, _toolbarStyle);
-            const float LabelWidth = 58;
-            const float ActionWidth = 48;
-            const float ActionGap = 6;
-            const float ActionsWidth = (ActionWidth + ActionGap) * 3;
-            bool isCompact = width < 330;
-            float reserved = isCompact ? ActionWidth + ActionGap : ActionsWidth;
-            GUI.Label(new Rect(PaneGap, ToolbarPadding, LabelWidth, ToolbarControlHeight), "构建配置",
-                EditorStyles.boldLabel);
-            var fieldHeight = EditorGUIUtility.singleLineHeight;
-            var field = new Rect(PaneGap + LabelWidth, ToolbarPadding + (ToolbarControlHeight - fieldHeight) / 2,
-                Mathf.Max(0, width - PaneGap * 2 - LabelWidth - reserved), fieldHeight);
-            var selection = EditorGUI.ObjectField(field, profile, typeof(HybridCLRBuildProfile), false);
-            SelectProfile(selection as HybridCLRBuildProfile);
-
-            var action = new Rect(field.xMax + ActionGap, ToolbarPadding, ActionWidth, ToolbarControlHeight);
-            if (isCompact)
-            {
-                DrawToolbarMenu(action);
-                return;
-            }
-
-            using (new EditorGUI.DisabledScope(!profile))
-            {
-                if (GUI.Button(action, new GUIContent("定位", "在 Project 中定位当前构建配置")))
+                if (evt.target != section)
                 {
-                    EditorGUIUtility.PingObject(profile);
+                    return;
                 }
-            }
-
-            action.x += ActionWidth + ActionGap;
-            if (GUI.Button(action, new GUIContent("新建", "新建 Addressables 构建配置")))
-            {
-                CreateProfile();
-            }
-
-            action.x += ActionWidth + ActionGap;
-            using (new EditorGUI.DisabledScope(!profile || !EditorUtility.IsDirty(profile)))
-            {
-                if (GUI.Button(action, new GUIContent("保存", "保存当前构建配置")))
+                if (evt.newValue)
                 {
-                    SaveProfile(profile);
+                    _collapsedSections.Remove(title);
                 }
+                else
+                {
+                    _collapsedSections.Add(title);
+                }
+            });
+            AddCard(_profilePane).Add(section);
+            foreach (string name in fields)
+            {
+                AddProperty(section, name);
             }
         }
 
-        private void DrawToolbarMenu(Rect anchor)
+        private void AddProperty(VisualElement parent, string name)
         {
-            if (!EditorGUI.DropdownButton(anchor, new GUIContent("操作"), FocusType.Keyboard))
+            using var property = _profileData.FindProperty(name);
+            var field = new PropertyField
+            {
+                name = "hybrid-field-" + name,
+                bindingPath = name,
+                label = HybridCLRBuildProfileInspector.LabelFor(property),
+                tooltip = property.tooltip
+            };
+            if (property.propertyType == SerializedPropertyType.ObjectReference)
+            {
+                field.AddToClassList("hybrid-full-field");
+            }
+            else if (name is nameof(profile.generatedAssetDirectory) or nameof(profile.baselineDirectory))
+            {
+                field.AddToClassList("hybrid-full-field");
+                BindPathHint(field, property.stringValue);
+            }
+            else if (name == nameof(profile.target))
+            {
+                // 只格式化下拉框显示值，保留 Unity 的原始枚举列表和序列化绑定。
+                field.RegisterCallback<GeometryChangedEvent>(_ =>
+                {
+                    var choices = field.Q<PopupField<string>>();
+                    if (choices != null && choices.formatSelectedValueCallback == null)
+                    {
+                        choices.formatSelectedValueCallback = TargetCaption;
+                        choices.formatListItemCallback = TargetCaption;
+                    }
+                });
+            }
+            parent.Add(field);
+        }
+
+        private static void BindPathHint(PropertyField field, string initial)
+        {
+            string hint = field.tooltip;
+            string title = field.label;
+            Update(initial);
+            field.RegisterCallback<ChangeEvent<string>>(evt => Update(evt.newValue));
+            field.RegisterCallback<GeometryChangedEvent>(_ => Update(field.Q<TextField>()?.value));
+
+            // 保留原生输入和光标。路径超出可见宽度时，在标题中补上最后一级目录。
+            void Update(string value)
+            {
+                field.tooltip = string.IsNullOrEmpty(value) ? hint : $"{value}\n{hint}";
+                var input = field.Q<TextField>();
+                var box = input?.Q(className: "unity-base-field__input");
+                if (box == null || !(box.contentRect.width > 0))
+                {
+                    return;
+                }
+
+                var label = input.labelElement;
+                label.enableRichText = false;
+                string caption = title;
+                if (!string.IsNullOrEmpty(value) && label.MeasureTextSize(value, float.NaN, VisualElement.MeasureMode.Undefined,
+                    float.NaN, VisualElement.MeasureMode.Undefined).x > box.contentRect.width)
+                {
+                    string path = value.TrimEnd('/', '\\');
+                    int start = Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\')) + 1;
+                    caption = $"{title}  ·  {path.Substring(start)}";
+                }
+                // 标题属于同一个 PropertyField。直接赋 text 会冒泡为第二次路径修改。
+                ((INotifyValueChanged<string>)label).SetValueWithoutNotify(caption);
+            }
+        }
+
+        private static string TargetCaption(string target) =>
+            target is "Standalone Windows 64" or nameof(BuildTarget.StandaloneWindows64) ? "Windows x64" : target;
+
+        private void RefreshState()
+        {
+            if (_view == null || !ReferenceEquals(_displayedProfile, profile))
             {
                 return;
             }
-
-            var selected = profile;
-            var menu = new GenericMenu();
-            var locate = new GUIContent("定位当前配置");
-            var save = new GUIContent("保存当前配置");
-            if (selected)
+            bool persistent = profile && EditorUtility.IsPersistent(profile);
+            bool dirty = persistent && EditorUtility.IsDirty(profile);
+            _save.SetEnabled(dirty);
+            _save.tooltip = !persistent ? "请先选择已有构建配置。" :
+                dirty ? "仅保存当前构建配置。" : "当前配置已保存。";
+            if (!profile)
             {
-                menu.AddItem(locate, false, () => EditorGUIUtility.PingObject(selected));
-            }
-            else
-            {
-                menu.AddDisabledItem(locate);
+                _picker.tooltip = "请选择构建配置";
+                _footer.style.display = DisplayStyle.None;
+                return;
             }
 
-            menu.AddItem(new GUIContent("新建配置"), false, CreateProfile);
-            if (selected && EditorUtility.IsDirty(selected))
-            {
-                menu.AddItem(save, false, () => SaveProfile(selected));
-            }
-            else
-            {
-                menu.AddDisabledItem(save);
-            }
+            _picker.tooltip = AssetDatabase.GetAssetPath(profile);
+            string mode = profile.development ? "Development Build" : "常规构建";
+            _target.text = $"{TargetCaption(profile.target.ToString())}  ·  {mode}";
+            bool ready = persistent && !dirty && HasSavedBase(profile);
+            _saveRow.style.display = ready ? DisplayStyle.None : DisplayStyle.Flex;
+            _saveBeforeBuild.style.display = dirty ? DisplayStyle.Flex : DisplayStyle.None;
+            _saveHint.text = !persistent ? "临时配置不能保存或构建。新建不会保留当前输入。" :
+                dirty ? "请先保存配置再构建。" : !ready ? "请先单独保存所绑定的基座配置。" : "";
+            _buildBase.SetEnabled(ready && !profile.baseProfile);
+            _buildUpdate.SetEnabled(ready);
+            _baseOwner.text = profile.baseProfile
+                ? $"请在「{profile.baseProfile.name}」配置中构建基座。" : "基座归属 · 当前配置";
+            _baseOwner.EnableInClassList("yl-warning", profile.baseProfile);
+            _buildBase.tooltip = profile.baseProfile ? _baseOwner.text : ready ? null : _saveHint.text;
+            _buildUpdate.tooltip = ready ? null : _saveHint.text;
 
-            menu.DropDown(anchor);
+            bool showBuild = _buildPane.style.display.value == DisplayStyle.Flex;
+            string status = !persistent ? "临时配置" : dirty ? "配置有未保存修改" : "配置已保存";
+            if (_result != null)
+            {
+                _result.RefreshProfileState();
+                bool stale = _result.IsStale;
+                _resultTitle.text = stale ? "上次" + _result.Status : _result.Status;
+                _resultTitle.EnableInClassList("yl-error", !stale && !_result.HasSucceeded);
+                _resultTitle.EnableInClassList("yl-success", !stale && _result.HasSucceeded);
+                _copyReport.text = stale ? "复制上次报告" : "复制报告";
+                _resultPane.EnableInClassList("hybrid-history", stale);
+                _staleRow.style.display = stale ? DisplayStyle.Flex : DisplayStyle.None;
+                _stale.text = _result.StaleReason;
+                // 旧检查的操作提示（例如要求保存已保存的配置）只留在历史报告中。
+                if (_inspectionWarnings != null)
+                {
+                    _inspectionWarnings.style.display = stale ? DisplayStyle.None : DisplayStyle.Flex;
+                }
+                if (stale)
+                {
+                    status += "  ·  修改前的结果";
+                }
+                else if (_page != Page.Result)
+                {
+                    status += "  ·  " + _result.Status;
+                }
+            }
+            _footer.style.display = showBuild && !ready && _result == null ? DisplayStyle.None : DisplayStyle.Flex;
+            _footer.text = status;
+            _footer.EnableInClassList("yl-warning", !ready || _result?.IsStale == true);
         }
 
         private void CreateProfile()
@@ -201,310 +441,18 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             if (!string.IsNullOrEmpty(path))
             {
                 EditAsset("新建配置失败", () => SelectProfile(HybridCLRProfileTools.Create(path)));
-                Repaint();
             }
         }
 
-        private static void SaveProfile(HybridCLRBuildProfile selected)
+        private void SaveProfile()
         {
-            if (selected)
+            var selected = profile;
+            if (selected && EditorUtility.IsPersistent(selected))
             {
                 EditAsset("保存配置失败", () => AssetDatabase.SaveAssetIfDirty(selected));
+                RefreshState();
             }
         }
-
-        private void DrawBody(Rect body)
-        {
-            bool isWide = body.width >= WideWindowWidth;
-            var right = body;
-            if (isWide)
-            {
-                float leftWidth = Mathf.Floor(body.width * 0.42f);
-                var left = new Rect(0, body.y, leftWidth, body.height);
-                DrawPane(left, ref _profileScroll, () => DrawProfile(left.width));
-                if (Event.current.type == EventType.Repaint)
-                {
-                    var color = new Color(0, 0, 0, EditorGUIUtility.isProSkin ? 0.45f : 0.2f);
-                    EditorGUI.DrawRect(new Rect(leftWidth + PaneGap / 2, body.y, 1, body.height), color);
-                }
-
-                right.xMin = leftWidth + PaneGap;
-            }
-
-            var tabs = new Rect(right.x + PaneGap, right.y + 6, right.width - PaneGap * 2, TabHeight);
-            int selected = isWide ? (_page == Page.Result ? 1 : 0) : (int)_page;
-            int next = GUI.Toolbar(tabs, selected, isWide ? _wideTabs : _narrowTabs);
-            if (selected != next)
-            {
-                OpenPage((Page)(next + (isWide ? 1 : 0)));
-            }
-
-            right.yMin = tabs.yMax + 2;
-            if (!isWide && _page == Page.Profile)
-            {
-                DrawPane(right, ref _profileScroll, () => DrawProfile(right.width));
-            }
-            else if (_page == Page.Result)
-            {
-                DrawPane(right, ref _resultScroll, DrawResultPage);
-            }
-            else
-            {
-                DrawPane(right, ref _buildScroll, () => DrawBuildPage(isWide, right.width));
-            }
-        }
-
-        private static void DrawPane(Rect area, ref Vector2 scroll, Action draw)
-        {
-            area.xMin += PaneGap;
-            area.xMax -= PaneGap;
-            GUILayout.BeginArea(area);
-            try
-            {
-                using var view = new EditorGUILayout.ScrollViewScope(scroll);
-                scroll = view.scrollPosition;
-                EditorGUILayout.Space(6);
-                draw();
-                EditorGUILayout.Space(8);
-            }
-            finally
-            {
-                GUILayout.EndArea();
-            }
-        }
-
-        private void DrawProfile(float width)
-        {
-            EditorGUILayout.LabelField(new GUIContent(profile.name, AssetDatabase.GetAssetPath(profile)),
-                EditorStyles.boldLabel);
-            DrawRelatedTools(width);
-
-            float oldLabelWidth = EditorGUIUtility.labelWidth;
-            bool wasWideMode = EditorGUIUtility.wideMode;
-            EditorGUIUtility.labelWidth = Mathf.Clamp(width * 0.36f, 112, 150);
-            EditorGUIUtility.wideMode = true;
-            try
-            {
-                using var data = new SerializedObject(profile);
-                data.Update();
-                DrawProfileSection(data, "构建身份", ref _showIdentity, _identityFields);
-                DrawProfileSection(data, "Addressables", ref _showAddressables, _addressablesFields);
-                DrawProfileSection(data, "路径与基座", ref _showPaths, _pathFields);
-                DrawProfileSection(data, "热更新程序集", ref _showAssemblies, _assemblyFields,
-                    "留空时使用官方登记的全部热更新程序集。");
-
-                data.ApplyModifiedProperties();
-            }
-            finally
-            {
-                EditorGUIUtility.wideMode = wasWideMode;
-                EditorGUIUtility.labelWidth = oldLabelWidth;
-            }
-        }
-
-        private static void DrawProfileSection(SerializedObject data, string label, ref bool isExpanded, string[] fields,
-            string hint = null)
-        {
-            EditorGUILayout.Space(6);
-            isExpanded = EditorGUILayout.BeginFoldoutHeaderGroup(isExpanded, label);
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            if (!isExpanded)
-            {
-                return;
-            }
-
-            if (hint != null)
-            {
-                DrawHint(hint);
-            }
-
-            foreach (var field in fields)
-            {
-                using var property = data.FindProperty(field);
-                HybridCLRBuildProfileInspector.DrawProperty(property);
-            }
-        }
-
-        private static void DrawRelatedTools(float width)
-        {
-            using var row = width >= 280 ? new EditorGUILayout.HorizontalScope() : null;
-            if (GUILayout.Button("打开 HybridCLR 官方设置", EditorStyles.miniButton))
-            {
-                SettingsService.OpenProjectSettings("Project/HybridCLR Settings");
-            }
-
-            if (GUILayout.Button("打开资源工作台", EditorStyles.miniButton))
-            {
-                ResourceWorkbenchWindow.OpenWorkbench();
-            }
-        }
-
-        private void DrawBuildPage(bool isWide, float width)
-        {
-            string mode = profile.development ? "Development Build" : "常规构建";
-            DrawHint($"目标  {profile.target}  ·  {mode}");
-            DrawHint(profile.baseProfile ? $"已绑定基座所属配置  {profile.baseProfile.name}" : "基座归属  当前配置");
-
-            DrawHeading("构建前检查");
-            if (isWide)
-            {
-                using var row = new EditorGUILayout.HorizontalScope();
-                float columnWidth = Mathf.Floor((width - PaneGap * 5) / 2);
-                using (new EditorGUILayout.VerticalScope(GUILayout.Width(columnWidth)))
-                {
-                    DrawInputCheck();
-                }
-
-                using (new EditorGUILayout.VerticalScope(GUILayout.Width(columnWidth)))
-                {
-                    DrawEnvironmentCheck();
-                }
-            }
-            else
-            {
-                DrawInputCheck();
-                DrawEnvironmentCheck();
-            }
-
-            DrawHeading("资源登记");
-            DrawHint("将已有生成资产登记到所选代码分组。完成后请手动保存对应分组和设置。");
-            if (GUILayout.Button("登记已生成的 Addressables 条目"))
-            {
-                Run(Operation.Register, result => HybridCLRProfileTools.MapGeneratedResources(result.Profile));
-            }
-
-            DrawHeading("新原生基座");
-            DrawHint("生成完整 Addressables 内容、Windows x64 Player 和新冻结基线。请使用新建或空的 Player 输出目录。");
-            bool isBound = profile.baseProfile;
-            if (isBound)
-            {
-                EditorGUILayout.HelpBox($"请通过所属配置「{profile.baseProfile.name}」构建新基座。", MessageType.Info);
-            }
-
-            using (new EditorGUI.DisabledScope(isBound))
-            {
-                if (GUILayout.Button("构建新基座", GUILayout.Height(24)))
-                {
-                    BuildBase();
-                }
-            }
-
-            DrawHeading("冻结基座内容更新");
-            DrawHint("使用冻结基座与归档的 Addressables 内容状态构建更新。运行中的应用重启后加载新代码。");
-            if (GUILayout.Button("构建内容更新", GUILayout.Height(24)))
-            {
-                BuildUpdate();
-            }
-        }
-
-        private void DrawInputCheck()
-        {
-            if (GUILayout.Button("检查构建输入（只读）"))
-            {
-                Run(Operation.Inspect, result => result.Inspection = HybridCLRProfileTools.Inspect(result.Profile));
-            }
-
-            DrawHint("检查程序集、目录和 Addressables 映射。");
-        }
-
-        private void DrawEnvironmentCheck()
-        {
-            if (GUILayout.Button("检查原生构建环境"))
-            {
-                Run(Operation.Preflight, result => result.Report = HybridCLRBuildPipeline.Validate(result.Profile));
-            }
-
-            DrawHint("检查保存状态、目标平台和原生工具链。");
-        }
-
-        private void BuildBase()
-        {
-            var selected = profile;
-            var path = EditorUtility.SaveFilePanel("新建 Windows 原生 Player", "", "YLHybridCLR.exe", "exe");
-            if (!string.IsNullOrEmpty(path) && EditorUtility.DisplayDialog("构建新基座",
-                $"配置  {selected.name}\nPlayer 输出  {path}\n冻结基线  {selected.baselineDirectory}\n\n" +
-                "将构建完整 Addressables 内容和原生 Player。请使用新建或空的本地输出目录。",
-                "构建", "取消") && selected && ReferenceEquals(profile, selected))
-            {
-                Run(Operation.BuildBase, result =>
-                {
-                    result.Report = HybridCLRBuildPipeline.BuildBasePlayer(result.Profile, new BuildPlayerOptions
-                    {
-                        target = result.Profile.target,
-                        targetGroup = BuildTargetGroup.Standalone,
-                        subtarget = (int)StandaloneBuildSubtarget.Player,
-                        scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray(),
-                        options = result.Profile.development ? BuildOptions.Development : BuildOptions.None,
-                        locationPathName = Path.GetFullPath(path)
-                    });
-                });
-            }
-        }
-
-        private void BuildUpdate()
-        {
-            var selected = profile;
-            if (EditorUtility.DisplayDialog("构建内容更新",
-                $"配置  {selected.name}\n冻结基线  {selected.baselineDirectory}\n\n" +
-                "将编译代码并校验冻结基座，随后在本地构建 Addressables 内容更新。运行中的应用需要重启以加载更新后的代码。",
-                "构建更新", "取消") && selected && ReferenceEquals(profile, selected))
-            {
-                Run(Operation.BuildUpdate, result => result.Report = HybridCLRBuildPipeline.PublishPatch(result.Profile));
-            }
-        }
-
-        private void DrawFooter()
-        {
-            var area = new Rect(0, position.height - FooterHeight, position.width, FooterHeight);
-            string text = profile
-                ? (EditorUtility.IsDirty(profile) ? "配置有未保存修改" : "配置已保存")
-                : "未选择构建配置";
-            if (_result != null)
-            {
-                text += "  ·  " + _result.Status;
-                if (_result.IsStale)
-                {
-                    text += "（修改前）";
-                }
-            }
-
-            GUI.Box(area, GUIContent.none, EditorStyles.toolbar);
-            area.xMin += PaneGap;
-            area.xMax -= PaneGap;
-            GUI.Label(area, new GUIContent(text, text), EditorStyles.miniLabel);
-        }
-
-        private void SelectProfile(HybridCLRBuildProfile selected)
-        {
-            profile = selected ? selected : null;
-            if (ReferenceEquals(_displayedProfile, profile))
-            {
-                return;
-            }
-
-            _displayedProfile = profile;
-            _page = Page.Profile;
-            _profileScroll = Vector2.zero;
-            _buildScroll = Vector2.zero;
-            _resultScroll = Vector2.zero;
-            _result = null;
-        }
-
-        private void OpenPage(Page page)
-        {
-            _page = page;
-            GUI.FocusControl(null);
-            Repaint();
-            GUIUtility.ExitGUI();
-        }
-
-        private static void DrawHeading(string title)
-        {
-            EditorGUILayout.Space(8);
-            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
-        }
-
-        private static void DrawHint(string hint) => EditorGUILayout.LabelField(hint, EditorStyles.wordWrappedMiniLabel);
 
         private static void EditAsset(string failureTitle, Action action)
         {
@@ -518,8 +466,133 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             }
         }
 
+        private void BuildActions()
+        {
+            var checks = AddCard(_buildPane);
+            AddText(checks, "构建前检查", "yl-card-title");
+            _target = AddText(checks, "", "yl-card-copy");
+            _saveRow = AddRow(checks, "hybrid-save-row");
+            _saveHint = AddText(_saveRow, "", "yl-warning");
+            _saveBeforeBuild = AddButton(_saveRow, "hybrid-save-before-build", "保存配置", SaveProfile);
+            var row = AddRow(checks, "hybrid-checks");
+            AddButton(row, "hybrid-inspect", "检查构建输入（只读）", () => RunCheck(Operation.Inspect), primary: true)
+                .tooltip = "检查程序集、目录和 Addressables 映射";
+            AddButton(row, "hybrid-preflight", "检查原生构建环境", () => RunCheck(Operation.Preflight))
+                .tooltip = "检查保存状态、目标平台和原生工具链";
+
+            var build = AddCard(_buildPane);
+            AddText(build, "原生基座", "yl-card-title");
+            _baseOwner = AddText(build, "", "yl-card-copy");
+            AddText(build, "生成完整内容、原生 Player 和冻结基线。请选择新建或空的输出目录。", "yl-card-copy");
+            _buildBase = AddButton(build, "hybrid-base", "构建新基座", BuildBase);
+
+            var update = AddCard(_buildPane);
+            AddText(update, "冻结基座内容更新", "yl-card-title");
+            AddText(update, "复用已冻结的基座和归档内容状态。运行中的应用重启后加载新代码。", "yl-card-copy");
+            _buildUpdate = AddButton(update, "hybrid-update", "构建内容更新", BuildUpdate);
+
+            var register = AddCard(_buildPane);
+            AddButton(register, "hybrid-register", "登记已生成的 Addressables 条目", () =>
+                Run(Operation.Register, result => HybridCLRProfileTools.MapGeneratedResources(result.Profile)));
+            AddText(register, "登记后需手动保存当前代码分组和设置。", "yl-card-copy");
+        }
+
+        private static bool HasSavedBase(HybridCLRBuildProfile selected) =>
+            !selected.baseProfile || (EditorUtility.IsPersistent(selected.baseProfile) && !EditorUtility.IsDirty(selected.baseProfile));
+
+        // 选路径、确认都可能让用户切换窗口或更改配置。管线仍负责最终的完整预检。
+        private bool IsSavedSelection(HybridCLRBuildProfile selected)
+        {
+            if (!this || _view == null || !selected || selected != profile || selected != _displayedProfile)
+            {
+                return false;
+            }
+            if (EditorUtility.IsPersistent(selected) && !EditorUtility.IsDirty(selected) && HasSavedBase(selected))
+            {
+                return true;
+            }
+
+            // 确认或选路径期间，其他窗口可能改脏了配置。拒绝提交的同时显示恢复入口。
+            RefreshState();
+            return false;
+        }
+
+        private void BuildBase()
+        {
+            var selected = profile;
+            if (!IsSavedSelection(selected) || selected.baseProfile)
+            {
+                return;
+            }
+            string path = EditorUtility.SaveFilePanel("新建 Windows 原生 Player", "", "YLHybridCLR.exe", "exe");
+            if (string.IsNullOrEmpty(path) || !IsSavedSelection(selected) || selected.baseProfile)
+            {
+                return;
+            }
+            // 文件选择和构建确认是两次独立的交互，返回后重新核对目标。
+            if (!ConfirmBase(selected, path) || !IsSavedSelection(selected) || selected.baseProfile)
+            {
+                return;
+            }
+
+            Run(Operation.BuildBase, result =>
+            {
+                result.Report = HybridCLRBuildPipeline.BuildBasePlayer(result.Profile, new BuildPlayerOptions
+                {
+                    target = result.Profile.target,
+                    targetGroup = BuildTargetGroup.Standalone,
+                    subtarget = (int)StandaloneBuildSubtarget.Player,
+                    scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray(),
+                    options = result.Profile.development ? BuildOptions.Development : BuildOptions.None,
+                    locationPathName = Path.GetFullPath(path)
+                });
+            });
+        }
+
+        private static bool ConfirmBase(HybridCLRBuildProfile selected, string path) =>
+            EditorUtility.DisplayDialog("构建新基座",
+                $"配置  {selected.name}\nPlayer 输出  {path}\n冻结基线  {selected.baselineDirectory}\n\n" +
+                "将构建完整 Addressables 内容和原生 Player。请使用新建或空的本地输出目录。",
+                "构建", "取消");
+
+        private void BuildUpdate()
+        {
+            var selected = profile;
+            if (!IsSavedSelection(selected) || !ConfirmUpdate(selected))
+            {
+                return;
+            }
+            if (IsSavedSelection(selected))
+            {
+                Run(Operation.BuildUpdate, result => result.Report = HybridCLRBuildPipeline.PublishPatch(result.Profile));
+            }
+        }
+
+        private static bool ConfirmUpdate(HybridCLRBuildProfile selected) =>
+            EditorUtility.DisplayDialog("构建内容更新",
+                $"配置  {selected.name}\n冻结基线  {selected.baselineDirectory}\n\n" +
+                "将编译代码并校验冻结基座，随后在本地构建 Addressables 内容更新。运行中的应用需要重启以加载更新后的代码。",
+                "构建更新", "取消");
+
+        // 结果页只能重做原只读检查，不重放构建和资源登记。
+        private void RunCheck(Operation operation)
+        {
+            if (operation == Operation.Inspect)
+            {
+                Run(operation, result => result.Inspection = HybridCLRProfileTools.Inspect(result.Profile));
+            }
+            else if (operation == Operation.Preflight)
+            {
+                Run(operation, result => result.Report = HybridCLRBuildPipeline.Validate(result.Profile));
+            }
+        }
+
         private void Run(Operation operation, Action<OperationResult> action)
         {
+            if (!profile || !ReferenceEquals(_displayedProfile, profile))
+            {
+                return;
+            }
             var result = new OperationResult(operation, profile);
             try
             {
@@ -530,375 +603,53 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                 result.Error = error;
             }
 
-            if (profile && ReferenceEquals(profile, result.Profile))
+            if (this && _view != null && profile && ReferenceEquals(profile, result.Profile))
             {
                 _result = result;
-                _resultScroll = Vector2.zero;
-                _showDiagnostics = false;
-                OpenPage(Page.Result);
+                _page = Page.Result;
+                BuildResult();
+                UpdatePanes();
             }
         }
 
-        private void DrawResultPage()
+        private static ScrollView AddPane(VisualElement parent, string name)
         {
-            var result = _result;
-            if (result == null)
-            {
-                EditorGUILayout.HelpBox("执行检查、登记或构建后，结果会显示在这里。", MessageType.Info);
-                return;
-            }
-
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                EditorGUILayout.LabelField(result.Status, EditorStyles.boldLabel);
-                if (GUILayout.Button("复制报告", GUILayout.Width(72)))
-                {
-                    EditorGUIUtility.systemCopyBuffer = FormatResult(result);
-                }
-            }
-
-            EditorGUILayout.LabelField(new GUIContent($"配置  {result.ProfileName}", result.ProfilePath),
-                EditorStyles.miniLabel);
-            if (result.IsStale)
-            {
-                EditorGUILayout.HelpBox("配置已修改，此结果来自修改前的配置。", MessageType.Warning);
-            }
-
-            if (result.Error != null)
-            {
-                EditorGUILayout.HelpBox(result.Error.Message, MessageType.Error);
-                DrawDiagnostics(result);
-            }
-            else if (result.Inspection != null)
-            {
-                DrawInspection(result.Inspection);
-            }
-            else if (result.Report != null)
-            {
-                DrawBuildResult(result);
-            }
-            else if (result.Kind == Operation.Register)
-            {
-                EditorGUILayout.HelpBox("已登记生成条目。请手动保存对应分组和设置。", MessageType.Info);
-            }
+            var pane = new ScrollView { name = name };
+            pane.contentContainer.AddToClassList("hybrid-content");
+            parent.Add(pane);
+            return pane;
         }
 
-        private static void DrawInspection(HybridCLRProfileInspection inspection)
+        private static VisualElement AddCard(VisualElement parent)
         {
-            foreach (var error in inspection.Errors)
-            {
-                EditorGUILayout.HelpBox(error, MessageType.Error);
-            }
-
-            foreach (var warning in inspection.Warnings)
-            {
-                EditorGUILayout.HelpBox(warning, MessageType.Warning);
-            }
-
-            DrawHeading("程序集");
-            DrawHint(inspection.Assemblies.Length == 0 ? "无可用程序集结果" : string.Join("、", inspection.Assemblies));
-            if (inspection.Dependencies.Length > 0)
-            {
-                DrawHeading("包含的热更依赖");
-                DrawHint(string.Join("、", inspection.Dependencies));
-            }
+            var card = new VisualElement();
+            card.AddToClassList("yl-card");
+            parent.Add(card);
+            return card;
         }
 
-        private void DrawBuildResult(OperationResult result)
+        private static VisualElement AddRow(VisualElement parent, string name)
         {
-            var report = result.Report;
-            var firstFailure = report.Stages.FirstOrDefault(stage => !stage.HasSucceeded);
-            if (firstFailure != null)
-            {
-                string failure = StageLabel(firstFailure.Name) + "失败";
-                string reason = firstFailure.Error.Message;
-                EditorGUILayout.HelpBox(failure == result.Status ? reason : $"{failure}\n{reason}", MessageType.Error);
-            }
-
-            if (report.Stages.Count > 0)
-            {
-                DrawHeading("已执行阶段");
-                foreach (var stage in report.Stages)
-                {
-                    DrawHint(FormatStage(stage));
-                }
-            }
-
-            var outputs = GetOutputs(result);
-            if (outputs.Count > 0)
-            {
-                DrawHeading(report.HasSucceeded ? "构建输出" : "部分输出");
-                foreach (var output in outputs)
-                {
-                    DrawCopyableValue(output.Label, output.Value);
-                }
-            }
-
-            if (firstFailure != null || report.Stages.Any(stage => stage.Diagnostics.Count > 0))
-            {
-                DrawDiagnostics(result);
-            }
+            var row = new VisualElement { name = name };
+            row.AddToClassList("yl-form-row");
+            parent.Add(row);
+            return row;
         }
 
-        private void DrawCopyableValue(string title, string value)
+        private static Label AddText(VisualElement parent, string text, string style)
         {
-            EditorGUILayout.LabelField(title, EditorStyles.miniLabel);
-
-            using var row = new EditorGUILayout.HorizontalScope();
-            _valueStyle ??= new GUIStyle(EditorStyles.textField) { clipping = TextClipping.Clip };
-            var rect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight, GUILayout.MinWidth(0));
-            GUI.Label(rect, new GUIContent(value, value), _valueStyle);
-            if (GUILayout.Button(new GUIContent("复制", $"复制{title}"), GUILayout.Width(48)))
-            {
-                EditorGUIUtility.systemCopyBuffer = value;
-            }
+            var label = new Label(text) { enableRichText = false };
+            label.AddToClassList(style);
+            parent.Add(label);
+            return label;
         }
 
-        private void DrawDiagnostics(OperationResult result)
+        private static Button AddButton(VisualElement parent, string name, string text, Action action, bool primary = false)
         {
-            EditorGUILayout.Space(8);
-            _showDiagnostics = EditorGUILayout.BeginFoldoutHeaderGroup(_showDiagnostics, "异常与诊断");
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            if (_showDiagnostics)
-            {
-                EditorGUILayout.LabelField(FormatDiagnostics(result), EditorStyles.wordWrappedLabel);
-            }
-        }
-
-        private static List<(string Label, string Value)> GetOutputs(OperationResult result)
-        {
-            var report = result.Report;
-            var resource = report.ResourceBuild;
-            var outputs = new List<(string Label, string Value)>();
-            Add("代码包 ID", report.Manifest?.CodePackageId);
-            Add("Player 路径", report.PlayerBuild != null ? report.PlayerBuild.summary.outputPath : null);
-            Add("Addressables 配置 ID", resource?.ProfileId);
-            Add("Addressables 输出路径", resource?.Result?.OutputPath);
-            Add("Addressables 内容状态文件", resource?.ContentStatePath);
-            Add(result.Kind == Operation.BuildUpdate ? "使用的冻结基线目录" : "冻结基线目录", report.BaselineDirectory);
-            return outputs;
-
-            void Add(string label, string value)
-            {
-                if (!string.IsNullOrEmpty(value))
-                {
-                    outputs.Add((label, value));
-                }
-            }
-        }
-
-        private static string FormatResult(OperationResult result)
-        {
-            var text = new StringBuilder(result.Status);
-            text.AppendLine().Append("配置  ").AppendLine(result.ProfileName);
-            text.AppendLine(result.ProfilePath);
-            if (result.IsStale)
-            {
-                text.AppendLine("配置已修改，此结果来自修改前的配置。");
-            }
-
-            if (result.Inspection != null)
-            {
-                foreach (var error in result.Inspection.Errors)
-                {
-                    text.Append("错误  ").AppendLine(error);
-                }
-
-                foreach (var warning in result.Inspection.Warnings)
-                {
-                    text.Append("警告  ").AppendLine(warning);
-                }
-
-                text.Append("程序集  ").AppendLine(string.Join("、", result.Inspection.Assemblies));
-                if (result.Inspection.Dependencies.Length > 0)
-                {
-                    text.Append("包含的热更依赖  ").AppendLine(string.Join("、", result.Inspection.Dependencies));
-                }
-            }
-
-            if (result.Report != null)
-            {
-                foreach (var stage in result.Report.Stages)
-                {
-                    text.AppendLine(FormatStage(stage, includeId: true));
-                }
-
-                var outputs = GetOutputs(result);
-                if (outputs.Count > 0)
-                {
-                    text.AppendLine(result.Report.HasSucceeded ? "构建输出" : "部分输出");
-                    foreach (var (label, value) in outputs)
-                    {
-                        text.Append(label).Append("  ").AppendLine(value);
-                    }
-                }
-            }
-
-            string diagnostics = FormatDiagnostics(result);
-            if (diagnostics.Length != 0)
-            {
-                text.AppendLine().AppendLine("异常与诊断").AppendLine(diagnostics);
-            }
-
-            return text.ToString().TrimEnd();
-        }
-
-        private static string FormatDiagnostics(OperationResult result)
-        {
-            if (result.Error != null)
-            {
-                return result.Error.ToString();
-            }
-
-            var text = new StringBuilder();
-            if (result.Report != null)
-            {
-                foreach (var stage in result.Report.Stages)
-                {
-                    if (stage.Error == null && stage.Diagnostics.Count == 0)
-                    {
-                        continue;
-                    }
-
-                    text.AppendLine(FormatStage(stage, includeId: true));
-                    if (stage.Error != null)
-                    {
-                        text.AppendLine(stage.Error.ToString());
-                    }
-
-                    foreach (var diagnostic in stage.Diagnostics)
-                    {
-                        text.AppendLine(diagnostic);
-                    }
-                }
-            }
-
-            return text.ToString().TrimEnd();
-        }
-
-        private static string FormatStage(HybridCLRBuildStageResult stage, bool includeId = false)
-        {
-            string label = StageLabel(stage.Name);
-            if (includeId && label != stage.Name)
-            {
-                label += $" [{stage.Name}]";
-            }
-
-            return label + (stage.HasSucceeded ? "  ·  成功" : "  ·  失败");
-        }
-
-        private static string StageLabel(string name) => name switch
-        {
-            "Preflight" => "原生构建环境检查",
-            "PlayerPreflight" => "Player 构建选项检查",
-            "Compile" => "编译程序集",
-            "Il2CppDef" => "生成 Il2CppDef",
-            "LinkXml" => "生成 link.xml",
-            "EmptyMethodBridge" => "生成空 MethodBridge",
-            "StripAot" => "裁剪 AOT 程序集",
-            "FullMethodBridge" => "生成完整 MethodBridge",
-            "Manifest" => "生成代码清单",
-            "PayloadCommit" => "写入代码资产",
-            "AddressablesContent" => "构建 Addressables 内容",
-            "Player" => "构建原生 Player",
-            "Baseline" => "冻结基线",
-            "ReadBaseline" => "读取冻结基线",
-            "PatchCompatibility" => "校验补丁兼容性",
-            "AddressablesContentUpdate" => "构建 Addressables 内容更新",
-            _ => name
-        };
-
-        private enum Page
-        {
-            Profile,
-            Build,
-            Result
-        }
-
-        private enum Operation
-        {
-            Inspect,
-            Preflight,
-            Register,
-            BuildBase,
-            BuildUpdate
-        }
-
-        private sealed class OperationResult
-        {
-            private readonly string _inputState;
-
-            public HybridCLRBuildProfile Profile
-            {
-                get;
-            }
-            public string ProfileName
-            {
-                get;
-            }
-            public string ProfilePath
-            {
-                get;
-            }
-            public Operation Kind
-            {
-                get;
-            }
-            public HybridCLRProfileInspection Inspection
-            {
-                get; set;
-            }
-            public HybridCLRBuildReport Report
-            {
-                get; set;
-            }
-            public Exception Error
-            {
-                get; set;
-            }
-            public bool IsStale
-            {
-                get; private set;
-            }
-
-            private bool HasSucceeded => Error == null &&
-                (Inspection?.HasSucceeded ?? Report?.HasSucceeded ?? Kind == Operation.Register);
-
-            public string Status
-            {
-                get
-                {
-                    string title = Kind switch
-                    {
-                        Operation.Inspect => "构建输入检查",
-                        Operation.Preflight => "原生构建环境检查",
-                        Operation.Register => "资源登记",
-                        Operation.BuildBase => "新基座构建",
-                        _ => "内容更新构建"
-                    };
-                    if (!HasSucceeded)
-                    {
-                        return title + "失败";
-                    }
-
-                    return title + (Kind is Operation.Inspect or Operation.Preflight ? "通过" : "完成");
-                }
-            }
-
-            public OperationResult(Operation kind, HybridCLRBuildProfile profile)
-            {
-                Kind = kind;
-                Profile = profile;
-                ProfileName = profile.name;
-                ProfilePath = AssetDatabase.GetAssetPath(profile);
-                _inputState = EditorJsonUtility.ToJson(profile);
-            }
-
-            public void RefreshProfileState()
-            {
-                // Inspector 在本窗口刷新前保存时，脏计数可能已还原。布局时比对实际输入。
-                IsStale = !string.Equals(_inputState, EditorJsonUtility.ToJson(Profile), StringComparison.Ordinal);
-            }
+            var button = new Button(action) { name = name, text = text };
+            button.AddToClassList(primary ? "yl-primary" : "yl-secondary");
+            parent.Add(button);
+            return button;
         }
     }
 }

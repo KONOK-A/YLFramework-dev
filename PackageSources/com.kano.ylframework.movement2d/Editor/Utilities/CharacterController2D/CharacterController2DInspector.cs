@@ -1,15 +1,20 @@
+using System;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
 using YLFramework.Character2D;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Character2D
 {
     /// <summary>编辑角色的移动、接触检测和事件配置，并显示已有的运行状态。</summary>
-    [CustomEditor(typeof(CharacterController2D))]
+    [CustomEditor(typeof(CharacterController2D), true, isFallback = true)]
     public class CharacterController2DInspector : UnityEditor.Editor
     {
+        private List<SerializedProperty> _extraFields;
+        private bool _showExtraFields = true;
         private readonly List<Collider2D> _colliders = new List<Collider2D>();
         private UnityEventDrawer _eventDrawer;
         private SerializedProperty _onGroundValueChange;
@@ -24,6 +29,7 @@ namespace YLFramework.Editor.Character2D
 
         private void OnEnable()
         {
+            _extraFields = MovementInspectorFields.Collect(serializedObject, typeof(CharacterController2D));
             _eventDrawer = new UnityEventDrawer();
             _onGroundValueChange = serializedObject.FindProperty("onGroundValueChange");
             _onTouchWallValueChange = serializedObject.FindProperty("onTouchWallValueChange");
@@ -34,6 +40,7 @@ namespace YLFramework.Editor.Character2D
 
         private void OnDisable()
         {
+            MovementInspectorFields.Release(_extraFields);
             _eventDrawer = null;
             _onGroundValueChange?.Dispose();
             _onTouchWallValueChange?.Dispose();
@@ -88,6 +95,7 @@ namespace YLFramework.Editor.Character2D
                 MovementInspectorEvents.Draw(_eventDrawer, _onJumpCountValueChange, "跳跃次数变化时");
             }
 
+            MovementInspectorFields.Draw(_extraFields, ref _showExtraFields);
             if (serializedObject.ApplyModifiedProperties())
             {
                 // 序列化字段绕过了属性的清理逻辑。收回控制权时不能等下个物理步才恢复重力。
@@ -210,6 +218,65 @@ namespace YLFramework.Editor.Character2D
 
 namespace YLFramework.Editor
 {
+    internal static class MovementInspectorFields
+    {
+        // 可见性和顺序由 Unity 决定。只在创建面板时核对派生层声明，避免重复绘制基类事件和运行缓存。
+        internal static List<SerializedProperty> Collect(SerializedObject data, Type component)
+        {
+            var type = data.targetObject.GetType();
+            if (type == component)
+            {
+                return null;
+            }
+
+            var fields = data.GetAllSerializedProperty();
+            fields.RemoveAll(property =>
+            {
+                const BindingFlags Flags = BindingFlags.Instance | BindingFlags.DeclaredOnly |
+                    BindingFlags.Public | BindingFlags.NonPublic;
+                for (var current = type; current != component; current = current.BaseType)
+                {
+                    if (current.GetField(property.name, Flags) != null)
+                    {
+                        return false;
+                    }
+                }
+                property.Dispose();
+                return true;
+            });
+            return fields;
+        }
+
+        internal static void Draw(List<SerializedProperty> fields, ref bool expanded)
+        {
+            if (fields == null || fields.Count == 0)
+            {
+                return;
+            }
+
+            EditorGUILayout.Space();
+            expanded = EditorGUILayout.Foldout(expanded, "扩展字段", true);
+            if (expanded)
+            {
+                foreach (var field in fields)
+                {
+                    EditorGUILayout.PropertyField(field, true);
+                }
+            }
+        }
+
+        internal static void Release(List<SerializedProperty> fields)
+        {
+            if (fields != null)
+            {
+                foreach (var field in fields)
+                {
+                    field.Dispose();
+                }
+            }
+        }
+    }
+
     internal static class MovementInspectorEvents
     {
         internal static void Draw(UnityEventDrawer drawer, SerializedProperty property, string label, string tooltip = null)

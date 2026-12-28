@@ -35,6 +35,10 @@ SOFTWARE.
 
 ## Other Licenses
 
+- The Editor uses icons from [Lucide 1.96.0](https://github.com/lucide-icons/lucide/tree/1.96.0)
+  under the ISC license, including icons derived from Feather under the MIT
+  license. See the [copyright notices, icon list and licenses](Editor/Licenses/Lucide-LICENSE.txt).
+
 - Older versions bundled BouncyCastle.Cryptography under the retained Bouncy
   Castle copyright and MIT terms above. The current main package does not
   include that binary. Its historical provenance is preserved in

@@ -19,6 +19,7 @@ using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using YLFramework.Editor.Common;
 using YLFramework.Editor.Resource;
+using YLFramework.Testing.Editor;
 using Object = UnityEngine.Object;
 
 namespace YLFramework.Tests.Resource
@@ -455,8 +456,8 @@ namespace YLFramework.Tests.Resource
                 yield return null;
                 Assert.That(menu.panel, Is.Not.Null);
                 Assert.That(table.selectedItem, Is.SameAs(selected));
-                yield return AssertClipboardCopy(expected, () => ResourceWorkbenchViewTests.SendPointerClick(row, 0),
-                    initial: "analysis-copy-sentinel");
+                yield return AssertMenuCopy(root, expected, feedback, writer => view.WriteClipboard = writer,
+                    () => ResourceWorkbenchViewTests.SendPointerClick(row, 0));
                 Assert.That(menu.panel, Is.Null);
                 Assert.That(table.selectedItem, Is.SameAs(selected));
                 var toast = root.Q<Label>("workbench-copy-feedback");
@@ -581,7 +582,7 @@ namespace YLFramework.Tests.Resource
                 (first, Placeholder),
                 (second, $"{Placeholder}  [{first}]")
             }, Placeholder);
-            var field = new ResourceWorkbenchMenu.SelectField<string>("目标分组", captions, captions[0], name => name);
+            var field = new YLEditorMenu.SelectField<string>("目标分组", captions, captions[0], name => name);
             field.Index = 2;
             Assert.That(field.Index, Is.EqualTo(2));
             Assert.That(captions.Distinct().Count(), Is.EqualTo(3));
@@ -678,7 +679,7 @@ namespace YLFramework.Tests.Resource
             try
             {
                 view.Show(new ResourceBuildAnalysis(layout, "", ""));
-                var groups = view.Root.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-analysis-group");
+                var groups = view.Root.Q<YLEditorMenu.SelectField<string>>("workbench-analysis-group");
                 var table = view.Root.Q<MultiColumnListView>("workbench-analysis-bundles");
                 Assert.That(groups.Choices.Distinct().Count(), Is.EqualTo(3));
                 groups.Index = 1;
@@ -707,6 +708,10 @@ namespace YLFramework.Tests.Resource
                 var placeholderGroup = _settings.CreateGroup("请选择目标分组", false, false, false, null, typeof(BundledAssetGroupSchema));
                 _settings.CreateGroup($"请选择目标分组  [{placeholderGroup.Guid}]", false, false, false, null,
                     typeof(BundledAssetGroupSchema));
+                for (int i = 0; i < 7; i++)
+                {
+                    _settings.CreateGroup($"Shared_{i}", false, false, false, null, typeof(BundledAssetGroupSchema));
+                }
             });
             yield return OpenDelivery();
             var page = _window.rootVisualElement.Q("workbench-page");
@@ -725,7 +730,7 @@ namespace YLFramework.Tests.Resource
                 Submit(root.Q<Button>("workbench-analysis-all"));
                 Submit(root.Q<Button>("workbench-analysis-extract"));
                 yield return WaitFor(() => root.Q("workbench-extraction")?.layout.height > 0);
-                var target = root.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-extraction-target");
+                var target = root.Q<YLEditorMenu.SelectField<string>>("workbench-extraction-target");
                 var list = root.Q<ListView>("workbench-extraction-items");
                 var dialog = root.Q("workbench-extraction");
                 bool writableDefault = target.value != "A_Block" && target.Index > 0;
@@ -744,13 +749,15 @@ namespace YLFramework.Tests.Resource
                 Assert.That(first.value, Is.EqualTo("shared/second"));
                 Submit(root.Q<Button>("workbench-extraction-cancel"));
                 Assert.That(_settings.FindGroup("A_Block").entries, Is.Empty);
-                Assert.That(root.Q<Button>("workbench-analysis-back").text, Is.EqualTo("‹ 返回构建与交付"));
+                var back = root.Q<Button>("workbench-analysis-back");
+                Assert.That(back.text, Is.EqualTo("返回构建与交付"));
+                Assert.That(back.Q<YLEditorIcon>(className: "yl-icon-arrow-left"), Is.Not.Null);
                 var extract = root.Q<Button>("workbench-analysis-extract");
                 yield return WaitFor(() => root.focusController.focusedElement == extract);
                 Submit(extract);
-                target = root.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-extraction-target");
+                target = root.Q<YLEditorMenu.SelectField<string>>("workbench-extraction-target");
                 var collision = $"请选择目标分组  [{_settings.FindGroup("请选择目标分组").Guid}]";
-                target.value = collision;
+                yield return ResourceWorkbenchAtlasTests.ChooseGroupFromMenu(target, collision);
                 var apply = root.Q<Button>("workbench-extraction-apply");
                 yield return WaitFor(() => apply.enabledInHierarchy && apply.layout.width > 0);
                 apply.Focus();
@@ -951,7 +958,7 @@ namespace YLFramework.Tests.Resource
                 Submit(root.Q<Button>("workbench-analysis-all"));
                 Submit(root.Q<Button>("workbench-analysis-extract"));
                 var dialog = root.Q("workbench-extraction");
-                dialog.Q<ResourceWorkbenchMenu.SelectField<string>>("workbench-extraction-target").value = remote.Name;
+                dialog.Q<YLEditorMenu.SelectField<string>>("workbench-extraction-target").value = remote.Name;
                 var apply = dialog.Q<Button>("workbench-extraction-apply");
                 var risk = dialog.Q<Toggle>("workbench-extraction-risk");
                 var warning = dialog.Q<Label>("workbench-extraction-warning");
@@ -1628,6 +1635,11 @@ namespace YLFramework.Tests.Resource
                 Assert.That(updateInput.worldBound.xMin, Is.EqualTo(input.worldBound.xMin).Within(1));
                 AssertBuildAction(chooseFull, fullBuild, sameRow: width == 1280);
                 AssertBuildAction(chooseUpdate, updateBuild, sameRow: width == 1280);
+                if (width == 1280)
+                {
+                    Assert.That(chooseUpdate.worldBound.xMin, Is.EqualTo(chooseFull.worldBound.xMin).Within(tolerance));
+                    Assert.That(updateBuild.worldBound.xMin, Is.EqualTo(fullBuild.worldBound.xMin).Within(tolerance));
+                }
                 var style = bar.resolvedStyle;
                 Assert.That(style.flexWrap, Is.EqualTo(Wrap.Wrap));
                 var borders = new[] { style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth };
@@ -1678,7 +1690,7 @@ namespace YLFramework.Tests.Resource
                 var card = root.Q(cardName);
                 var help = card.Q<Button>(helpName);
                 var note = card.Q<Label>(helpName + "-note");
-                Assert.That(help.text, Is.EqualTo("?"));
+                AssertHelpIcon(help);
                 Assert.That(help.parent, Is.SameAs(card.Q(className: "yl-help-heading-content").parent));
                 Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Submit(help);
@@ -1744,7 +1756,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(toggle.parent.parent, Is.SameAs(bar));
             Assert.That(codePanel.parent.parent, Is.SameAs(bar.parent));
             Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.Flex));
-            Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
+            AssertCodeToggle(toggle, expanded: true);
             Assert.That(bar.Q<Foldout>(), Is.Null);
             var code = codePanel.Q<Label>(className: "yl-delivery-code-text");
             var highlight = codePanel.Q<Label>("workbench-reference-code-highlight");
@@ -1781,7 +1793,7 @@ namespace YLFramework.Tests.Resource
 
             Submit(toggle);
             Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.None));
-            Assert.That(toggle.text, Is.EqualTo("查看代码 ▾"));
+            AssertCodeToggle(toggle, expanded: false);
             yield return null;
             var copyBounds = copy.worldBound;
             yield return AssertClipboardCopy(generatedCode, () => Submit(copy));
@@ -1798,7 +1810,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(root.Q<Label>("workbench-copy-feedback"), Is.SameAs(copyFeedback));
 
             Submit(toggle);
-            Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
+            AssertCodeToggle(toggle, expanded: true);
             Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             yield return WaitFor(() => code.contentRect.width > 0 && highlight.contentRect.width > 0);
             Assert.That(highlight.contentRect.width, Is.EqualTo(code.contentRect.width).Within(layoutTolerance));
@@ -1890,6 +1902,10 @@ namespace YLFramework.Tests.Resource
             yield return OpenDelivery(openConstants: true);
 
             var root = _window.rootVisualElement;
+            var heading = root.Q<Button>("workbench-reference-section-toggle");
+            var caption = heading.MeasureTextSize(heading.text, 0, VisualElement.MeasureMode.Undefined,
+                0, VisualElement.MeasureMode.Undefined);
+            Assert.That(heading.contentRect.width + 1, Is.GreaterThanOrEqualTo(caption.x));
             var directory = root.Q<TextField>("workbench-reference-directory");
             var output = _root + "/References";
             directory.value = output;
@@ -1921,7 +1937,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(root.Q<Label>(className: "yl-delivery-code-text"), Is.SameAs(source));
             Assert.That(root.Q<Label>("workbench-reference-code-highlight"), Is.SameAs(highlight));
             Assert.That(root.Q<Button>("workbench-reference-toggle-code"), Is.SameAs(toggle));
-            Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
+            AssertCodeToggle(toggle, expanded: true);
             Assert.That(code.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             Assert.That(source.text, Does.Contain("preview/current-25").And.Not.Contain("preview/original-25"));
             Assert.That(highlight.text, Does.Contain("preview/current-25").And.Not.Contain("preview/original-25"));
@@ -1936,7 +1952,7 @@ namespace YLFramework.Tests.Resource
             var other = root.Q<ScrollView>("workbench-reference-code");
             Assert.That(other, Is.Not.SameAs(code));
             Assert.That(other.style.display.value, Is.EqualTo(DisplayStyle.Flex));
-            Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
+            AssertCodeToggle(toggle, expanded: true);
             Assert.That(Directory.Exists(output), Is.False);
         }
 
@@ -2684,10 +2700,10 @@ namespace YLFramework.Tests.Resource
             _window.SendEvent(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = point });
             _window.SendEvent(new Event { type = EventType.MouseUp, button = 0, clickCount = 1, mousePosition = point });
             Assert.That(root.Q("workbench-build-confirmation"), Is.SameAs(dialog));
-            Assert.That(ResourceWorkbenchInteraction.IsPointer(overlay), Is.True);
+            Assert.That(YLEditorInteraction.IsPointer(overlay), Is.True);
             _window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape, character = '\u001b' });
             yield return WaitFor(() => root.Q("workbench-build-confirmation") == null && root.focusController.focusedElement == trigger);
-            Assert.That(ResourceWorkbenchInteraction.IsKeyboard(trigger), Is.True);
+            Assert.That(YLEditorInteraction.IsKeyboard(trigger), Is.True);
             var canceled = root.Q<Label>("workbench-full-message");
             Assert.That(canceled.text, Does.Contain("已取消"));
             Assert.That(canceled.ClassListContains("yl-delivery-message-error"), Is.False);
@@ -3403,48 +3419,102 @@ namespace YLFramework.Tests.Resource
                 () => $"控件未取得焦点 {control.name}，当前焦点 {control.focusController?.focusedElement?.GetType().Name}。");
         }
 
-        internal static IEnumerator AssertClipboardCopy(string expected, Action copy, string initial = null)
+#if UNITY_EDITOR_WIN
+        // Windows 提供剪贴板序号，才可区分文字完全相同的两次复制。
+        [TestCase("previous")]
+#endif
+        [TestCase("later")]
+        public void DeferredMenuCopyRejectsAChangedClipboardEvenWhenTextMatches(string replacement)
         {
-            var previous = EditorGUIUtility.systemCopyBuffer;
+            using var original = new TestClipboard();
+            original.Write(() => EditorGUIUtility.systemCopyBuffer = "previous");
+            using (var pending = new TestClipboard())
+            {
+                pending.RequireCurrent();
+                // 夹具代表在点击与菜单派发之间发生的另一次复制。
+                original.Write(() => EditorGUIUtility.systemCopyBuffer = replacement);
+                var origin = new VisualElement();
+                Assert.Throws<InvalidOperationException>(() =>
+                    YLEditorFeedback.CopyToClipboard(origin, "menu-copy", "已复制", pending.WriteText));
+                Assert.That(origin.Q("workbench-copy-feedback"), Is.Null);
+            }
+            Assert.That(original.ReadText() == replacement, Is.True);
+        }
+
+        internal static void AssertHelpIcon(Button help)
+        {
+            Assert.That(help.text, Is.Null.Or.Empty);
+            Assert.That(help.tooltip, Is.EqualTo("展开说明"));
+            var icon = help.Q<YLEditorIcon>();
+            Assert.That(icon, Is.Not.Null);
+            Assert.That(icon.ClassListContains("yl-icon-circle-question-mark"), Is.True);
+            Assert.That(icon.pickingMode, Is.EqualTo(PickingMode.Ignore));
+        }
+
+        internal static IEnumerator AssertMenuCopy(VisualElement root, string expected, string feedback,
+            Action<Action<string>> setWriter, Action click)
+        {
+            using var clipboard = new TestClipboard();
+            clipboard.WriteText("menu-copy-sentinel");
+            yield return AssertClipboardText(clipboard, "menu-copy-sentinel");
+            int writes = 0;
+            setWriter(text =>
+            {
+                writes++;
+                Assert.That(writes, Is.EqualTo(1), "同一次选择不得重复写入。");
+                clipboard.WriteText(text);
+            });
             try
             {
-                if (initial != null)
-                {
-                    EditorGUIUtility.systemCopyBuffer = initial;
-                    yield return AssertClipboardText(initial);
-                }
-                copy();
-                yield return AssertClipboardText(expected, initial);
+                click();
+                yield return WaitFor(() => root.Q<Label>("workbench-copy-feedback")?.text == feedback,
+                    () => "菜单未发出预期的复制反馈。");
+                Assert.That(writes, Is.EqualTo(1));
+                yield return AssertClipboardText(clipboard, expected);
             }
             finally
             {
-                RestoreClipboard(previous, expected, initial);
+                setWriter(null);
             }
         }
 
-        internal static IEnumerator AssertClipboardText(string expected, string initial = null)
+        internal static IEnumerator AssertClipboardCopy(string expected, Action copy, string initial = null)
         {
-            // 菜单命令在下一次调度才执行。只等待空读和本次占位值，不重发复制或回显其他应用的文本。
+            using var clipboard = new TestClipboard();
+            if (initial != null)
+            {
+                clipboard.Write(() => EditorGUIUtility.systemCopyBuffer = initial);
+                yield return AssertClipboardText(clipboard, initial);
+            }
+
+            if (initial != null && expected == initial)
+            {
+                // 复制被拒绝时，连同文重写也不允许。
+                clipboard.RequireCurrent();
+                copy();
+                clipboard.RequireCurrent();
+            }
+            else
+            {
+                clipboard.Write(copy);
+            }
+            yield return AssertClipboardText(clipboard, expected);
+        }
+
+        internal static IEnumerator AssertClipboardText(TestClipboard clipboard, string expected)
+        {
+            // 只重试短暂的空读，不重发复制或回显其他应用的文本。
             var deadline = EditorApplication.timeSinceStartup + 0.25d;
-            string actual = EditorGUIUtility.systemCopyBuffer;
-            while (actual != expected && (string.IsNullOrEmpty(actual) || actual == initial) &&
+            string actual = clipboard.ReadText();
+            while (actual != expected && string.IsNullOrEmpty(actual) &&
                 EditorApplication.timeSinceStartup < deadline)
             {
                 yield return null;
-                actual = EditorGUIUtility.systemCopyBuffer;
+                actual = clipboard.ReadText();
             }
 
             Assert.That(actual == expected, Is.True,
                 string.IsNullOrEmpty(actual) ? "未读到工作台复制的内容。" : "剪贴板内容与预期不符。");
-        }
-
-        internal static void RestoreClipboard(string previous, string expected, string initial = null)
-        {
-            var current = EditorGUIUtility.systemCopyBuffer;
-            if (current == expected || (initial != null && current == initial))
-            {
-                EditorGUIUtility.systemCopyBuffer = previous;
-            }
         }
 
         private static IEnumerator AssertEscapedCodeCopy(Label code, string generatedCode, string suffix)
@@ -3563,6 +3633,14 @@ namespace YLFramework.Tests.Resource
 #endif
         }
 
+        private static void AssertCodeToggle(Button toggle, bool expanded)
+        {
+            Assert.That(toggle.text, Is.EqualTo(expanded ? "收起代码" : "查看代码"));
+            var chevron = toggle.Q<YLEditorIcon>(className: "yl-icon-chevron-right");
+            Assert.That(chevron.pickingMode, Is.EqualTo(PickingMode.Ignore));
+            Assert.That(toggle.ClassListContains("yl-disclosure-open"), Is.EqualTo(expanded));
+        }
+
         private static void AssertCodeReviewUnavailable(VisualElement bar, string hint)
         {
             var summary = bar.Q<Label>("workbench-reference-summary");
@@ -3570,7 +3648,7 @@ namespace YLFramework.Tests.Resource
             var copy = bar.Q<Button>("workbench-reference-copy");
             Assert.That(toggle.parent, Is.SameAs(summary.parent));
             Assert.That(copy.parent, Is.SameAs(summary.parent));
-            Assert.That(toggle.text, Is.EqualTo("查看代码 ▾"));
+            AssertCodeToggle(toggle, expanded: false);
             Assert.That(copy.text, Is.EqualTo("复制代码"));
             Assert.That(toggle.enabledSelf, Is.False);
             Assert.That(copy.enabledSelf, Is.False);
