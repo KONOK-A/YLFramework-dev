@@ -4,6 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using YLFramework.Audio;
 using YLFramework.Editor.Common;
+using YLFramework.Editor.Resource;
 using YLFramework.Resource;
 
 namespace YLFramework.Editor.Audio
@@ -13,12 +14,15 @@ namespace YLFramework.Editor.Audio
     public sealed class AudioClipLibraryEditor : UnityEditor.Editor
     {
         private const float RowControlSpacing = 4f;
+        private const string KeyHint = "ExternalProvider 填完整 Key，Resource 填项目内逻辑地址。";
+        private const string ProjectHint = "填写 ResourceSystem 中已初始化的资源项目 ID。Key 填该项目内的逻辑地址。";
 
         private bool _isLibraryOpen = true;
         private GUIStyle _groupFoldout;
         private GUIStyle _groupCount;
 
-        /// <summary>编辑素材组和候选条目，支持逐库增删及 Undo。配置检查只报告问题，不加载资源或更改选择策略。</summary>
+        /// <summary>编辑素材组和候选条目，支持逐库增删及 Undo。单选素材库时可为 Resource 条目选择资源项目和音频路径。</summary>
+        /// <remarks>配置检查只报告问题，不加载资源或更改选择策略。</remarks>
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
@@ -96,16 +100,18 @@ namespace YLFramework.Editor.Audio
                                 AudioInspectorUtility.Field(entry.FindPropertyRelative("clip"), "AudioClip");
                             }
 
-                            if (source.hasMultipleDifferentValues || source.intValue != (int)AudioClipSource.Clip)
+                            if (!source.hasMultipleDifferentValues && source.intValue == (int)AudioClipSource.Resource)
                             {
-                                AudioInspectorUtility.Field(entry.FindPropertyRelative("key"), "Key",
-                                    tooltip: "ExternalProvider 填完整 Key，Resource 填项目内逻辑地址。");
+                                DrawResource(entry, i, j);
                             }
-
-                            if (AudioInspectorUtility.ShowWhen(source, (int)AudioClipSource.Resource))
+                            else if (source.hasMultipleDifferentValues || source.intValue != (int)AudioClipSource.Clip)
                             {
-                                AudioInspectorUtility.Field(entry.FindPropertyRelative("projectId"), "ProjectId",
-                                    "填写 ResourceSystem 中已初始化的资源项目 ID。Key 填该项目内的逻辑地址。");
+                                AudioInspectorUtility.Field(entry.FindPropertyRelative("key"), "Key", KeyHint);
+                                if (source.hasMultipleDifferentValues)
+                                {
+                                    AudioInspectorUtility.Field(entry.FindPropertyRelative("projectId"), "ProjectId",
+                                        ProjectHint);
+                                }
                             }
 
                             if (AudioInspectorUtility.ShowWhen(selection, (int)AudioClipSelectionMode.Weighted))
@@ -129,6 +135,36 @@ namespace YLFramework.Editor.Audio
             }
 
             return false;
+        }
+
+        private void DrawResource(SerializedProperty entry, int groupIndex, int entryIndex)
+        {
+            using var key = entry.FindPropertyRelative(nameof(AudioClipEntry.key));
+            using var project = entry.FindPropertyRelative(nameof(AudioClipEntry.projectId));
+            ResourceAddressField.Draw(EditorGUILayout.GetControlRect(), project, new GUIContent("Project ID", ProjectHint),
+                Capture);
+            ResourceAddressField.Draw(EditorGUILayout.GetControlRect(), key, new GUIContent("Key", KeyHint),
+                Capture, project, typeof(AudioClip));
+
+            Action<string> Capture(SerializedProperty field, SerializedProperty projectId) =>
+                CaptureAddress(field, projectId, groupIndex, entryIndex);
+        }
+
+        internal Action<string> CaptureAddress(SerializedProperty property, SerializedProperty project,
+            int groupIndex, int entryIndex)
+        {
+            var library = (AudioClipLibrary)property.serializedObject.targetObject;
+            var entry = CurrentEntry();
+            return ResourceAddressField.Capture(property, project,
+                () => this && target == library && entry?.source == AudioClipSource.Resource && CurrentEntry() == entry);
+
+            // 数组路径在增删或排序后可能仍然有效，需确认同一槽位仍是打开菜单时的条目。
+            AudioClipEntry CurrentEntry()
+            {
+                var groups = library.groups;
+                var entries = groups != null && groupIndex < groups.Count ? groups[groupIndex]?.entries : null;
+                return entries != null && entryIndex < entries.Count ? entries[entryIndex] : null;
+            }
         }
 
         private bool DrawRow(SerializedProperty property, GUIContent title, string removeLabel, float removeWidth,

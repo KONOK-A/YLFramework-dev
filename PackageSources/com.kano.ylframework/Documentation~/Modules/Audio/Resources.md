@@ -183,7 +183,7 @@ return handle;
 
 ## 素材库
 
-通过 `Assets/Create/YLFramework/音频/音频库` 创建 `AudioClipLibrary`，点击「添加素材组」，填写区分大小写的组名称，选择抽选方式，再点击「添加条目」。组标题显示名称与条目数。按来源填写 `AudioClip`、`Key` 或 `ProjectId`，选择加权抽选时可编辑权重。同组可混用直接 Clip 与命名定位。每次提交只抽选一次，并保存定位快照，不在异步完成后重抽。
+通过 `Assets/Create/YLFramework/音频/音频库` 创建 `AudioClipLibrary`，点击「添加素材组」，填写区分大小写的组名称，选择抽选方式，再点击「添加条目」。组标题显示名称与条目数。选择 `Resource` 时，先在「Project ID」用下箭头选项目，再点「Key」右侧的圆点选该项目的 AudioClip 地址。也可直接输入两项。多选时只提供手输。其他来源仍使用直接引用或外部 Key。选择加权抽选时可编辑权重。同组可混用直接 Clip 与命名定位。每次提交只抽选一次，并保存定位快照，不在异步完成后重抽。
 
 `AudioClipEntry` 当前字段只有 `source/clip/key/projectId/weight`：
 

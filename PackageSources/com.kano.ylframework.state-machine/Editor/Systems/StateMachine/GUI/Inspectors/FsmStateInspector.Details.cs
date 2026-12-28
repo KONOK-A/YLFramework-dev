@@ -98,9 +98,10 @@ namespace YLFramework.Editor.StateMachine
             var add = new Button
             {
                 name = "fsm-state-add-script",
-                text = "＋ 添加",
+                text = "添加",
                 tooltip = "添加状态脚本。脚本类须是带公共无参构造函数的具体 FsmState 类型。"
             };
+            YLEditorIcon.Leading(add, "plus");
             _addScript = add;
             _detailRoot.Add(add);
             add.clicked += () =>
@@ -253,7 +254,8 @@ namespace YLFramework.Editor.StateMachine
                 };
                 label.AddToClassList("fsm-detail-action");
                 row.Add(label);
-                var more = new Button { name = "fsm-script-menu", text = "⋯", tooltip = "脚本操作" };
+                var more = new Button { name = "fsm-script-menu", tooltip = "脚本操作" };
+                more.Add(new YLEditorIcon("ellipsis", 16));
                 YLEditorMenu.BindTrigger(more);
                 more.SetEnabled(_canEditDetails);
                 row.Add(more);

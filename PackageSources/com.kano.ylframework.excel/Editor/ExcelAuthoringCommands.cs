@@ -205,10 +205,26 @@ namespace YLFramework.Integrations.Excel.Editor
             ExcelCommitResult.Cancelled => "已取消",
             ExcelCommitResult.Failed => "应用变更失败",
             ExcelCommitResult.Pending when ErrorCount > 0 => $"有 {ErrorCount} 个错误，无法应用",
-            ExcelCommitResult.Pending when _plan.CanCommit => "等待确认",
+            ExcelCommitResult.Pending when _plan.CanCommit => ConfirmationSummary(),
             ExcelCommitResult.Pending => "当前计划无法应用",
             _ => "预览已失效"
         };
+
+        private string ConfirmationSummary()
+        {
+            if (_changes.Count == 0)
+            {
+                return "没有条目差异，仍将执行整批导入";
+            }
+
+            string batch = $"整批 {_changes.Count} 项  ·  删除 {_selection.DeleteCount} 项";
+            if (_selection.Current == Filter.Errors)
+            {
+                return batch + "  ·  无错误";
+            }
+            int visible = _selection.FilteredChanges?.Count ?? _changes.Count;
+            return $"{batch}  ·  显示 {visible} 项";
+        }
 
         private void ConfirmApply()
         {

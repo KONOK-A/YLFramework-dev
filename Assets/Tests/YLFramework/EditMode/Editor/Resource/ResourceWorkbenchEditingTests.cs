@@ -236,6 +236,54 @@ namespace YLFramework.Tests.Resource
         }
 
         [Test]
+        public void IconPreviewSeparatesTheSourceFromPlaceholdersAndClearsRecycledRows()
+        {
+            var resolver = EditorAssetTool.PreviewResolver;
+            var view = new Image();
+            var source = new TextAsset("预览目标");
+            try
+            {
+                EditorAssetTool.PreviewResolver = (_, _) => throw new InvalidOperationException("地址冲突");
+                Assert.That(EditorAssetTool.GetIconPreview(null, "").IsEmpty, Is.True);
+                var partial = EditorAssetTool.GetIconPreview("ui", "");
+                Assert.That(partial.Error, Does.Contain("补全"));
+                var missing = EditorAssetTool.GetIconPreview("ui", "hero");
+                Assert.That(missing.Asset, Is.Null);
+                Assert.That(missing.Hint, Does.Contain("地址冲突"));
+                Assert.That(missing.ToGUIContent().image, Is.Not.Null);
+                YLEditorIcon.BindPreview(view, missing);
+                Assert.That(view.ClassListContains("yl-icon-triangle-alert"), Is.True);
+                Assert.That(view.image, Is.Null);
+
+                var noTexture = new EditorAssetTool.IconPreview(source, null);
+                YLEditorIcon.BindPreview(view, noTexture);
+                Assert.That(view.ClassListContains("yl-icon-image-off"), Is.True);
+                Assert.That(view.ClassListContains("yl-icon-triangle-alert"), Is.False);
+                EditorAssetTool.PreviewResolver = (_, _) => source;
+                var resolved = EditorAssetTool.GetIconPreview("ui", "hero");
+                Assert.That(resolved.Asset, Is.SameAs(source));
+                Assert.That(resolved.Image, Is.Not.SameAs(source));
+
+                EditorAssetTool.PreviewResolver = (_, _) => Texture2D.whiteTexture;
+                YLEditorIcon.BindPreview(view, EditorAssetTool.GetIconPreview("ui", "hero"));
+                Assert.That(view.image, Is.SameAs(Texture2D.whiteTexture));
+                Assert.That(view.ClassListContains("yl-icon-image-off"), Is.False);
+                Assert.That(view.ClassListContains("yl-icon-triangle-alert"), Is.False);
+                Assert.That(view.tooltip, Is.Null.Or.Empty);
+                YLEditorIcon.BindPreview(view, default);
+                Assert.That(view.image, Is.Null);
+
+                EditorAssetTool.PreviewResolver = (_, _) => throw new NotSupportedException();
+                Assert.Throws<NotSupportedException>(() => EditorAssetTool.GetIconPreview("ui", "hero"));
+            }
+            finally
+            {
+                EditorAssetTool.PreviewResolver = resolver;
+                Object.DestroyImmediate(source);
+            }
+        }
+
+        [Test]
         public void IconPreviewUsesOnlyTheRegisteredProjectAddressAndHonorsExplicitOverrides()
         {
             Assert.That(File.Exists(".yl-owner.json"), Is.True, "Run in an isolated YL test host.");

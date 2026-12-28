@@ -594,6 +594,8 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 var report = CurrentReport(window);
                 Assert.That(report, Does.Contain("请手动保存所选配置"));
                 Assert.That(IsVisible(root.Q("hybrid-stale")), Is.False);
+                var header = root.Q("hybrid-result-header").Q<Label>(className: "yl-card-title");
+                Assert.That(header.ClassListContains("yl-error"), Is.True);
                 const string MissingGroup = "请选择现有的官方 Addressables 设置及其所属的可写代码分组。";
                 int occurrences = report.Split(new[] { MissingGroup }, StringSplitOptions.None).Length - 1;
                 Assert.That(occurrences, Is.GreaterThan(1), "多项检查返回同一资源阻断原因。");
@@ -603,8 +605,12 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 yield return ClickCurrentButton(window, "hybrid-save");
                 Assert.That(EditorUtility.IsDirty(profile), Is.False);
                 yield return WaitFor(() => IsVisible(root.Q("hybrid-stale")), "保存改变了检查前提");
-                Assert.That(root.Q("hybrid-result-header").Q<Label>(className: "yl-card-title").text,
-                    Does.StartWith("上次构建输入检查"));
+                Assert.That(header.text, Does.StartWith("上次构建输入检查"));
+                Assert.That(header.ClassListContains("yl-error"), Is.False);
+                Assert.That(root.Q<Button>("hybrid-copy").text, Is.EqualTo("复制上次报告"));
+                var history = root.Q<ScrollView>("hybrid-result");
+                Assert.That(history.ClassListContains("hybrid-history"), Is.True);
+                Assert.That(history.Contains(root.Q("hybrid-recheck")), Is.False, "重查操作不随历史报告滚走");
                 Assert.That(root.Q<Label>("hybrid-status").text, Does.Contain("修改前"));
                 Assert.That(CurrentReport(window), Does.Contain(root.Q<Label>("hybrid-stale").text));
                 Assert.That(VisibleText(window), Has.None.Contains("请手动保存所选配置"));
@@ -615,6 +621,8 @@ namespace YLFramework.Tests.Integrations.HybridCLR
                 var saved = File.ReadAllBytes(AssetDatabase.GetAssetPath(profile));
                 yield return ClickCurrentButton(window, "hybrid-recheck");
                 Assert.That(CurrentReport(window), Does.Not.Contain("请手动保存所选配置"));
+                Assert.That(history.ClassListContains("hybrid-history"), Is.False);
+                Assert.That(root.Q<Button>("hybrid-copy").text, Is.EqualTo("复制报告"));
                 Assert.That(root.Q("hybrid-result-header").Q<Label>(className: "yl-card-title").text,
                     Does.StartWith("构建输入检查"));
                 Assert.That(IsVisible(root.Q("hybrid-stale")), Is.False);

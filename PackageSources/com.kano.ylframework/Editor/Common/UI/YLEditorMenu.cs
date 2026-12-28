@@ -47,13 +47,13 @@ namespace YLFramework.Editor.Common
                 _caption.AddToClassList("yl-select-caption");
                 box.Add(_caption);
                 YLEditorInteraction.ShowClippedText(this, _caption);
-                var arrow = new Label("▾") { pickingMode = PickingMode.Ignore };
+                var arrow = new YLEditorIcon("chevron-right");
+                arrow.AddToClassList("yl-icon-down");
                 arrow.AddToClassList("yl-select-arrow");
                 box.Add(arrow);
                 SetValueWithoutNotify(initial);
-                BindTrigger(this);
+                BindChoiceTrigger(this, ShowChoices);
                 this.AddManipulator(new Clickable(ShowChoices));
-                RegisterCallback<KeyDownEvent>(HandleKey);
                 RegisterCallback<NavigationSubmitEvent>(evt =>
                 {
                     evt.StopImmediatePropagation();
@@ -85,20 +85,6 @@ namespace YLFramework.Editor.Common
                 }
             }
 
-            private void HandleKey(KeyDownEvent evt)
-            {
-                if (evt.keyCode is not (KeyCode.Return or KeyCode.KeypadEnter or KeyCode.Space or KeyCode.DownArrow) ||
-                    !string.IsNullOrEmpty(Input.compositionString))
-                {
-                    return;
-                }
-#if !UNITY_6000_0_OR_NEWER
-                evt.PreventDefault();
-#endif
-                evt.imguiEvent?.Use();
-                evt.StopImmediatePropagation();
-                ShowChoices();
-            }
 
             private void ShowChoices()
             {
@@ -128,6 +114,25 @@ namespace YLFramework.Editor.Common
                     initialFocus.schedule.Execute(initialFocus.Focus);
                 }
             }
+        }
+
+        internal static void BindChoiceTrigger(VisualElement anchor, Action open)
+        {
+            BindTrigger(anchor);
+            anchor.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                if (evt.keyCode is not (KeyCode.Return or KeyCode.KeypadEnter or KeyCode.Space or KeyCode.DownArrow) ||
+                    !string.IsNullOrEmpty(Input.compositionString))
+                {
+                    return;
+                }
+#if !UNITY_6000_0_OR_NEWER
+                evt.PreventDefault();
+#endif
+                evt.imguiEvent?.Use();
+                evt.StopImmediatePropagation();
+                open();
+            });
         }
 
         internal static void BindTrigger(VisualElement anchor)
@@ -367,6 +372,7 @@ namespace YLFramework.Editor.Common
             // 两版原生菜单都会在测量后重新限制位置。以弹层父级为坐标系，按完整内容高度选边，
             // 两侧都放不下时只占较宽的一侧，交给菜单自带的 ScrollView 滚动。
             var root = popup.panel.visualTree;
+            var searchHost = header == null ? null : YLEditorInteraction.FindInputScope(trigger);
             var content = scroll.contentContainer;
             var layoutTargets = new List<VisualElement> { root, popup, scroll.contentViewport, content };
             if (header != null)
@@ -426,6 +432,11 @@ namespace YLFramework.Editor.Common
                     return;
                 }
                 var panel = overlay.WorldToLocal(root.worldBound);
+                if (searchHost != null)
+                {
+                    // 浮动窗口的面板包含原生标签栏，向上展开时首个搜索结果必须留在可点击的内容区。
+                    panel.yMin = Mathf.Max(panel.yMin, overlay.WorldToLocal(searchHost.worldBound).yMin);
+                }
                 var bounds = overlay.WorldToLocal(pointerBounds ?? trigger.worldBound);
                 float width = Mathf.Min(Mathf.Max(MinimumWidth, bounds.width), panel.width);
                 popup.style.maxWidth = panel.width;
@@ -446,6 +457,11 @@ namespace YLFramework.Editor.Common
                 if (header != null)
                 {
                     scroll.style.flexDirection = flip ? FlexDirection.ColumnReverse : FlexDirection.Column;
+                    // 搜索头在滚动区外，按视口实际宽度避开滚动条。
+                    if (scroll.contentViewport.layout.width > 0)
+                    {
+                        header.style.width = scroll.contentViewport.layout.width;
+                    }
                 }
                 float available = flip ? above : below;
                 bool needsScroll = desiredHeight > available;

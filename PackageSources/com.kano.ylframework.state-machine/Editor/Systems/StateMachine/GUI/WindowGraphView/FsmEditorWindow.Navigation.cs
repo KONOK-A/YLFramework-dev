@@ -18,7 +18,7 @@ namespace YLFramework.Editor.StateMachine
         private Button _create;
         private Button _fit;
         private Button _preview;
-        private FsmGraphIcon _previewIcon;
+        private YLEditorIcon _previewIcon;
         private VisualElement _liveSlot;
         private Toggle _liveToggle;
         private Button _expand;
@@ -27,7 +27,6 @@ namespace YLFramework.Editor.StateMachine
         private Button _zoomIn;
         private Button _zoomOut;
         private VisualElement _zoomTools;
-        private Label _assetName;
         private bool _compactTools;
         private int _zoomPercent;
         private VisualElement _path;
@@ -56,10 +55,11 @@ namespace YLFramework.Editor.StateMachine
                 }
             });
             toolbar.Add(_assetField);
-            _assetName = _assetField.Q<Label>(className: "unity-object-field-display__label");
+            BindAssetCaption(_assetField);
             _hostMenu = AddButton(toolbar, "fsm-host", "", ShowControllerMenu);
+            YLEditorIcon.Dropdown(_hostMenu);
             YLEditorMenu.BindTrigger(_hostMenu);
-            toolbar.Add(new FsmGraphIcon(FsmGlyph.Next, 13) { name = "fsm-path-start" });
+            toolbar.Add(new YLEditorIcon("chevron-right", 13) { name = "fsm-path-start" });
             _layers = null;
             _path = new VisualElement { name = "fsm-path" };
             _path.RegisterCallback<GeometryChangedEvent>(_ => FitBreadcrumbs());
@@ -68,14 +68,16 @@ namespace YLFramework.Editor.StateMachine
             _liveSlot = new VisualElement { name = "fsm-live-slot" };
             _liveToggle = null;
             toolbar.Add(_liveSlot);
-            _create = AddButton(toolbar, "fsm-create", "＋  创建  ▾", ShowCreateMenu);
+            _create = AddButton(toolbar, "fsm-create", "创建", ShowCreateMenu);
+            YLEditorIcon.Leading(_create, "plus");
+            YLEditorIcon.Dropdown(_create);
             _create.AddToClassList("yl-primary");
             YLEditorMenu.BindTrigger(_create);
             _save = AddButton(toolbar, "fsm-save", "保存", () => SaveConfiguration(_sourceAsset));
-            AddGlyph(_save, FsmGlyph.Save);
+            YLEditorIcon.Leading(_save, "save");
             _preview = AddButton(toolbar, "fsm-preview", "预览说明", Preview);
-            _previewIcon = AddGlyph(_preview, FsmGlyph.Running);
-            _locate = IconButton(toolbar, "fsm-locate", FsmGlyph.Locate, "定位配置", () =>
+            _previewIcon = YLEditorIcon.Leading(_preview, "info");
+            _locate = IconButton(toolbar, "fsm-locate", "locate", "定位配置", () =>
             {
                 if (_host)
                 {
@@ -86,28 +88,43 @@ namespace YLFramework.Editor.StateMachine
                     EditorGUIUtility.PingObject(_sourceAsset);
                 }
             });
-            _more = AddButton(toolbar, "fsm-more", "更多 ▾", () => ShowToolbarMenu(_more));
+            _more = AddButton(toolbar, "fsm-more", "更多", () => ShowToolbarMenu(_more));
+            YLEditorIcon.Dropdown(_more);
             YLEditorMenu.BindTrigger(_more);
-            _expand = IconButton(toolbar, "fsm-expand", FsmGlyph.Sidebar, "展开侧栏", () => ToggleSidebar(false));
+            _expand = IconButton(toolbar, "fsm-expand", "panel-right-open", "展开侧栏",
+                () => ToggleSidebar(false));
         }
 
-        private static Button IconButton(VisualElement parent, string name, FsmGlyph glyph, string tooltip,
+        private static void BindAssetCaption(ObjectField field)
+        {
+            var caption = field.Q<Label>(className: "unity-object-field-display__label");
+            if (caption == null)
+            {
+                return;
+            }
+
+            // 原生字段可能在项目刷新后再次写入带类型的名称。只同步显示文字，保留原生选择与拖放。
+            caption.enableRichText = false;
+            caption.displayTooltipWhenElided = false;
+            caption.RegisterValueChangedCallback(_ => Refresh());
+            Refresh();
+
+            void Refresh()
+            {
+                var asset = field.value;
+                ((INotifyValueChanged<string>)caption).SetValueWithoutNotify(asset ? asset.name : "选择配置");
+                field.tooltip = asset ? AssetDatabase.GetAssetPath(asset) : "选择或拖入状态机配置";
+            }
+        }
+
+        private static Button IconButton(VisualElement parent, string name, string glyph, string tooltip,
             System.Action clicked)
         {
             var button = AddButton(parent, name, "", clicked);
             button.AddToClassList("fsm-icon-button");
             button.tooltip = tooltip;
-            button.Add(new FsmGraphIcon(glyph));
+            button.Add(new YLEditorIcon(glyph, 16));
             return button;
-        }
-
-        private static FsmGraphIcon AddGlyph(Button button, FsmGlyph glyph)
-        {
-            var icon = new FsmGraphIcon(glyph, 14);
-            icon.AddToClassList("fsm-button-icon");
-            button.Add(icon);
-            button.AddToClassList("fsm-with-icon");
-            return icon;
         }
 
         private void Preview()
@@ -128,7 +145,7 @@ namespace YLFramework.Editor.StateMachine
             bool compact = width < 650;
             bool narrow = width < 480;
             _create.parent.EnableInClassList("fsm-tight", narrow);
-            _create.text = narrow ? "创建 ▾" : "＋  创建  ▾";
+            _create.style.paddingLeft = narrow ? 6 : 23;
             bool hasSidebar = _isWide && !_collapsed;
             float canvas = width - (hasSidebar ? _appliedSidebarWidth + DividerWidth : 0);
             _compactTools = canvas < 490;
@@ -141,8 +158,8 @@ namespace YLFramework.Editor.StateMachine
             SetVisible(_fit, IsCanvasVisible);
             SetVisible(_conditions, IsCanvasVisible && canvas >= 400);
             SetVisible(_zoomTools, IsCanvasVisible && !_compactTools);
-            _hostMenu.style.maxWidth = width < 520 ? 88 : Mathf.Min(300, width * .32f);
-            _assetField.style.maxWidth = width < 520 ? 88 : Mathf.Min(240, width * .29f);
+            _hostMenu.style.maxWidth = Mathf.Clamp(width * .32f, 88, 300);
+            _assetField.style.maxWidth = Mathf.Clamp(width * .29f, 88, 240);
         }
 
         private void RefreshToolbar()
@@ -154,11 +171,13 @@ namespace YLFramework.Editor.StateMachine
                 string caption = GetHostCaption(_host, Context.Instance.FsmControllerIndex);
                 if (_hostMenu.tooltip != caption)
                 {
-                    _hostMenu.text = caption + "  ▾";
+                    _hostMenu.text = caption;
                     _hostMenu.tooltip = caption;
-                    float width = _hostMenu.MeasureTextSize(_hostMenu.text, 0, VisualElement.MeasureMode.Undefined,
+                    // 末端有下拉箭头，给两侧内边距、边框和缩放后的取整留足宽度。
+                    const float HostButtonInsets = 32;
+                    float width = _hostMenu.MeasureTextSize(caption, 0, VisualElement.MeasureMode.Undefined,
                         0, VisualElement.MeasureMode.Undefined).x;
-                    _hostMenu.style.width = Mathf.Ceil(width) + 21;
+                    _hostMenu.style.width = Mathf.Ceil(width) + HostButtonInsets;
                 }
             }
             else if (!ReferenceEquals(_assetField.value, _sourceAsset))
@@ -166,17 +185,6 @@ namespace YLFramework.Editor.StateMachine
                 _assetField.SetValueWithoutNotify(_sourceAsset);
             }
 
-            if (!_host && _assetName != null)
-            {
-                // 只压缩显示名称。原生字段继续接收拖放、清空、项目定位与对象选择操作。
-                string caption = _sourceAsset ? _sourceAsset.name : "选择配置";
-                if (_assetName.text != caption)
-                {
-                    _assetName.text = caption;
-                    _assetName.enableRichText = false;
-                    _assetField.tooltip = _sourceAsset ? AssetDatabase.GetAssetPath(_sourceAsset) : "选择或拖入状态机配置";
-                }
-            }
             _locate.SetEnabled(_host || _sourceAsset);
             _locate.tooltip = _host ? "定位配置资产或场景宿主" : "在项目中定位当前配置";
             _save.SetEnabled(CanSave(_sourceAsset));
@@ -190,7 +198,7 @@ namespace YLFramework.Editor.StateMachine
             SetVisible(_save, !preview && WindowWidth >= 650);
             RefreshLiveToggle(preview);
             _preview.text = preview ? "查看源配置" : "预览说明";
-            _previewIcon.SetGlyph(preview ? FsmGlyph.Eye : FsmGlyph.Running);
+            _previewIcon.SetGlyph(preview ? "eye" : "info");
             _preview.tooltip = preview ? "查看源配置，保留场景运行" : "查看如何在 Play 模式观察状态机";
             _preview.EnableInClassList("fsm-live", preview);
             _newController.SetEnabled(!playing);
@@ -460,7 +468,8 @@ namespace YLFramework.Editor.StateMachine
                 link.AddToClassList("fsm-crumb");
                 AddSeparator();
             }
-            _overflow = AddButton(_path, "fsm-crumb-overflow", "…", ShowBreadcrumbMenu);
+            _overflow = AddButton(_path, "fsm-crumb-overflow", "", ShowBreadcrumbMenu);
+            _overflow.Add(new YLEditorIcon("ellipsis", 16));
             _overflow.tooltip = fullPath;
             _overflow.AddToClassList("fsm-crumb");
             YLEditorMenu.BindTrigger(_overflow);
@@ -477,9 +486,7 @@ namespace YLFramework.Editor.StateMachine
 
             void AddSeparator()
             {
-                var separator = new Label("›") { pickingMode = PickingMode.Ignore };
-                separator.AddToClassList("fsm-separator");
-                _path.Add(separator);
+                _path.Add(new YLEditorIcon("chevron-right", 12));
             }
         }
 

@@ -120,7 +120,7 @@ namespace YLFramework.Editor.Resource
             {
                 captionLabel.pickingMode = PickingMode.Ignore;
                 valueLabel.pickingMode = PickingMode.Ignore;
-                var chevron = new Label("›") { pickingMode = PickingMode.Ignore };
+                var chevron = new YLEditorIcon("chevron-right", 16);
                 chevron.AddToClassList("yl-kpi-chevron");
                 card.Add(chevron);
             }
@@ -415,13 +415,11 @@ namespace YLFramework.Editor.Resource
             var state = "yl-status-neutral";
             var summary = "尚未检查";
             var status = "未检查";
-            string icon = null;
             if (_isValidationStale)
             {
                 state = "yl-status-warning";
                 summary = "配置已变更，原结果已过期";
                 status = "已过期";
-                icon = "console.warnicon.sml";
             }
             else if (_configurationCheck != null)
             {
@@ -437,21 +435,18 @@ namespace YLFramework.Editor.Resource
                         summary += $"，{warningCount} 条提示";
                         status += $" · {warningCount} 提示";
                     }
-                    icon = "console.erroricon.sml";
                 }
                 else if (warningCount > 0)
                 {
                     state = "yl-status-warning";
                     summary = $"配置检查有 {warningCount} 条提示";
                     status = $"{warningCount} 提示";
-                    icon = "console.warnicon.sml";
                 }
                 else
                 {
                     state = "yl-status-success";
                     summary = "配置检查通过";
                     status = "配置通过";
-                    icon = "TestPassed";
                 }
             }
 
@@ -466,7 +461,10 @@ namespace YLFramework.Editor.Resource
             _validationStatus.SetEnabled(_configurationCheck != null);
             _validationStatus.EnableInClassList("yl-validation-open", _isResultOpen);
             _problems.Q<Label>("workbench-result-message").text = summary;
-            _problems.Q<Image>("workbench-result-icon").image = icon == null ? null : EditorGUIUtility.IconContent(icon).image;
+            var icon = _problems.Q("workbench-result-icon");
+            icon.EnableInClassList("yl-icon-circle-x", state == "yl-status-error");
+            icon.EnableInClassList("yl-icon-triangle-alert", state == "yl-status-warning");
+            icon.EnableInClassList("yl-icon-circle-check", state == "yl-status-success");
         }
     }
 }

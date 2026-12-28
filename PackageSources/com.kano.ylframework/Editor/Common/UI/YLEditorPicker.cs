@@ -11,13 +11,14 @@ namespace YLFramework.Editor.Common
     internal static class YLEditorPicker
     {
         // 从类名向外逐段扩展，窄栏也能看出两个同名脚本的区别。
-        internal static string ShortTypeName(Type type, Type[] candidates)
+        internal static string ShortTypeName(Type type, Type[] candidates, ISet<string> reservedNames = null)
         {
             string caption = type.Name;
             int start = type.FullName.Length - caption.Length;
-            while (start > 0 && candidates.Any(other => other != type &&
-                       (other.FullName == caption || other.FullName.EndsWith("." + caption, StringComparison.Ordinal) ||
-                        other.FullName.EndsWith("+" + caption, StringComparison.Ordinal))))
+            while (start > 0 && (reservedNames?.Contains(caption) == true ||
+                candidates.Any(other => other != type &&
+                    (other.FullName == caption || other.FullName.EndsWith("." + caption, StringComparison.Ordinal) ||
+                     other.FullName.EndsWith("+" + caption, StringComparison.Ordinal)))))
             {
                 int prefixEnd = start - 2;
                 start = prefixEnd < 0 ? 0 :
@@ -28,15 +29,16 @@ namespace YLFramework.Editor.Common
         }
 
         // 勾号只表示原绑定。保留空槽，键盘高亮在候选间移动时文字不移位。
-        internal static Label CreateCurrentMark(string name)
+        internal static YLEditorIcon CreateCurrentMark(string name)
         {
-            var mark = new Label { name = name, pickingMode = PickingMode.Ignore };
-            mark.style.width = 16;
-            mark.style.flexShrink = 0;
-            mark.style.marginLeft = 0;
-            mark.style.marginRight = 0;
-            mark.style.unityTextAlign = TextAnchor.MiddleCenter;
+            var mark = new YLEditorIcon("check", 16) { name = name };
+            SetCurrentMark(mark, false);
             return mark;
+        }
+
+        internal static void SetCurrentMark(YLEditorIcon mark, bool isCurrent)
+        {
+            mark.style.visibility = isCurrent ? Visibility.Visible : Visibility.Hidden;
         }
 
         // 只按名称保存引用时，重名判断必须覆盖筛选前的全部定义。

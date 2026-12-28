@@ -235,6 +235,7 @@ namespace YLFramework.Editor.Resource
                 {
                     _code?.RemoveFromHierarchy();
                     _toggleCode.text = ShowCode;
+                    _toggleCode.RemoveFromClassList("yl-disclosure-open");
                     return;
                 }
 
@@ -260,7 +261,8 @@ namespace YLFramework.Editor.Resource
             {
                 _isCodeExpanded = isExpanded;
                 _code.style.display = isExpanded ? DisplayStyle.Flex : DisplayStyle.None;
-                _toggleCode.text = isExpanded ? "收起代码 ▴" : ShowCode;
+                _toggleCode.text = isExpanded ? "收起代码" : ShowCode;
+                _toggleCode.EnableInClassList("yl-disclosure-open", isExpanded);
             }
 
             private void CreateCodePreview()

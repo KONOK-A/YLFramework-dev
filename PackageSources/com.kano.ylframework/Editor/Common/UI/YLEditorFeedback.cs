@@ -33,7 +33,8 @@ namespace YLFramework.Editor.Common
             note.style.display = DisplayStyle.None;
             section.Insert(index + 1, note);
 
-            var button = new Button { name = name, text = "?", tooltip = "展开说明" };
+            var button = new Button { name = name, tooltip = "展开说明" };
+            button.Add(new YLEditorIcon("circle-question-mark", 16));
             button.AddToClassList("yl-help-button");
             button.clicked += () =>
             {

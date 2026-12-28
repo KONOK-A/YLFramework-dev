@@ -105,6 +105,7 @@ namespace YLFramework.Editor.Buff
                     }
                     var button = new Button { name = "effect-category", enableRichText = false };
                     button.displayTooltipWhenElided = false;
+                    YLEditorIcon.Dropdown(button);
                     YLEditorMenu.BindTrigger(button);
                     button.clicked += () =>
                     {
@@ -124,13 +125,13 @@ namespace YLFramework.Editor.Buff
                     if (key == "category")
                     {
                         cell.style.display = item ? DisplayStyle.Flex : DisplayStyle.None;
-                        cell.SetEnabled(EffectAuthoring.CanEditAsset(item));
+                        cell.SetEnabled(item && DomainInspectorFields.CanEditEntry(item, _settings));
                     }
                     string text = key switch
                     {
-                        "name" => item ? Title(item) : row.Group.Title,
+                        "name" => item ? Title(item) : row.Group.DisplayTitle,
                         "id" when item => item.id.ToString(),
-                        "category" when item => EffectGroups.CategoryName(item.type) + " ▾",
+                        "category" when item => EffectGroups.CategoryName(item.type),
                         "description" when item => item.description?.Replace('\n', ' ').Replace('\r', ' '),
                         _ => string.Empty
                     };
@@ -141,6 +142,7 @@ namespace YLFramework.Editor.Buff
                         "name" when item => $"{text} · ID {item.id}\n{item.description}",
                         "category" when item => (cell.enabledSelf ? "更改效果分类 · " : "只读效果 · ") +
                             EffectGroups.CategoryName(item.type),
+                        "name" => $"{text}\n{row.Group.TypeName}",
                         _ => null
                     };
                 },
@@ -155,7 +157,7 @@ namespace YLFramework.Editor.Buff
         private void RebuildTree(bool reveal)
         {
             var category = _category.HasValue ? EffectGroups.CategoryName(_category.Value) : "全部分类";
-            _categoryFilter.text = category + " ▾";
+            _categoryFilter.text = category;
             _categoryFilter.tooltip = $"{category} · 与搜索同时生效。按列排序只调整各组内的匹配项，折叠不改变范围。";
             ClearStaleSort();
             _rowIds.Clear();

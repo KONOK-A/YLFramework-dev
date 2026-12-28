@@ -1060,6 +1060,186 @@ namespace YLFramework.Tests.Extensions.Domain
         }
 
         [UnityTest]
+        public IEnumerator MissionRewardsKeepOneNativeHeaderAndUndoableOrder()
+        {
+            var table = ScriptableObject.CreateInstance<MissionsConfig>();
+            var mission = ScriptableObject.CreateInstance<MissionConfigData>();
+            var empty = ScriptableObject.CreateInstance<MissionConfigData>();
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                mission.parent = table;
+                mission.id = 7;
+                mission.rewards.Add(new RewardInfo { id = 401, count = 3 });
+                mission.rewards.Add(new RewardInfo { id = 402, count = 8 });
+                empty.id = 8;
+                empty.parent = table;
+                table.missions.Add(empty);
+                table.missions.Add(mission);
+                Show(empty.id);
+                yield return WaitForLayout(window, () => Rewards()?.worldBound.height > 0, "空奖励列表");
+                var field = window.rootVisualElement.Q<PropertyField>("domain-rewards");
+                Assert.That(field.GetFirstAncestorOfType<Foldout>(), Is.Null);
+                var decorator = field.Q(className: "unity-decorator-drawers-container");
+                if (decorator != null)
+                {
+                    Assert.That(decorator.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                }
+                var list = Rewards();
+                Assert.That(list.headerTitle, Is.EqualTo("任务奖励"));
+                Assert.That(list.showFoldoutHeader && list.showBoundCollectionSize, Is.True);
+                Assert.That(list.showAddRemoveFooter && list.reorderable, Is.True);
+                var header = list.Q<Foldout>();
+                header.value = false;
+                yield return WaitForLayout(window, () => header.contentContainer.resolvedStyle.display == DisplayStyle.None,
+                    "折叠奖励");
+                header.value = true;
+                yield return WaitForLayout(window,
+                    () => list.Q<Button>(BaseListView.footerAddButtonName)?.worldBound.height > 0, "展开后可以添加");
+                list.viewController.AddItems(1);
+                Assert.That(empty.rewards, Has.Count.EqualTo(1));
+                // 原生列表先提交数组长度，待绑定刷新后的属性列表才接受按索引删除。
+                yield return WaitForLayout(window, () => list.itemsSource?.Count == 1, "新增奖励完成绑定");
+                list.viewController.RemoveItem(0);
+                Assert.That(empty.rewards, Is.Empty);
+                yield return WaitForLayout(window, () => list.itemsSource?.Count == 0, "删除奖励完成绑定");
+                window.SetSelection(mission.id);
+                yield return WaitForLayout(window, () => Rewards()?.itemsSource?.Count == 2, "两项奖励完成绑定");
+                Undo.IncrementCurrentGroup();
+                Rewards().viewController.Move(0, 1);
+                Assert.That(mission.rewards.Select(item => item.id), Is.EqualTo(new[] { 402, 401 }));
+                Undo.PerformUndo();
+                Assert.That(mission.rewards.Select(item => item.id), Is.EqualTo(new[] { 401, 402 }));
+                Undo.PerformRedo();
+                window.Close();
+                table.hideFlags |= HideFlags.NotEditable;
+                window = ScriptableObject.CreateInstance<ConfigsWindow>();
+                Show(mission.id);
+                yield return WaitForLayout(window, () => Rewards()?.worldBound.height > 0, "只读重开");
+                Assert.That(Rewards().enabledInHierarchy, Is.False);
+                Assert.That(mission.rewards.Select(item => item.id), Is.EqualTo(new[] { 402, 401 }));
+
+                void Show(int id)
+                {
+                    window.SetCurrentConfigs(table);
+                    window.ShowUtility();
+                    window.SetSelection(id);
+                }
+
+                ListView Rewards() => window.rootVisualElement.Q("domain-rewards")?.Q<ListView>();
+            }
+            finally
+            {
+                if (window)
+                {
+                    window.Close();
+                }
+                Undo.ClearUndo(empty);
+                Object.DestroyImmediate(empty);
+                Undo.ClearUndo(mission);
+                Object.DestroyImmediate(mission);
+                Object.DestroyImmediate(table);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator MissionConditionsFollowTheViewportAndHandOffWheelAtBothEnds()
+        {
+            var table = ScriptableObject.CreateInstance<MissionsConfig>();
+            var mission = ScriptableObject.CreateInstance<MissionConfigData>();
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                mission.parent = table;
+                mission.id = 7;
+                table.missions.Add(mission);
+                table.parameters.Add(new MissionParameter { name = "Ammo", type = MissionParamType.Int });
+                for (int i = 0; i < 7; i++)
+                {
+                    mission.conditions.Add(new MissionCondition { paramName = "Ammo", target = i + 1 });
+                }
+                window.SetCurrentConfigs(table);
+                window.ShowUtility();
+                window.position = new Rect(100, 100, 960, 720);
+                window.SetSelection(mission.id);
+                var outer = window.rootVisualElement.Q<ScrollView>("gameplay-details");
+                var list = outer.Q<ListView>("mission-conditions");
+                var inner = list.Q<ScrollView>();
+                var section = list.GetFirstAncestorOfType<Foldout>();
+                list.style.width = 460;
+                yield return CheckAllRows(38);
+                window.position = new Rect(100, 100, 960, 340);
+                yield return WaitForLayout(window, () => list.worldBound.height < 6 * 38 &&
+                    inner.verticalScroller.highValue > 38, "只改高度时限制列表");
+                outer.ScrollTo(section);
+                yield return WaitForLayout(window, () => outer.scrollOffset.y > 0 &&
+                    outer.scrollOffset.y < outer.verticalScroller.highValue, "外层滚动位置");
+                inner.scrollOffset = Vector2.zero;
+                float start = outer.scrollOffset.y;
+                Wheel(-1);
+                Assert.That(outer.scrollOffset.y, Is.LessThan(start), "内层在顶部时向外传递滚轮");
+                float afterUp = outer.scrollOffset.y;
+                Wheel(1);
+                Assert.That(inner.scrollOffset.y, Is.Positive);
+                Assert.That(outer.scrollOffset.y, Is.EqualTo(afterUp), "内层可滚动时不带动外层");
+                list.ScrollToItem(6);
+                yield return WaitForLayout(window, () => list.GetRootElementForIndex(6) is { } last &&
+                    inner.contentViewport.worldBound.Contains(last.worldBound.center), "末项可见");
+                inner.verticalScroller.value = inner.verticalScroller.highValue;
+                Wheel(1);
+                Assert.That(outer.scrollOffset.y, Is.GreaterThan(afterUp), "内层在底部时向外传递滚轮");
+                section.value = false;
+                yield return WaitForLayout(window, () => section.contentContainer.resolvedStyle.display == DisplayStyle.None,
+                    "折叠条件");
+                window.position = new Rect(100, 100, 960, 720);
+                list.style.width = 236;
+                section.value = true;
+                yield return CheckAllRows(66);
+                list.viewController.Move(6, 0);
+                Assert.That(mission.conditions.Select(item => item.target), Is.EqualTo(new[] { 7, 1, 2, 3, 4, 5, 6 }));
+
+                IEnumerator CheckAllRows(int rowHeight)
+                {
+                    yield return WaitForLayout(window, () => Mathf.Abs(list.worldBound.height - rowHeight * 7) < 1 &&
+                        list.GetRootElementForIndex(6)?.worldBound.height > 0, $"七项完整显示，每行 {rowHeight}");
+                    Assert.That(inner.verticalScroller.highValue, Is.LessThanOrEqualTo(1));
+                    Assert.That(inner.contentViewport.worldBound.Contains(list.GetRootElementForIndex(6).worldBound.center),
+                        Is.True);
+                }
+
+                void Wheel(float direction)
+                {
+                    using var evt = WheelEvent.GetPooled(new Event
+                    {
+                        type = EventType.ScrollWheel,
+                        mousePosition = inner.contentViewport.worldBound.center,
+                        delta = Vector2.up * direction
+                    });
+                    evt.target = inner.contentViewport;
+                    inner.contentViewport.SendEvent(evt);
+                }
+            }
+            finally
+            {
+                window.Close();
+                Undo.ClearUndo(mission);
+                Object.DestroyImmediate(mission);
+                Object.DestroyImmediate(table);
+            }
+        }
+
+        private static IEnumerator WaitForLayout(EditorWindow window, Func<bool> ready, string step)
+        {
+            double deadline = EditorApplication.timeSinceStartup + 5;
+            while (!ready() && EditorApplication.timeSinceStartup < deadline)
+            {
+                window.Repaint();
+                yield return null;
+            }
+            Assert.That(ready(), Is.True, step);
+        }
+
+        [UnityTest]
         public IEnumerator MissionConditionRowsPreserveTargetsAndDraftAcrossWidthChanges()
         {
             var host = ScriptableObject.CreateInstance<PickerHost>();
@@ -1089,6 +1269,9 @@ namespace YLFramework.Tests.Extensions.Domain
                 MissionConditionsView.Add(root, window, mission, conditions, () => true);
                 var list = root.Q<ListView>("mission-conditions");
                 yield return CheckRows(460, 38);
+                var add = root.Q<Button>("mission-add-condition");
+                Assert.That(add.Q<YLEditorIcon>().ClassListContains("yl-icon-plus"), Is.True);
+                Assert.That(add.contentRect.width, Is.GreaterThanOrEqualTo(24));
                 list.SetSelection(0);
                 var draft = list.GetRootElementForIndex(0).Q<IntegerField>("mission-target");
                 draft.SetValueWithoutNotify(27);
@@ -1124,6 +1307,12 @@ namespace YLFramework.Tests.Extensions.Domain
                         var row = list.GetRootElementForIndex(index);
                         Assert.That(row, Is.Not.Null);
                         var name = row.Q("mission-choose-parameter");
+                        var arrow = name.Q<YLEditorIcon>();
+                        Assert.That(arrow.ClassListContains("yl-icon-down"), Is.True);
+                        Assert.That(name.worldBound.Contains(arrow.worldBound.center), Is.True);
+                        Assert.That(arrow.pickingMode, Is.EqualTo(PickingMode.Ignore));
+                        var more = row.Q("mission-condition-more");
+                        Assert.That(more.Q(className: "yl-icon-ellipsis").pickingMode, Is.EqualTo(PickingMode.Ignore));
                         var value = row.Q("mission-target") ?? row.Q("mission-target-false");
                         Assert.That(value, Is.Not.Null);
                         Assert.That(name.worldBound.Overlaps(value.worldBound), Is.False);
@@ -1275,9 +1464,7 @@ namespace YLFramework.Tests.Extensions.Domain
                 yield return null;
                 Assert.That(FocusedLeaf(), Is.SameAs(outside));
 
-                // ListView 是复合控件，公开焦点会重定向到列表。核对真实子按钮，不能把整表焦点当作成功。
-                Focusable FocusedLeaf() => (Focusable)typeof(FocusController).GetMethod("GetLeafFocusedElement",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(root.focusController, null);
+                Focusable FocusedLeaf() => GameplayWindowTests.FocusedLeaf(root);
 
                 Button Add() => root.Q<Button>("mission-add-condition");
                 VisualElement Row(int index) => root.Q<ListView>("mission-conditions")?.GetRootElementForIndex(index);
@@ -1434,8 +1621,9 @@ namespace YLFramework.Tests.Extensions.Domain
                 {
                     Assert.That(list.itemsSource.Count, Is.EqualTo(1));
                     list.bindItem(row, 0);
-                    var mark = row.Q<Label>("parameter-picker-current");
-                    Assert.That(mark.text, Is.EqualTo(expected ? "✓" : ""));
+                    var mark = row.Q<YLEditorIcon>("parameter-picker-current");
+                    Assert.That(mark.ClassListContains("yl-icon-check"), Is.True);
+                    Assert.That(mark.style.visibility.value, Is.EqualTo(expected ? Visibility.Visible : Visibility.Hidden));
                     Assert.That(row[row.childCount - 1], Is.SameAs(mark));
                     Assert.That(mark.style.flexShrink.value, Is.Zero);
                 }

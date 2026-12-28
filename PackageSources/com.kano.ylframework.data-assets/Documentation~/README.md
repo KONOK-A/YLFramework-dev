@@ -22,7 +22,7 @@ DataAssets 用于组织共享 ScriptableObject 定义：根保存有序条目引
 
 **添加业务字段**　在条目派生类中声明 `[UnityEngine.Header("奖励")] public int amount = 3;`。按上面的步骤新建该类型的条目，展开详情的「自定义属性」，应看到「奖励」小标题和初始值 3。改成 5 后点「保存」，再用「定位条目」找到资产，在默认 Inspector 的「自定义属性」中核对数值。
 
-窗口按 Unity 的可见顺序收集顶层序列化字段。条目的新增字段放在「自定义属性」，`ScriptableObjectConfigs` 派生根的新增字段放在「配表设置」。列表和嵌套对象保留 Unity 的展开方式。`[Header]` 只添加小标题。
+窗口按 Unity 的可见顺序收集顶层序列化字段。条目的新增字段放在「自定义属性」，`ScriptableObjectConfigs` 派生根的新增字段放在「配表设置」。「图标」里的 Project ID 和项目内路径共同决定右侧的预览。可手动填写，也可以在「Project ID」右侧点下箭头选项目，再点路径右侧的圆点选项目内资源。Inspector 多选时保留文本编辑，选择菜单只在单选时可用。点击有效预览可定位主资产，未配置、地址不完整或解析失败时不能定位。列表和嵌套对象保留 Unity 的展开方式。`[Header]` 只添加小标题。
 
 可编辑的自有条目若有专用 `CustomEditor`，详情优先显示该编辑器。使用默认详情或「配表设置」时，可给可编辑的新增字段标注 [主包的 `CustomPropertyGui` 派生特性](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework/Documentation~/Modules/Attributes.md#custompropertygui)，单独替换该字段的绘制方式。当前表借用的外部条目只展示数据，不调用条目的自定义编辑器或字段绘制器。
 

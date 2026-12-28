@@ -7,6 +7,7 @@ using UnityEngine;
 using UnityEngine.UIElements;
 using YLFramework.DataAssets;
 using YLFramework.Editor.Common;
+using YLFramework.Editor.Resource;
 using Controller = YLFramework.Editor.DataAssets.ScriptableObjectConfigsController;
 
 namespace YLFramework.Editor.DataAssets
@@ -25,7 +26,7 @@ namespace YLFramework.Editor.DataAssets
         private int? _rejectedId;
         private TextField _nameField;
         private IntegerField _idField;
-        private Button _preview;
+        private YLEditorForm.IconField _icon;
         private int _detailVersion;
 
         private void UpdateSelection()
@@ -95,7 +96,8 @@ namespace YLFramework.Editor.DataAssets
             _rejectedName = null;
             _rejectedId = null;
             _idField = null;
-            _preview = null;
+            _icon?.Release();
+            _icon = null;
             ReleaseDrawers(_entryDrawers);
             _entryFields?.Dispose();
             _entryFields = null;
@@ -164,12 +166,27 @@ namespace YLFramework.Editor.DataAssets
                 owner.style.whiteSpace = WhiteSpace.Normal;
                 fields.Add(owner);
             }
-            var icon = new Foldout { text = "图标", value = false };
-            fields.Add(icon);
-            AddString(icon, "Project ID", "icon.projectName", entry.icon?.projectName);
-            AddString(icon, "项目内路径", "icon.iconName", entry.icon?.iconName);
-            _preview = AddButton(icon, "data-preview", "", () => EditorGUIUtility.PingObject(_preview.userData as Texture));
-            AddString(fields, "描述", nameof(entry.description), entry.description, multiline: true);
+            _icon = new YLEditorForm.IconField("data-preview");
+            fields.Add(_icon);
+            var source = _entryFields;
+            bool CanEditIcon() => !_isRootChangePending && ReferenceEquals(source, _entryFields) &&
+                Controller.CanEditEntry(current, entry);
+
+            var project = CreateText("Project ID", "icon.projectName", entry.icon?.projectName);
+            var path = CreateText("项目内路径", "icon.iconName", entry.icon?.iconName);
+            ResourceAddressField.AddPicker(_icon.Inputs, project, null, CanEditIcon,
+                () => (null, entry.icon?.projectName));
+            ResourceAddressField.AddPicker(_icon.Inputs, path, typeof(UnityEngine.Object), CanEditIcon,
+                () => (entry.icon?.projectName, entry.icon?.iconName));
+
+            var heading = new Label("描述");
+            heading.AddToClassList("yl-form-label");
+            heading.AddToClassList("yl-form-next");
+            fields.Add(heading);
+            var description = CreateText(null, nameof(entry.description), entry.description);
+            description.multiline = true;
+            description.AddToClassList("data-description");
+            fields.Add(description);
             _nameField.SetEnabled(_canEditSelection);
             _idField.SetEnabled(_canEditSelection);
 
@@ -195,18 +212,9 @@ namespace YLFramework.Editor.DataAssets
             }
         }
 
-        private void AddString(VisualElement parent, string label, string path, string value, bool multiline = false)
+        private TextField CreateText(string label, string path, string value)
         {
-            var text = new TextField(label) { multiline = multiline, value = value ?? "", name = "data-" + path };
-            if (multiline)
-            {
-                var heading = new Label(label);
-                heading.AddToClassList("yl-form-label");
-                heading.AddToClassList("yl-form-next");
-                parent.Add(heading);
-                text.label = null;
-                text.AddToClassList("data-description");
-            }
+            var text = new TextField(label) { value = value ?? "", name = "data-" + path };
             if (_canEditSelection)
             {
                 text.bindingPath = path;
@@ -215,14 +223,7 @@ namespace YLFramework.Editor.DataAssets
             {
                 text.isReadOnly = true;
             }
-            if (multiline)
-            {
-                parent.Add(text);
-            }
-            else
-            {
-                AddDataField(parent, text);
-            }
+            return text;
         }
 
         private static void AddDataField(VisualElement parent, VisualElement field)
@@ -404,12 +405,9 @@ namespace YLFramework.Editor.DataAssets
             {
                 _idField.SetValueWithoutNotify(entry.id);
             }
-            var icon = IconInfoDrawer.GetPreview(entry.icon?.projectName, entry.icon?.iconName);
-            _preview.userData = icon.image;
-            _preview.SetEnabled(icon.image && AssetDatabase.Contains(icon.image));
-            _preview.style.backgroundImage = icon.image is Texture2D image ? new StyleBackground(image) : default;
-            _preview.text = icon.image ? "" : icon.text;
-            _preview.tooltip = icon.tooltip;
+            string project = entry.icon?.projectName;
+            string path = entry.icon?.iconName;
+            _icon.Bind(project, path, EditorAssetTool.GetIconPreview(project, path));
         }
     }
 }

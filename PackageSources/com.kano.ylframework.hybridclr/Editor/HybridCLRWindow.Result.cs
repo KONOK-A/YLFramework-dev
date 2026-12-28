@@ -14,10 +14,13 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         private void BuildResult()
         {
             _resultTitle = null;
-            _staleRow = null;
+            _copyReport = null;
+            _staleRow.Clear();
+            _staleRow.style.display = DisplayStyle.None;
             _stale = null;
             _inspectionWarnings = null;
             _resultPane.Clear();
+            _resultPane.RemoveFromClassList("hybrid-history");
             _resultPane.scrollOffset = Vector2.zero;
             var result = _result;
             var card = AddCard(_resultPane);
@@ -30,8 +33,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             var row = AddRow(card, "hybrid-result-header");
             _resultTitle = AddText(row, result.Status, "yl-card-title");
             _resultTitle.tooltip = result.ProfilePath;
-            _resultTitle.AddToClassList(result.HasSucceeded ? "yl-success" : "yl-error");
-            AddButton(row, "hybrid-copy", "复制报告", () =>
+            _copyReport = AddButton(row, "hybrid-copy", "复制报告", () =>
             {
                 if (profile && profile == result.Profile && ReferenceEquals(_result, result))
                 {
@@ -39,7 +41,6 @@ namespace YLFramework.Integrations.HybridCLR.Editor
                     YLEditorFeedback.CopyToClipboard(row, FormatResult(result), "已复制完整报告");
                 }
             });
-            _staleRow = AddRow(card, "hybrid-stale-row");
             _stale = AddText(_staleRow, "", "yl-warning");
             _stale.name = "hybrid-stale";
             if (result.CanRecheck)

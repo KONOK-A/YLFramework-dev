@@ -95,7 +95,11 @@ namespace YLFramework.Editor.StateMachine
             YLEditorTheme.SetDark(form, picker.ClassListContains("yl-dark"));
             var toolbar = new VisualElement();
             toolbar.AddToClassList("yl-topbar");
-            var back = new Button(ShowPicker) { text = "‹  返回", name = "fsm-state-back" };
+            var back = new Button(ShowPicker) { text = "返回", name = "fsm-state-back" };
+            YLEditorIcon.Leading(back, "arrow-left");
+            back.AddToClassList("yl-secondary");
+            back.style.alignSelf = Align.Center;
+            back.style.minWidth = 64;
             toolbar.Add(back);
             toolbar.Add(new Label("新建脚本"));
             form.Add(toolbar);

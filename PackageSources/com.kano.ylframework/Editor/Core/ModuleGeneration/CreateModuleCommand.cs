@@ -193,10 +193,6 @@ namespace YLFramework.Editor.Core
             });
             _nameError = YLEditorForm.AddIssue(fields, "module-issue");
 
-            var options = new Label("可选配置");
-            options.AddToClassList("yl-card-title");
-            options.AddToClassList("yl-form-section");
-            fields.Add(options);
             var assembly = new Toggle("独立程序集")
             {
                 name = "module-assembly",
@@ -208,19 +204,7 @@ namespace YLFramework.Editor.Core
                 HandleOutputChange();
             });
             _assemblyError = YLEditorForm.AddIssue(fields, "module-assembly-issue");
-            var project = new TextField("项目名")
-            {
-                name = "module-project",
-                tooltip = "写入 ProjectName。官方 Provider 使用 ProjectName/地址 匹配 Addressables 资源。"
-            };
-            YLEditorForm.AddField(fields, project, _projectName, value =>
-            {
-                _projectName = value;
-                ValidateProjectName();
-                HandleInputChange();
-            });
-            _projectError = YLEditorForm.AddIssue(fields, "module-project-issue");
-            _warning = YLEditorForm.AddIssue(fields, "module-warning", warning: true);
+
             var baseModule = new Toggle("基础模块")
             {
                 name = "module-base",
@@ -231,6 +215,24 @@ namespace YLFramework.Editor.Core
                 _isBaseModule = value;
                 HandleInputChange();
             });
+
+            var options = new Label("资源与启动（可选）");
+            options.AddToClassList("yl-card-title");
+            options.AddToClassList("yl-form-section");
+            fields.Add(options);
+            var project = new TextField("资源项目名")
+            {
+                name = "module-project",
+                tooltip = "写入 ProjectName，留空沿用模块类名。官方 Provider 使用 ProjectName/地址 匹配 Addressables 资源。"
+            };
+            YLEditorForm.AddField(fields, project, _projectName, value =>
+            {
+                _projectName = value;
+                ValidateProjectName();
+                HandleInputChange();
+            });
+            _projectError = YLEditorForm.AddIssue(fields, "module-project-issue");
+            _warning = YLEditorForm.AddIssue(fields, "module-warning", warning: true);
             var scene = new TextField("启动场景地址")
             {
                 name = "module-scene",

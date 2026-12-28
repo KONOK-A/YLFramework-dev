@@ -168,11 +168,23 @@ namespace YLFramework.Editor.Buff
             bool CanEdit() => _fields == fields && _detail == effect &&
                 DomainInspectorFields.CanEditEntry(effect, _settings);
 
+            bool editable = CanEdit();
             var details = _view.Details;
+            if (!editable)
+            {
+                var hint = new Label("当前效果只读，可在列表中右键「创建副本」后编辑。") { name = "effect-readonly" };
+                hint.AddToClassList("yl-empty-copy");
+                details.Add(hint);
+            }
             var section = fields.AddSection(details, "基础信息");
             fields.AddSpecial(section, nameof(effect.effectName), (parent, property) =>
             {
-                var input = new TextField("效果名称") { name = "effect-name", isDelayed = true };
+                var input = new TextField("效果名称")
+                {
+                    name = "effect-name",
+                    isDelayed = true,
+                    isReadOnly = !editable
+                };
                 var issue = YLEditorForm.AddIssue(parent, "effect-name-error");
                 string displayed = property.stringValue;
                 YLEditorForm.AddField(parent, input, displayed, value =>
@@ -201,7 +213,12 @@ namespace YLFramework.Editor.Buff
             });
             fields.AddSpecial(section, nameof(effect.id), (parent, property) =>
             {
-                var input = new IntegerField("效果 ID") { name = "effect-id", isDelayed = true };
+                var input = new IntegerField("效果 ID")
+                {
+                    name = "effect-id",
+                    isDelayed = true,
+                    isReadOnly = !editable
+                };
                 input.AddToClassList("yl-form-number");
                 var issue = YLEditorForm.AddIssue(parent, "effect-id-error");
                 int displayed = property.intValue;
@@ -247,8 +264,8 @@ namespace YLFramework.Editor.Buff
                 var button = new Button
                 {
                     name = "effect-type",
-                    text = $"{category}  ▾",
-                    tooltip = $"更改效果分类 · {category}",
+                    text = category,
+                    tooltip = editable ? $"更改效果分类 · {category}" : $"只读效果 · {category}",
                     displayTooltipWhenElided = false,
                     enableRichText = false
                 };
@@ -259,22 +276,21 @@ namespace YLFramework.Editor.Buff
                 caption.AddToClassList("yl-form-caption");
                 caption.AddToClassList("yl-muted");
                 row.Add(caption);
+                YLEditorIcon.Dropdown(button);
                 YLEditorMenu.BindTrigger(button);
+                button.SetEnabled(editable);
                 button.clicked += () => CategoryMenu(button, effect);
                 row.Add(button);
                 parent.Add(row);
             });
             fields.AddField(section, nameof(effect.description));
             fields.AddField(section, "m_Script");
-            fields.AddCustomFields(details);
-            bool editable = CanEdit();
-            foreach (var child in details.Children())
-            {
-                child.SetEnabled(editable);
-            }
+            var custom = fields.AddCustomFields(details);
             if (!editable)
             {
-                details.Insert(0, new HelpBox("当前效果资产为只读。可在列表中创建副本后编辑。", HelpBoxMessageType.Info));
+                section.Q<TextField>("domain-description").isReadOnly = true;
+                // 派生字段可能由外部绘制器写入。保留标题可折叠，只保护正文。
+                custom?.contentContainer.SetEnabled(false);
             }
         }
     }

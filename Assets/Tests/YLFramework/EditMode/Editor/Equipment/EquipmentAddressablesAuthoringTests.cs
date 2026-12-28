@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
@@ -35,6 +36,9 @@ namespace YLFramework.Tests.Extensions.Equipment.Editor
         [Test]
         public void AddressSelectionUsesOfficialNamespaceAndAssetTypeWithoutLegacyProjects()
         {
+            // Addressables 1.x 会同时列出包内 Resources 的隐式地址。冻结这部分，再验证新增项目的精确增量。
+            var initial = GetChoices(null, null);
+            Assert.That(initial, Does.Not.Contain("gameplay").And.Not.Contain("other"));
             AddPrefab("hero", "gameplay/weapons/hero");
             AddPrefab("other", "other/weapons/other");
             var text = new TextAsset("not a prefab");
@@ -42,8 +46,12 @@ namespace YLFramework.Tests.Extensions.Equipment.Editor
             AssetDatabase.CreateAsset(text, path);
             _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(path), _settings.DefaultGroup).address = "gameplay/text";
 
-            var addresses = GetAddresses("gameplay");
-            Assert.That(addresses, Is.EqualTo(new[] { "weapons/hero" }));
+            var expected = initial.Concat(new[] { "gameplay", "other" }).OrderBy(name => name, StringComparer.Ordinal);
+            Assert.That(GetChoices(null, null), Is.EqualTo(expected));
+            Assert.That(GetChoices("gameplay", typeof(GameObject)), Is.EqualTo(new[] { "weapons/hero" }));
+            Assert.That(GetChoices("gameplay", typeof(Object)), Is.EqualTo(new[] { "text", "weapons/hero" }));
+            Assert.That(GetChoices("gameplay", typeof(AudioClip)), Is.Empty);
+            Assert.That(GetChoices("Gameplay", typeof(GameObject)), Is.Empty);
         }
 
         [Test]
@@ -51,7 +59,7 @@ namespace YLFramework.Tests.Extensions.Equipment.Editor
         {
             AddPrefab("first", "gameplay/duplicate");
             AddPrefab("second", "gameplay/duplicate");
-            var error = Assert.Throws<TargetInvocationException>(() => GetAddresses("gameplay"));
+            var error = Assert.Throws<TargetInvocationException>(() => GetChoices("gameplay", typeof(GameObject)));
             Assert.That(error.InnerException, Is.InstanceOf<InvalidOperationException>());
         }
 
@@ -67,12 +75,12 @@ namespace YLFramework.Tests.Extensions.Equipment.Editor
             _settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(path), _settings.DefaultGroup).address = address;
         }
 
-        private string[] GetAddresses(string project)
+        private string[] GetChoices(string project, Type type)
         {
-            var authoring = Type.GetType("YLFramework.Editor.Equipment.EquipmentAuthoring, YLFramework.Gameplay.Editor", true);
-            var method = authoring.GetMethod("GetAddresses", BindingFlags.Static | BindingFlags.NonPublic);
+            var authoring = Type.GetType("YLFramework.Editor.Resource.ResourceAddressablesAuthoring, YLFramework.Editor", true);
+            var method = authoring.GetMethod("GetAddressChoices", BindingFlags.Static | BindingFlags.NonPublic);
             Assert.That(method, Is.Not.Null);
-            return (string[])method.Invoke(null, new object[] { _settings, project, typeof(GameObject) });
+            return (string[])method.Invoke(null, new object[] { project, type, _settings });
         }
     }
 }

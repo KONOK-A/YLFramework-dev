@@ -124,7 +124,8 @@ namespace YLFramework.Integrations.Excel.Editor
             _pathField = new TextField { name = "workbook-path" };
             YLEditorForm.AddField(_workbookRow, _pathField, workbookPath, SetWorkbook);
             AddButton(_workbookRow, "workbook-browse", "浏览…", Browse).tooltip = "选择现有 .xlsx 工作簿";
-            _menu = AddButton(_workbookRow, "workbook-menu", "•••", ShowPathMenu);
+            _menu = AddButton(_workbookRow, "workbook-menu", "", ShowPathMenu);
+            _menu.Add(new YLEditorIcon("ellipsis", 16));
             _menu.tooltip = "工作簿路径操作";
             YLEditorMenu.BindTrigger(_menu);
             var actions = AddRegion(_form.Preview, "excel-row", "workbook-input");

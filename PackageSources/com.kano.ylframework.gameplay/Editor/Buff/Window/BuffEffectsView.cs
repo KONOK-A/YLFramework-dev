@@ -13,10 +13,7 @@ namespace YLFramework.Editor.Buff
         internal static Action Add(VisualElement parent, BuffsConfig table, BuffConfigData data,
             Func<bool> isCurrent, Action<int> changed)
         {
-            var section = new Foldout { name = "buff-effects", value = true };
-            section.AddToClassList("yl-form-section");
-            section.AddToClassList("yl-card");
-            parent.Add(section);
+            var section = GameplayWindowView.AddReferenceSection(parent, "buff-effects", expanded: true, out var actions);
             EffectData[] displayed = null;
             Refresh();
             return () =>
@@ -33,19 +30,13 @@ namespace YLFramework.Editor.Buff
 
             void Refresh(int reveal = -1)
             {
-                bool restoreFocus = GameplayWindowView.ClearReferences(section);
+                bool restoreFocus = GameplayWindowView.ClearReferences(section, actions);
                 // 已弹出的选择器保留发起时的快照，外部项目变更只与最近一次绑定的列表比较。
                 var original = data.effects.ToArray();
                 displayed = original;
                 section.text = $"关联效果（{original.Length}）";
                 bool editable = CanEdit();
-                if (original.Length == 0)
-                {
-                    var label = new Label("尚未添加关联效果。");
-                    label.AddToClassList("yl-muted");
-                    section.Add(label);
-                }
-                else
+                if (original.Length > 0)
                 {
                     var list = new ListView
                     {
@@ -58,16 +49,14 @@ namespace YLFramework.Editor.Buff
                     GameplayWindowView.AddReferenceList(section, list, original, editable, Edit);
                 }
 
-                var actions = new VisualElement();
-                actions.AddToClassList("yl-form-row");
-                var add = new Button { name = "buff-effect-add", text = "添加效果 ▾" };
+                var add = new Button { name = "buff-effect-add", text = "添加效果" };
+                YLEditorIcon.Dropdown(add);
                 add.AddToClassList("yl-secondary");
                 YLEditorMenu.BindTrigger(add);
                 add.clicked += () => Choose(add, -1);
                 add.SetEnabled(editable);
                 actions.Add(add);
                 actions.Add(new Button(() => EffectConfigsWindow.OpenEffect(null)) { text = "打开效果配置" });
-                section.Add(actions);
                 GameplayWindowView.RevealReference(section, add, reveal, restoreFocus);
 
                 bool CanEdit() => ReferenceEquals(displayed, original) && isCurrent() && DomainRootInspectorGUI.CanEdit(table) &&
@@ -90,6 +79,7 @@ namespace YLFramework.Editor.Buff
                         if (CustomBuffConfigDataEffectsGui.ApplyEffect(data, index, original, effect, table))
                         {
                             changed(version);
+                            section.value = true;
                             Refresh(index < 0 ? original.Length : index);
                         }
                     }, index < 0 ? null : original[index]));
@@ -143,6 +133,7 @@ namespace YLFramework.Editor.Buff
             {
                 AddToClassList("yl-form-row");
                 _choice.displayTooltipWhenElided = false;
+                YLEditorIcon.Dropdown(_choice);
                 YLEditorMenu.BindTrigger(_choice);
                 _choice.clicked += () => _choose?.Invoke(_choice);
                 _open.clicked += () =>
@@ -165,7 +156,7 @@ namespace YLFramework.Editor.Buff
                 _unlink = unlink;
                 string title = effect ? $"{effect.effectName} · ID {effect.id}" : "未设置或引用失效";
                 _choice.EnableInClassList("yl-warning", !effect);
-                _choice.text = title + "  ▾";
+                _choice.text = title;
                 _choice.tooltip = effect ? $"更换关联效果 · {title}\n{effect.description}" : "可重新选择效果或移除此引用。";
                 _open.tooltip = effect ? $"在效果配置中编辑 · {title}" : "请先选择有效的效果。";
                 _choice.SetEnabled(editable);

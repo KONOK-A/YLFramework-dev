@@ -109,22 +109,24 @@ namespace YLFramework.Editor.Resource
             scroll.AddToClassList("yl-tab-scroll");
             scroll.Add(strip);
             parent.Add(scroll);
-            var previous = AddScrollButton("workbench-tabs-previous", "‹", "向左滚动页签", -TabScrollStep);
-            var next = AddScrollButton("workbench-tabs-next", "›", "向右滚动页签", TabScrollStep);
+            var previous = AddScrollButton("workbench-tabs-previous", "向左滚动页签", -TabScrollStep);
+            var next = AddScrollButton("workbench-tabs-next", "向右滚动页签", TabScrollStep);
             parent.RegisterCallback<GeometryChangedEvent>(UpdateOverflow);
             strip.RegisterCallback<GeometryChangedEvent>(UpdateOverflow);
             scroll.contentViewport.RegisterCallback<GeometryChangedEvent>(_ => RevealCurrentTab());
 
-            Button AddScrollButton(string name, string label, string tooltip, float delta)
+            Button AddScrollButton(string name, string tooltip, float delta)
             {
                 var button = new Button(() => scroll.scrollOffset += new Vector2(delta, 0f))
                 {
                     name = name,
-                    text = label,
                     tooltip = tooltip,
                     focusable = false
                 };
                 button.AddToClassList("yl-tab-scroll-button");
+                var icon = new YLEditorIcon("chevron-right", 12);
+                icon.EnableInClassList("yl-tab-scroll-back", delta < 0);
+                button.Add(icon);
                 button.style.display = DisplayStyle.None;
                 parent.Add(button);
                 return button;

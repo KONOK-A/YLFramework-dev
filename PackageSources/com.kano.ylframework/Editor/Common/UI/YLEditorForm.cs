@@ -10,6 +10,10 @@ namespace YLFramework.Editor.Common
     /// <summary>创建向导共用的滚动表单、输出预览和固定操作区。校验与提交由各窗口负责。</summary>
     internal sealed class YLEditorForm
     {
+        // 与 yl-form-details 及 yl-form-compact 的首列一致。
+        private const float LabelWidth = 122;
+        private const float CompactLabelWidth = 96;
+
         internal readonly ScrollView Scroll = new() { name = "form-scroll" };
         internal readonly VisualElement Fields = new();
         internal readonly VisualElement Preview = new() { name = "form-preview" };
@@ -83,6 +87,96 @@ namespace YLFramework.Editor.Common
             parent.Add(field);
         }
 
+        // 两行地址控件由调用者按各自的绑定和提交规则填充。这里只显示借用的预览，不持有解析器。
+        internal sealed class IconField : Foldout
+        {
+            internal readonly VisualElement Inputs = new();
+            private readonly Button _locate;
+            private readonly Image _image = new() { pickingMode = PickingMode.Ignore };
+            private readonly Label _issue;
+            private string _project;
+            private string _path;
+
+            internal IconField(string previewName)
+            {
+                text = "图标";
+                value = false;
+                AddToClassList("yl-icon-field");
+                this.Q<Label>().enableRichText = false;
+                var row = new VisualElement();
+                row.AddToClassList("yl-icon-row");
+                row.RegisterCallback<GeometryChangedEvent>(evt =>
+                    row.EnableInClassList("yl-icon-narrow", evt.newRect.width > 0 && evt.newRect.width < 300));
+                Add(row);
+                Inputs.AddToClassList("yl-icon-inputs");
+                row.Add(Inputs);
+                _locate = new Button(Locate) { name = previewName };
+                _locate.AddToClassList("yl-icon-preview");
+                _locate.Add(_image);
+                row.Add(_locate);
+                _issue = AddIssue(this, previewName + "-issue", warning: true);
+            }
+
+            // 暂时移出面板不代表换了条目，只有持有字段的窗口结束绑定时才清空。
+            internal void Release() => Bind(null, null, default);
+
+            internal void Bind(string project, string path, EditorAssetTool.IconPreview preview)
+            {
+                _project = project;
+                _path = path;
+                bool empty = string.IsNullOrEmpty(project) && string.IsNullOrEmpty(path);
+                bool incomplete = !empty && (string.IsNullOrEmpty(project) || string.IsNullOrEmpty(path));
+                string address = empty ? "未配置" : $"{project}/{path}";
+                string summary;
+                if (empty || incomplete)
+                {
+                    summary = empty ? "未配置" : "地址不完整";
+                }
+                else
+                {
+                    // 资源地址不是文件系统路径。保留最后一级目录，便于区分同名项。
+                    int slash = path.LastIndexOf('/');
+                    int parent = slash > 0 ? path.LastIndexOf('/', slash - 1) : -1;
+                    summary = parent >= 0 ? "…/" + path.Substring(parent + 1) : address;
+                    if (preview.Error != null)
+                    {
+                        summary = "预览失败 · " + summary;
+                    }
+                }
+                text = "图标    " + summary;
+                tooltip = preview.Error == null ? address : address + "\n" + preview.Error;
+                EnableInClassList("yl-icon-warning", incomplete || preview.Error != null);
+                SetIssue(_issue, preview.Error);
+                YLEditorIcon.BindPreview(_image, preview);
+                bool canLocate = CanLocate(preview.Asset);
+                _locate.userData = canLocate ? preview.Asset : null;
+                _locate.SetEnabled(canLocate);
+                _locate.tooltip = canLocate ? $"在 Project 中定位 {address}" : preview.Hint;
+                if (canLocate && !preview.Image)
+                {
+                    _locate.tooltip += "\n" + preview.Hint;
+                }
+            }
+
+            private static bool CanLocate(UnityEngine.Object asset) =>
+                asset && AssetDatabase.Contains(asset) && AssetDatabase.IsMainAsset(asset);
+
+            private void Locate()
+            {
+                if (!_locate.enabledInHierarchy)
+                {
+                    return;
+                }
+                var asset = _locate.userData as UnityEngine.Object;
+                if (!CanLocate(asset))
+                {
+                    Bind(_project, _path, new EditorAssetTool.IconPreview(null, null, "资产已移除"));
+                    return;
+                }
+                EditorGUIUtility.PingObject(asset);
+            }
+        }
+
         // 普通字段继续使用 PropertyField。自绘器只在这次绑定内有效，写回和刷新仍由窗口负责。
         internal static IMGUIContainer CreateCustomDrawer(SerializedProperty property, Func<bool> isCurrent,
             Action<bool> apply, Func<bool> canEdit = null)
@@ -95,7 +189,8 @@ namespace YLFramework.Editor.Common
 
             // 由窗口持有并释放稳定的属性游标，绘制器可以在同一次绑定中复用列表等控件。
             var source = property.serializedObject;
-            var container = new IMGUIContainer(Draw);
+            var container = new IMGUIContainer();
+            container.onGUIHandler = Draw;
             container.AddToClassList("yl-form-item");
             return container;
 
@@ -108,7 +203,21 @@ namespace YLFramework.Editor.Common
                 source.UpdateIfRequiredOrScript();
                 using var disabled = new EditorGUI.DisabledScope(canEdit != null && !canEdit());
                 using var change = new EditorGUI.ChangeCheckScope();
-                drawer.OnPropertyGui(property);
+                var content = container.GetFirstAncestorOfType<ScrollView>()?.contentContainer;
+                float previousWidth = EditorGUIUtility.labelWidth;
+                try
+                {
+                    if (content != null && content.ClassListContains("yl-form-details"))
+                    {
+                        EditorGUIUtility.labelWidth = content.ClassListContains("yl-form-compact")
+                            ? CompactLabelWidth : LabelWidth;
+                    }
+                    drawer.OnPropertyGui(property);
+                }
+                finally
+                {
+                    EditorGUIUtility.labelWidth = previousWidth;
+                }
                 if (change.changed && isCurrent() && (canEdit == null || canEdit()))
                 {
                     apply(drawer.ReloadTreeViewOnValueChange);
@@ -206,8 +315,8 @@ namespace YLFramework.Editor.Common
 
             YLEditorInteraction.ShowClippedText(label, label);
             // 与主题的两档标签列减去右侧内边距后相同。
-            const float NormalCaption = 122 - 8;
-            const float CompactCaption = 96 - 8;
+            const float NormalCaption = LabelWidth - 8;
+            const float CompactCaption = CompactLabelWidth - 8;
             float width = label.MeasureTextSize(label.text, float.NaN, VisualElement.MeasureMode.Undefined,
                 float.NaN, VisualElement.MeasureMode.Undefined).x;
             if (width > NormalCaption)

@@ -249,6 +249,44 @@ namespace YLFramework.Tests.Extensions.Shared
         }
 
         [UnityTest]
+        public IEnumerator SharedIconsKeepTheirTexturesAndLeaveInputToTheControls()
+        {
+            yield return Open();
+            var right = _window.Split.Right;
+            var heading = new Label("设置");
+            right.Add(heading);
+            YLEditorFeedback.AddSectionHelp(right, heading, "section-help", "说明");
+            var help = right.Q<Button>("section-help");
+            var search = YLEditorSearch.Add(right, "search", "搜索");
+            var clear = search.Q<Button>(className: "unity-search-field-base__cancel-button");
+            var mark = YLEditorPicker.CreateCurrentMark("current");
+            right.Add(mark);
+            var icon = help.Q<YLEditorIcon>();
+            yield return WaitFor(() => icon.worldBound.width > 0 && mark.worldBound.width > 0);
+            var helpTexture = icon.resolvedStyle.backgroundImage.texture;
+            Assert.That(helpTexture.name, Is.EqualTo("circle-question-mark"));
+            Assert.That(helpTexture.filterMode, Is.EqualTo(FilterMode.Bilinear));
+            Assert.That(helpTexture.mipmapCount, Is.EqualTo(1));
+            Assert.That(icon.pickingMode, Is.EqualTo(PickingMode.Ignore));
+            Assert.That(help.panel.Pick(icon.worldBound.center), Is.SameAs(help));
+            Assert.That(icon.worldBound.center.x, Is.EqualTo(help.worldBound.center.x).Within(1));
+            Assert.That(icon.worldBound.center.y, Is.EqualTo(help.worldBound.center.y).Within(1));
+            Assert.That(mark.resolvedStyle.visibility, Is.EqualTo(Visibility.Hidden));
+            var slot = mark.worldBound.width;
+            YLEditorPicker.SetCurrentMark(mark, true);
+            search.value = "hero";
+            yield return WaitFor(() => clear.resolvedStyle.backgroundImage.texture &&
+                mark.resolvedStyle.visibility == Visibility.Visible);
+            Assert.That(clear.resolvedStyle.backgroundImage.texture.name, Is.EqualTo("x"));
+            Assert.That(mark.worldBound.width, Is.EqualTo(slot));
+            Assert.That(mark.resolvedStyle.backgroundImage.texture.name, Is.EqualTo("check"));
+            search.value = "";
+            yield return WaitFor(() => !clear.resolvedStyle.backgroundImage.texture);
+            var magnifier = search.Q(className: "unity-search-field-base__search-button");
+            Assert.That(magnifier.resolvedStyle.backgroundImage.texture.name, Is.EqualTo("search"));
+        }
+
+        [UnityTest]
         public IEnumerator DisclosureArrowHighlightsAndRestoresInBothPositions()
         {
             yield return Open();

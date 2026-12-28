@@ -268,6 +268,10 @@ namespace YLFramework.Editor.Buff
 
         private static void DrawCategoryHeader(Rect rect)
         {
+            // 原生列表给行内容两侧各留 1 pt 边框，拖柄占用的宽度已包含左内边距。
+            const float RowBorder = 1f;
+            rect.xMin += RowBorder + ReorderableList.Defaults.dragHandleWidth - ReorderableList.Defaults.padding;
+            rect.xMax -= RowBorder;
             SplitColumns(rect, out var id, out var name);
             GUI.Label(id, new GUIContent("分类 ID", "分类编号由编辑器分配。0 表示未分类。"));
             GUI.Label(name, new GUIContent("名称", "效果窗口按分类 ID 查找名称。移除登记后，已有资产保留原编号。"));

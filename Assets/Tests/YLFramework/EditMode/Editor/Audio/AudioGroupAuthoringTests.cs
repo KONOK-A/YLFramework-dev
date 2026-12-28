@@ -334,6 +334,84 @@ namespace YLFramework.Tests.Audio
         }
 
         [Test]
+        public void ResourceChoiceUpdatesOneFieldAfterDrawingAndSupportsUndo()
+        {
+            var library = Library("Resource");
+            library.groups.Add(new AudioClipGroup
+            {
+                name = "click",
+                entries = { new AudioClipEntry { source = AudioClipSource.Resource, projectId = "game", key = "Audio/Click" } }
+            });
+            var editor = (AudioClipLibraryEditor)Own(UnityEditor.Editor.CreateEditor(library));
+            Undo.IncrementCurrentGroup();
+            int undo = Undo.GetCurrentGroup();
+            var select = CaptureResourceChoice(editor, selectProject: false);
+            select("Audio/Confirm");
+            FlushUndo(undo);
+            Assert.AreEqual("Audio/Confirm", library.groups[0].entries[0].key);
+            Assert.AreEqual("game", library.groups[0].entries[0].projectId);
+            Undo.PerformUndo();
+            Assert.AreEqual("Audio/Click", library.groups[0].entries[0].key);
+
+            CaptureResourceChoice(editor, selectProject: true)("ui");
+            Assert.AreEqual("ui", library.groups[0].entries[0].projectId);
+            Assert.AreEqual("Audio/Click", library.groups[0].entries[0].key);
+        }
+
+        [Test]
+        public void ResourceChoiceRejectsStaleEntriesAndMultiObjectSelection()
+        {
+            var library = Library("Resource");
+            var first = new AudioClipEntry { source = AudioClipSource.Resource, projectId = "game", key = "Audio/Click" };
+            var second = new AudioClipEntry { source = first.source, projectId = first.projectId, key = first.key };
+            library.groups.Add(new AudioClipGroup { name = "click", entries = { first, second } });
+            var editor = (AudioClipLibraryEditor)Own(UnityEditor.Editor.CreateEditor(library));
+            var select = CaptureResourceChoice(editor, selectProject: false);
+            library.groups[0].entries.Reverse();
+            select("WrongSlot");
+            Assert.AreEqual("Audio/Click", library.groups[0].entries[0].key);
+            Assert.AreEqual("Audio/Click", library.groups[0].entries[1].key);
+
+            select = CaptureResourceChoice(editor, selectProject: false);
+            second.source = AudioClipSource.ExternalProvider;
+            select("WrongProvider");
+            Assert.AreEqual("Audio/Click", library.groups[0].entries[0].key);
+            second.source = AudioClipSource.Resource;
+
+            select = CaptureResourceChoice(editor, selectProject: false);
+            second.projectId = "ui";
+            select("WrongProject");
+            Assert.AreEqual("Audio/Click", library.groups[0].entries[0].key);
+
+            select = CaptureResourceChoice(editor, selectProject: false);
+            second.key = "Audio/HandEdited";
+            select("Stale");
+            Assert.AreEqual("Audio/HandEdited", library.groups[0].entries[0].key);
+
+            select = CaptureResourceChoice(editor, selectProject: true);
+            library.hideFlags |= HideFlags.NotEditable;
+            select("ReadOnly");
+            library.hideFlags &= ~HideFlags.NotEditable;
+            Assert.AreEqual("ui", library.groups[0].entries[0].projectId);
+
+            var other = Library("Other");
+            other.groups.Add(new AudioClipGroup { name = "other", entries = { new AudioClipEntry() } });
+            var multi = (AudioClipLibraryEditor)Own(UnityEditor.Editor.CreateEditor(new Object[] { library, other }));
+            CaptureResourceChoice(multi, selectProject: true)("Unexpected");
+            Assert.AreEqual("ui", library.groups[0].entries[0].projectId);
+            Assert.IsTrue(string.IsNullOrEmpty(other.groups[0].entries[0].projectId));
+        }
+
+        private static Action<string> CaptureResourceChoice(AudioClipLibraryEditor editor, bool selectProject)
+        {
+            using var serialized = new SerializedObject(editor.targets);
+            using var entry = serialized.FindProperty("groups.Array.data[0].entries.Array.data[0]");
+            using var project = entry.FindPropertyRelative("projectId");
+            using var key = entry.FindPropertyRelative("key");
+            return selectProject ? editor.CaptureAddress(project, null, 0, 0) : editor.CaptureAddress(key, project, 0, 0);
+        }
+
+        [Test]
         public void MultiObjectLibraryAuthoringPreservesUnequalListsAndSupportsUndo()
         {
             var first = Library("First");
@@ -667,7 +745,16 @@ namespace YLFramework.Tests.Audio
             var valid = Library("ValidGui");
             var invalid = Library("InvalidGui");
             var clip = Own(AudioClip.Create("GuiClip", 100, 1, 1000, false));
-            valid.groups.Add(new AudioClipGroup { name = "click", entries = new List<AudioClipEntry> { new AudioClipEntry { clip = clip } } });
+            valid.groups.Add(new AudioClipGroup
+            {
+                name = "click",
+                entries =
+                {
+                    new AudioClipEntry { clip = clip },
+                    new AudioClipEntry { source = AudioClipSource.Resource, projectId = "game", key = "Audio/Click" },
+                    new AudioClipEntry { source = AudioClipSource.ExternalProvider, key = "external/click" }
+                }
+            });
             invalid.groups.Add(new AudioClipGroup
             {
                 name = "click",

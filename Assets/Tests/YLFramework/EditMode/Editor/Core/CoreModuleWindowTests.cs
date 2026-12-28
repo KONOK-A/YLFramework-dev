@@ -91,6 +91,13 @@ namespace YLFramework.Core.Editor.Tests
         [Test]
         public void RemountAndProjectChangesKeepDraftAndUpdatePreviewWithoutWriting()
         {
+            var fields = Root.Query(className: "yl-form-field").ToList();
+            Assert.That(fields.ConvertAll(field => field.name), Is.EqualTo(new[]
+            {
+                "module-directory", "module-namespace", "module-name", "module-assembly",
+                "module-base", "module-project", "module-scene"
+            }));
+            Assert.That(Root.Q<TextField>("module-project").label, Does.Contain("资源"));
             Root.Q<TextField>("module-namespace").value = "Test.Inventory";
             Root.Q<TextField>("module-name").value = "Shop";
             Root.Q<Toggle>("module-assembly").value = true;
@@ -115,6 +122,8 @@ namespace YLFramework.Core.Editor.Tests
             Assert.That(Root.Q<Label>("module-warning").text, Does.Contain("Provider"));
             Assert.That(Root.Q<Button>("module-generate").enabledSelf, Is.True);
 
+            Root.Q<Toggle>("module-base").value = false;
+            Assert.That(Root.Q<TextField>("module-scene").value, Is.EqualTo("Scenes/Shop"));
             Root.Q<TextField>("module-project").value = " ";
             Assert.That(Root.Q<Button>("module-generate").enabledSelf, Is.False);
             Root.Q<TextField>("module-project").value = "";

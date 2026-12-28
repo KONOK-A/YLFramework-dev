@@ -326,14 +326,15 @@ namespace YLFramework.Tests.Extensions.Behavior
                 var search = root.Q<ToolbarSearchField>("fsm-param-picker-search");
                 var row = list.makeItem();
                 list.bindItem(row, 0);
-                var mark = row.Q<Label>("fsm-candidate-current");
-                Assert.That(mark.text, Is.EqualTo("✓"));
+                var mark = row.Q<YLEditorIcon>("fsm-candidate-current");
+                Assert.That(mark.ClassListContains("yl-icon-check"), Is.True);
+                Assert.That(mark.style.visibility.value, Is.EqualTo(Visibility.Visible));
 
                 _controller.parameters.Add(new FsmParameterData { name = "速度", parameterType = ParameterType.Int });
                 search.value = "Float";
                 Assert.That(list.itemsSource.Count, Is.EqualTo(1));
                 list.bindItem(row, 0);
-                Assert.That(mark.text, Is.Empty);
+                Assert.That(mark.style.visibility.value, Is.EqualTo(Visibility.Hidden));
                 Assert.That(condition.parameterName, Is.EqualTo("速度"));
             }
             finally
@@ -406,9 +407,15 @@ namespace YLFramework.Tests.Extensions.Behavior
             var first = list.GetRootElementForIndex(0);
             var bound = list.GetRootElementForIndex(2);
             Assert.That(first.Q<Label>("fsm-candidate-name").text, Is.EqualTo("追击速度"));
-            Assert.That(first.Q<Label>("fsm-candidate-current").text, Is.Empty);
+            var candidateMark = first.Q<YLEditorIcon>("fsm-candidate-current");
+            var boundMark = bound.Q<YLEditorIcon>("fsm-candidate-current");
+            Assert.That(candidateMark.resolvedStyle.visibility, Is.EqualTo(Visibility.Hidden));
             Assert.That(bound.Q<Label>("fsm-candidate-name").text, Is.EqualTo("巡逻速度"));
-            Assert.That(bound.Q<Label>("fsm-candidate-current").text, Is.EqualTo("✓"));
+            Assert.That(boundMark.resolvedStyle.visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(boundMark.resolvedStyle.backgroundImage.texture, Is.Not.Null);
+            Assert.That(boundMark.pickingMode, Is.EqualTo(PickingMode.Ignore));
+            Assert.That(boundMark.worldBound.width, Is.GreaterThan(0));
+            Assert.That(candidateMark.worldBound.width, Is.EqualTo(boundMark.worldBound.width).Within(1));
             Assert.That(condition.parameterName, Is.EqualTo("巡逻速度"));
             _controller.parameters[0] = new FsmParameterData { name = "替代速度" };
             search.Focus();
@@ -548,7 +555,8 @@ namespace YLFramework.Tests.Extensions.Behavior
                 var candidate = list.GetRootElementForIndex(0);
                 Assert.That(candidate.Q<Label>("fsm-candidate-name").text, Is.EqualTo(trigger.name));
                 Assert.That(candidate.Q<Label>("fsm-candidate-type").text, Is.EqualTo("Trigger"));
-                Assert.That(candidate.Q<Label>("fsm-candidate-current").text, Is.Empty);
+                var mark = candidate.Q<YLEditorIcon>("fsm-candidate-current");
+                Assert.That(mark.style.visibility.value, Is.EqualTo(Visibility.Hidden));
             }
 
             // 同名参数的类型发生变化时，按 Enter 只刷新，须再次核对后才可写入。
@@ -687,6 +695,15 @@ namespace YLFramework.Tests.Extensions.Behavior
                 bool NameHasFocus() => name.worldBound.width > 0 &&
                     root.focusController.focusedElement is VisualElement focused && (name == focused || name.Contains(focused));
                 yield return WaitFor(NameHasFocus);
+                var back = root.Q<Button>("fsm-state-back");
+                Assert.That(back.contentRect.width, Is.GreaterThanOrEqualTo(24));
+                Assert.That(back.worldBound.height, Is.GreaterThanOrEqualTo(25));
+                Assert.That(back.worldBound.center.y, Is.EqualTo(back.parent.worldBound.center.y).Within(1f));
+                var arrow = back.Q<YLEditorIcon>();
+                Assert.That(arrow.ClassListContains("yl-icon-arrow-left"), Is.True);
+                Assert.That(back.worldBound.Contains(arrow.worldBound.min), Is.True);
+                Assert.That(back.worldBound.Contains(arrow.worldBound.max), Is.True);
+                Assert.That(root.panel.Pick(arrow.worldBound.center), Is.SameAs(back));
                 Assert.That(form.ClassListContains("yl-input-pointer"), Is.True);
                 Assert.That(form.ClassListContains("yl-focus-keyboard"), Is.False);
                 Assert.That(form.ClassListContains("yl-reduced-motion"), Is.True);

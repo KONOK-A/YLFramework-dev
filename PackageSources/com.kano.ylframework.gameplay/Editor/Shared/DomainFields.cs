@@ -24,6 +24,7 @@ namespace YLFramework.Editor.Domain
         private readonly Object _target;
         private readonly ScriptableObject _owner;
         private ObjectField _parent;
+        private YLEditorForm.IconField _icon;
         private readonly SerializedObject _serialized;
         private readonly Action<string, bool> _changed;
         private readonly Dictionary<string, SerializedProperty> _fields = new();
@@ -93,11 +94,21 @@ namespace YLFramework.Editor.Domain
             return section;
         }
 
-        private void AddProperty(VisualElement parent, SerializedProperty property)
+        internal void AddCollection(VisualElement parent, string fieldName, string title) =>
+            AddSpecial(parent, fieldName, (group, property) => AddProperty(group, property, title));
+
+        private void AddProperty(VisualElement parent, SerializedProperty property) => AddProperty(parent, property, null);
+
+        private void AddProperty(VisualElement parent, SerializedProperty property, string label)
         {
             string path = property.propertyPath;
             var value = property.contentHash;
-            var input = new EntryPropertyField(this) { name = "domain-" + path };
+            var input = new EntryPropertyField(this) { name = "domain-" + path, label = label };
+            if (label != null)
+            {
+                input.AddToClassList("yl-form-section");
+                input.AddToClassList("yl-card");
+            }
             YLEditorForm.StyleProperty(input, property);
             parent.Add(input);
             input.BindProperty(property);
@@ -422,6 +433,8 @@ namespace YLFramework.Editor.Domain
                 return;
             }
             _disposed = true;
+            _icon?.Release();
+            _icon = null;
             foreach (var binding in _bindings)
             {
                 binding.Unbind();

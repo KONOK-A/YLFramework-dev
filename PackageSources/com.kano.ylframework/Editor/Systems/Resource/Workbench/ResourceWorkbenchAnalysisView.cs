@@ -39,7 +39,8 @@ namespace YLFramework.Editor.Resource
             _modalChanged = modalChanged;
             Root = Styled(new VisualElement { name = "workbench-analysis" }, "yl-analysis");
             var heading = Styled(new VisualElement(), "yl-analysis-heading");
-            _returnButton = Button("‹ 返回构建与交付", "yl-secondary", back);
+            _returnButton = Button("返回构建与交付", "yl-secondary", back);
+            YLEditorIcon.Leading(_returnButton, "arrow-left");
             _returnButton.name = "workbench-analysis-back";
             heading.Add(_returnButton);
             heading.Add(Styled(LiteralLabel("构建分析"), "yl-card-title"));
@@ -160,7 +161,7 @@ namespace YLFramework.Editor.Resource
         private void Reset()
         {
             HasExtracted = false;
-            _returnButton.text = "‹ 返回构建与交付";
+            _returnButton.text = "返回构建与交付";
             EndExtraction();
             _pendingRead?.Pause();
             _pendingRead = null;

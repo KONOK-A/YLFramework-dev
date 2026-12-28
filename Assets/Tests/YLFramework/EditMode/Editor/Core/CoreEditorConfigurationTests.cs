@@ -48,17 +48,21 @@ namespace YLFramework.Core.Editor.Tests
                 .GetMethod("GetCurrentProvider", BindingFlags.NonPublic | BindingFlags.Instance);
             string previousPath = existing ? ((SettingsProvider)getProvider.Invoke(existing, null))?.settingsPath : null;
             const string SelectionKey = "SettingsWindow_Project Settings_current_provider";
+#if UNITY_6000_0_OR_NEWER
+            const string SplitterKey = "SettingsWindow_m_SplitterPos";
+#else
             const string SplitterKey = "SettingsWindow_m_Splitter";
-            bool hadSelection = EditorPrefs.HasKey(SelectionKey);
-            bool hadSplitter = EditorPrefs.HasKey(SplitterKey);
-            string selection = EditorPrefs.GetString(SelectionKey);
-            float splitter = EditorPrefs.GetFloat(SplitterKey);
+#endif
+            string ReadSelection() => EditorPrefs.HasKey(SelectionKey) ? EditorPrefs.GetString(SelectionKey) : null;
+            float? ReadSplitter() => EditorPrefs.HasKey(SplitterKey) ? EditorPrefs.GetFloat(SplitterKey) : null;
+
+            string selection = ReadSelection();
+            float? splitter = ReadSplitter();
             var settings = ScriptableObject.CreateInstance<FirstSettings>();
-            EditorWindow opened = null;
             try
             {
                 OpenAndDrainOwnedSettingsFocus(() => ProjectSettingTools.OpenProjectSettings("Project/Tags and Layers"));
-                opened = Resources.FindObjectsOfTypeAll<EditorWindow>()
+                var opened = Resources.FindObjectsOfTypeAll<EditorWindow>()
                     .Single(window => window.GetType().FullName == "UnityEditor.ProjectSettingsWindow");
                 Assert.That(((SettingsProvider)getProvider.Invoke(opened, null)).settingsPath, Is.EqualTo("Project/Tags and Layers"));
                 OpenAndDrainOwnedSettingsFocus(() => settings.OpenProjectSettings("Project/Physics"));
@@ -71,43 +75,81 @@ namespace YLFramework.Core.Editor.Tests
             finally
             {
                 UnityEngine.Object.DestroyImmediate(settings);
-                if (!existing && opened)
+                // 打开可能中途失败。还原前确认仍是本次访问的页面，分栏在关窗时才写入。
+                var window = Resources.FindObjectsOfTypeAll<EditorWindow>()
+                    .SingleOrDefault(candidate => candidate.GetType().FullName == "UnityEditor.ProjectSettingsWindow");
+                string page = window ? ((SettingsProvider)getProvider.Invoke(window, null))?.settingsPath : null;
+                bool ownPage = (page == "Project/Tags and Layers" || page == "Project/Physics") && ReadSelection() == page;
+                float? closing = null;
+                try
                 {
-                    opened.Close();
+                    if (!existing && window)
+                    {
+                        if (ownPage && ReadSplitter() == splitter)
+                        {
+                            closing = ClosingSplitter(window);
+                        }
+                        window.Close();
+                    }
+                    else if (existing && ownPage && previousPath != null)
+                    {
+                        OpenAndDrainOwnedSettingsFocus(() => SettingsService.OpenProjectSettings(previousPath));
+                        page = previousPath;
+                    }
                 }
-                else if (existing && previousPath != null)
+                finally
                 {
-                    OpenAndDrainOwnedSettingsFocus(() => SettingsService.OpenProjectSettings(previousPath));
-                }
-
-                if (hadSelection)
-                {
-                    EditorPrefs.SetString(SelectionKey, selection);
-                }
-                else
-                {
-                    EditorPrefs.DeleteKey(SelectionKey);
-                }
-
-                if (hadSplitter)
-                {
-                    EditorPrefs.SetFloat(SplitterKey, splitter);
-                }
-                else
-                {
-                    EditorPrefs.DeleteKey(SplitterKey);
-                }
-
-                if (previousFocus)
-                {
-                    previousFocus.Focus();
+                    if (ownPage && selection != page && ReadSelection() == page)
+                    {
+                        if (selection == null)
+                        {
+                            EditorPrefs.DeleteKey(SelectionKey);
+                        }
+                        else
+                        {
+                            EditorPrefs.SetString(SelectionKey, selection);
+                        }
+                    }
+                    if (closing.HasValue && closing != splitter && ReadSplitter() == closing)
+                    {
+                        if (splitter.HasValue)
+                        {
+                            EditorPrefs.SetFloat(SplitterKey, splitter.Value);
+                        }
+                        else
+                        {
+                            EditorPrefs.DeleteKey(SplitterKey);
+                        }
+                    }
+                    if (previousFocus)
+                    {
+                        previousFocus.Focus();
+                    }
                 }
             }
             yield return null;
+            Assert.That(ReadSelection() == selection, Is.True, "设置页选择未恢复，未覆盖来源不明的变更。");
+            Assert.That(ReadSplitter() == splitter, Is.True, "设置页分栏未恢复，未覆盖来源不明的变更。");
             if (previousFocus)
             {
                 Assert.That(EditorWindow.focusedWindow, Is.SameAs(previousFocus));
             }
+        }
+
+        private static float? ClosingSplitter(EditorWindow window)
+        {
+            const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            var type = typeof(EditorWindow).Assembly.GetType("UnityEditor.SettingsWindow");
+            var splitter = type.GetField("m_Splitter", Instance).GetValue(window) as UnityEngine.UIElements.VisualElement;
+            if (splitter == null || splitter.childCount == 0)
+            {
+                return null;
+            }
+#if UNITY_6000_0_OR_NEWER
+            return (float)splitter.GetType().GetProperty("fixedPaneDimension", Instance).GetValue(splitter);
+#else
+            return splitter[0].resolvedStyle.flexGrow;
+#endif
         }
 
         private static void OpenAndDrainOwnedSettingsFocus(Action open)

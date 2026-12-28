@@ -384,7 +384,7 @@ namespace YLFramework.Editor.Mission
                 fields.AddSpecial(conditions, nameof(data.conditions), (parent, property) =>
                     MissionConditionsView.Add(parent, _window, data, property, () => IsCurrent(data),
                         version => ReferenceChanged(data, version)));
-                fields.AddSection(details, "任务奖励", nameof(data.rewards));
+                fields.AddCollection(details, nameof(data.rewards), "任务奖励");
                 return fields.AddSection(details, "脚本绑定", nameof(data.missionTypeClassFullName), "m_Script");
             }
 

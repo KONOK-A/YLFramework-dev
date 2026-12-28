@@ -10,6 +10,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using YLFramework.DataAssets;
+using YLFramework.Editor.Common;
 using Object = UnityEngine.Object;
 using YLFramework.Editor.DataAssets;
 
@@ -507,6 +508,192 @@ namespace YLFramework.Tests.DataAssets
             Assert.That(selected, Is.SameAs(second));
         }
 
+        [Test]
+        public void IconFieldKeepsTheMainAssetSeparateFromBorrowedImages()
+        {
+            var field = new YLEditorForm.IconField("preview");
+            var locate = field.Q<Button>("preview");
+            var image = locate.Q<Image>();
+            const string Address = "Icons/Inventory/Equipment/Ranger/Bow.png";
+            field.Bind("ui", Address, new EditorAssetTool.IconPreview(_root, null));
+            Assert.That(locate.userData, Is.SameAs(_root));
+            Assert.That(locate.enabledSelf, Is.True);
+            Assert.That(image.ClassListContains("yl-icon-image-off"), Is.True);
+            Assert.That(field.text, Does.EndWith("Ranger/Bow.png"));
+            Assert.That(field.tooltip, Is.EqualTo("ui/" + Address));
+
+            var borrowed = Texture2D.whiteTexture;
+            field.Bind("ui", Address, new EditorAssetTool.IconPreview(_root, borrowed));
+            Assert.That(image.image, Is.SameAs(borrowed));
+            Assert.That(locate.userData, Is.SameAs(_root));
+            Assert.That(image.ClassListContains("yl-icon-image-off"), Is.False);
+            field.Bind("ui", null, EditorAssetTool.GetIconPreview("ui", null));
+            Assert.That(field.text, Does.Contain("地址不完整"));
+            Assert.That(field.Q<Label>("preview-issue").text, Does.Contain("请补全"));
+            Assert.That(locate.enabledSelf, Is.False);
+            Assert.That(image.image, Is.Null);
+            field.Bind("", "", default);
+            Assert.That(field.text, Does.Contain("未配置"));
+            Assert.That(locate.userData, Is.Null);
+            Assert.That(locate.enabledSelf, Is.False);
+            Assert.That(image.ClassListContains("yl-icon-triangle-alert"), Is.False);
+            Assert.That(field.Q<Label>("preview-issue").text, Is.Empty);
+
+            var removed = ScriptableObject.CreateInstance<ScriptableObjectConfigs>();
+            string path = _folder + "/Removed.asset";
+            AssetDatabase.CreateAsset(removed, path);
+            var oldPreview = new EditorAssetTool.IconPreview(removed, borrowed);
+            Assert.That(AssetDatabase.DeleteAsset(path), Is.True);
+            field.Bind("ui", Address, oldPreview);
+            Assert.That(locate.enabledSelf, Is.False);
+            Assert.That(locate.userData, Is.Null);
+            Assert.That(image.image, Is.Null);
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator DeletedIconTargetChangesTheWholePreviewToAWarningOnClick()
+        {
+            const string Address = "Icons/Equipment/Ranger/Bow.png";
+            var entry = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            entry.icon = new IconInfo { projectName = "ui", iconName = Address };
+            string path = _folder + "/Preview.asset";
+            var asset = ScriptableObject.CreateInstance<ScriptableObjectConfigs>();
+            AssetDatabase.CreateAsset(asset, path);
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            var previous = EditorAssetTool.PreviewResolver;
+            Foldout field;
+            try
+            {
+                EditorAssetTool.PreviewResolver = (_, _) => asset;
+                window.SetCurrentConfigs(_root);
+                window.ShowUtility();
+                window.position = new Rect(80, 80, 920, 600);
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ListView>("data-entries")?.itemsSource?.Count == 1);
+                root.Q<ListView>("data-entries").SetSelection(0);
+                yield return WaitFor(() => ReferenceEquals(root.Q<Button>("data-preview")?.userData, asset));
+                var locate = root.Q<Button>("data-preview");
+                field = locate.GetFirstAncestorOfType<Foldout>();
+                field.value = true;
+                yield return WaitFor(() => locate.worldBound.height > 0 && root.panel.Pick(locate.worldBound.center) == locate);
+                Assert.That(locate.enabledInHierarchy, Is.True);
+                int clicks = 0;
+                locate.clicked += () => clicks++;
+
+                // 模拟列表下一轮刷新前资产已被移除，点击时必须再次检查定位目标。
+                Assert.That(AssetDatabase.DeleteAsset(path), Is.True);
+                Assert.That(locate.enabledInHierarchy, Is.True);
+                foreach (var type in new[] { EventType.MouseDown, EventType.MouseUp })
+                {
+                    window.SendEvent(new Event
+                    {
+                        type = type,
+                        button = 0,
+                        clickCount = 1,
+                        mousePosition = locate.worldBound.center
+                    });
+                }
+                Assert.That(clicks, Is.EqualTo(1));
+                Assert.That(locate.enabledSelf, Is.False);
+                Assert.That(locate.userData, Is.Null);
+                var image = locate.Q<Image>();
+                Assert.That(image.image, Is.Null);
+                Assert.That(image.ClassListContains("yl-icon-image-off"), Is.False);
+                Assert.That(image.ClassListContains("yl-icon-triangle-alert"), Is.True);
+                Assert.That(field.ClassListContains("yl-icon-warning"), Is.True);
+                Assert.That(field.Q<Label>("data-preview-issue").text, Does.Contain("资产已移除"));
+                Assert.That(locate.tooltip, Does.Contain("资产已移除"));
+                field.value = false;
+                Assert.That(field.text, Does.Contain("预览失败").And.EndWith("Ranger/Bow.png"));
+                Assert.That(field.tooltip, Does.Contain("ui/" + Address).And.Contain("资产已移除"));
+                Assert.That(entry.icon.iconName, Is.EqualTo(Address));
+            }
+            finally
+            {
+                EditorAssetTool.PreviewResolver = previous;
+                window.SetCurrentConfigs(null);
+                window.Close();
+            }
+            Assert.That(field.ClassListContains("yl-icon-warning"), Is.False);
+            Assert.That(field.tooltip, Does.Not.Contain(Address));
+            Assert.That(field.Q<Label>("data-preview-issue").text, Is.Empty);
+            var released = field.Q<Button>("data-preview");
+            Assert.That(released.enabledSelf, Is.False);
+            Assert.That(released.userData, Is.Null);
+            Assert.That(released.Q<Image>().ClassListContains("yl-icon-triangle-alert"), Is.False);
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator MissingIconsNeverBecomePingTargetsWhenSelectionChanges()
+        {
+            var invalid = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            invalid.icon = new IconInfo { projectName = "ui", iconName = "missing" };
+            var valid = ScriptableObjectConfigsController.CreateData(typeof(ScriptableObjectData), _root);
+            valid.icon = new IconInfo { projectName = "ui", iconName = "registered" };
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            var previous = EditorAssetTool.PreviewResolver;
+            try
+            {
+                EditorAssetTool.PreviewResolver = (_, path) => path == "registered" ? _root : null;
+                window.SetCurrentConfigs(_root);
+                window.ShowUtility();
+                window.position = new Rect(80, 80, 920, 600);
+                var root = window.rootVisualElement;
+                yield return WaitFor(() => root.Q<ListView>("data-entries")?.itemsSource?.Count == 2);
+                var list = root.Q<ListView>("data-entries");
+                list.SetSelection(1);
+                yield return WaitFor(() => ReferenceEquals(root.Q<Button>("data-preview")?.userData, _root));
+                var previousPreview = root.Q<Button>("data-preview");
+                Assert.That(previousPreview.enabledSelf, Is.True);
+                var field = previousPreview.GetFirstAncestorOfType<Foldout>();
+                field.value = true;
+                yield return WaitFor(() => previousPreview.worldBound.height > 0);
+                // 展开后滚动视口还会调整位置，待面板完成下一次布局再用世界坐标点选。
+                yield return null;
+                var project = field.Q<TextField>("data-icon.projectName");
+                var path = field.Q<TextField>("data-icon.iconName");
+                Assert.That(path.worldBound.xMin, Is.EqualTo(project.worldBound.xMin).Within(1));
+                Assert.That(path.worldBound.xMax, Is.EqualTo(project.worldBound.xMax).Within(1));
+                Assert.That(previousPreview.worldBound.xMin, Is.GreaterThan(path.worldBound.xMax));
+                Assert.That(project.isDelayed || path.isDelayed, Is.False, "通用数据沿用即时绑定。");
+                foreach (var input in new[] { project, path })
+                {
+                    var picker = input.parent.Q<Button>();
+                    Assert.That(picker.worldBound.xMax, Is.EqualTo(input.worldBound.xMax).Within(1));
+                    Assert.That(picker.tooltip, Does.Contain(input.label));
+                    Assert.That(root.panel.Pick(picker.worldBound.center), Is.SameAs(picker));
+                }
+                Assert.That(previousPreview.worldBound.width, Is.EqualTo(previousPreview.worldBound.height).Within(1));
+
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(valid, "修改图标地址");
+                valid.icon.iconName = "missing";
+                EditorUtility.SetDirty(valid);
+                Undo.FlushUndoRecordObjects();
+                yield return WaitFor(() => !previousPreview.enabledSelf);
+                Assert.That(previousPreview.userData, Is.Null);
+                Undo.PerformUndo();
+                yield return WaitFor(() => previousPreview.enabledSelf);
+                Assert.That(previousPreview.userData, Is.SameAs(_root));
+                list.SetSelection(0);
+                yield return WaitFor(() => root.Q<Button>("data-preview")?.enabledSelf == false);
+                Assert.That(previousPreview.userData, Is.Null);
+                Assert.That(previousPreview.Q<Image>().image, Is.Null);
+                var button = root.Q<Button>("data-preview");
+                Assert.That(button.userData, Is.Null);
+                Assert.That(button.tooltip, Does.Contain("资源预览失败"));
+                var placeholder = button.Q<Image>();
+                Assert.That(placeholder.image, Is.Null);
+                Assert.That(placeholder.ClassListContains("yl-icon-triangle-alert"), Is.True);
+            }
+            finally
+            {
+                EditorAssetTool.PreviewResolver = previous;
+                window.SetCurrentConfigs(null);
+                window.Close();
+            }
+        }
+
         [UnityTest]
         public IEnumerator SortIndicatorTracksTheWholeTableAfterRenameFilterAndUndo()
         {
@@ -524,12 +711,24 @@ namespace YLFramework.Tests.DataAssets
                 var list = root.Q<ListView>("data-entries");
                 var byId = root.Q<Button>("data-sort-id");
                 var byName = root.Q<Button>("data-sort-name");
+                var idArrow = byId.Q(className: "yl-icon-arrow-up");
+                var nameArrow = byName.Q(className: "yl-icon-arrow-up");
+                Assert.That(byId.text, Is.EqualTo("ID"));
+                Assert.That(byName.text, Is.EqualTo("名称"));
+                Assert.That(idArrow.pickingMode, Is.EqualTo(PickingMode.Ignore));
                 Sort(byId);
-                yield return WaitFor(() => byId.text == "ID ↑");
+                yield return WaitFor(() => IsSorted(idArrow, true));
+                Assert.That(nameArrow.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Sort(byId);
+                yield return WaitFor(() => IsSorted(idArrow, false));
+                Assert.That(_root.configs, Is.EqualTo(new[] { second, first }));
+                Sort(byId);
+                yield return WaitFor(() => IsSorted(idArrow, true));
+                Assert.That(_root.configs, Is.EqualTo(new[] { first, second }));
                 list.SetSelection(0);
                 yield return WaitFor(() => root.Q<IntegerField>("data-id")?.value == first.id);
                 root.Q<IntegerField>("data-id").value = 99;
-                yield return WaitFor(() => byId.text == "ID");
+                yield return WaitFor(() => idArrow.style.display.value == DisplayStyle.None);
                 Assert.That(first.id, Is.EqualTo(99));
                 Assert.That(_root.configs, Is.EqualTo(new[] { first, second }));
 
@@ -538,16 +737,16 @@ namespace YLFramework.Tests.DataAssets
                 search.value = "A";
                 Assert.That(list.itemsSource.Count, Is.EqualTo(1));
                 Sort(byId);
-                yield return WaitFor(() => byId.text == "ID ↑");
+                yield return WaitFor(() => IsSorted(idArrow, true));
                 Assert.That(_root.configs, Is.EqualTo(new[] { second, first }));
                 Undo.PerformUndo();
-                yield return WaitFor(() => byId.text == "ID");
+                yield return WaitFor(() => idArrow.style.display.value == DisplayStyle.None);
                 Assert.That(_root.configs, Is.EqualTo(new[] { first, second }));
                 search.value = "";
                 Sort(byName);
-                yield return WaitFor(() => byName.text == "名称 ↑");
+                yield return WaitFor(() => IsSorted(nameArrow, true));
                 ScriptableObjectConfigsController.RenameData(_root, first, first.id, "Z");
-                yield return WaitFor(() => byName.text == "名称");
+                yield return WaitFor(() => nameArrow.style.display.value == DisplayStyle.None);
                 Assert.That(_root.configs, Is.EqualTo(new[] { first, second }));
             }
             finally
@@ -555,6 +754,9 @@ namespace YLFramework.Tests.DataAssets
                 window.SetCurrentConfigs(null);
                 window.Close();
             }
+
+            static bool IsSorted(VisualElement arrow, bool ascending) =>
+                arrow.style.display.value == DisplayStyle.Flex && arrow.style.rotate.value.angle.value == (ascending ? 0 : 180);
 
             static void Sort(Button button)
             {
@@ -1095,6 +1297,8 @@ namespace YLFramework.Tests.DataAssets
                 yield return null;
                 yield return IncrementChance(22);
                 Assert.That(owned.LastCursor, Is.SameAs(firstCursor));
+                Assert.That(owned.DrawerLabelWidth, Is.EqualTo(amount.labelElement.worldBound.width).Within(1));
+                Assert.That(drawer.worldBound.height, Is.GreaterThanOrEqualTo(EditorGUIUtility.singleLineHeight));
 
                 // 权限变化不影响归属。旧容器在下一轮刷新前也不得调用绘制器。
                 foreach (var locked in new Object[] { owned, table })
@@ -1163,6 +1367,16 @@ namespace YLFramework.Tests.DataAssets
                 PropertyField Property(string name) =>
                     details.Query<PropertyField>().ToList().FirstOrDefault(field => field.bindingPath == name);
 
+                IEnumerator Capture(string name)
+                {
+                    var left = root.Q("yl-split-left");
+                    var divider = root.Q(className: "unity-two-pane-split-view__dragline-anchor");
+                    yield return DataAssetAuthoringTests.WaitFor(() =>
+                        Mathf.Abs(left.worldBound.xMax - divider.worldBound.xMin) <= 1 &&
+                        Mathf.Abs(details.worldBound.xMin - divider.worldBound.xMax) <= 1);
+                    yield return YLFramework.Testing.Editor.YLTestEntry.CaptureSettledWindow(window, name, left);
+                }
+
                 IEnumerator IncrementChance(int expected)
                 {
                     yield return DataAssetAuthoringTests.WaitFor(() => drawer.worldBound.height > 0);
@@ -1215,13 +1429,6 @@ namespace YLFramework.Tests.DataAssets
                 using var submit = NavigationSubmitEvent.GetPooled();
                 submit.target = button;
                 button.SendEvent(submit);
-            }
-
-            IEnumerator Capture(string name)
-            {
-                window.Repaint();
-                yield return null;
-                YLFramework.Testing.Editor.YLTestEntry.CaptureWindow(window, name);
             }
         }
     }

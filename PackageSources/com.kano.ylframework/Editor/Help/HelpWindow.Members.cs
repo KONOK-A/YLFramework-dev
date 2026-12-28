@@ -125,7 +125,7 @@ namespace YLFramework.Editor.Help
             header.AddToClassList("help-member-header");
             var heading = AddElement(header, "help-member-heading");
             heading.pickingMode = PickingMode.Ignore;
-            var marker = new Label { pickingMode = PickingMode.Ignore };
+            var marker = new YLEditorIcon("chevron-right", 12);
             heading.Add(marker);
             var display = HelpMemberPresentation.DisplayName(type, entry);
             var brief = HelpMemberPresentation.DescribeBrief(entry.Member, _shortNamespaces);
@@ -151,7 +151,7 @@ namespace YLFramework.Editor.Help
             {
                 bool expanded = _detailExpanded.Contains(key);
                 row.EnableInClassList("help-expanded", expanded);
-                marker.text = expanded ? "▾" : "▸";
+                marker.EnableInClassList("yl-icon-down", expanded);
                 details.style.display = expanded ? DisplayStyle.Flex : DisplayStyle.None;
                 if (expanded && details.childCount == 0)
                 {

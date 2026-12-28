@@ -5,10 +5,11 @@
     background-color: var(--yl-window);
 }
 .yl-shell #fsm-toolbar.fsm-tight { padding: 0 8px; }
-.yl-shell #fsm-toolbar.fsm-tight #fsm-identity { display: none; }
+.yl-shell #fsm-toolbar.fsm-tight #fsm-identity,
+.yl-shell #fsm-toolbar.fsm-tight #fsm-create .yl-icon-plus { display: none; }
 .yl-shell #fsm-toolbar.fsm-tight #fsm-create { min-width: 55px; padding: 0 6px; }
 .yl-shell #fsm-identity { color: var(--yl-selected-text); margin-right: 5px; }
-.yl-shell #fsm-path-start { color: var(--yl-muted); margin: 0 2px 0 5px; }
+.yl-shell #fsm-path-start { margin: 0 2px 0 5px; }
 .yl-shell #fsm-toolbar > .unity-button,
 .yl-shell #fsm-detail-header > .unity-button,
 .yl-shell #fsm-diagnostics > .unity-button,
@@ -60,6 +61,8 @@
 .yl-shell.yl-focus-keyboard #fsm-controller:focus > .unity-base-field__input { border-color: var(--yl-focus-ring); }
 .yl-shell #fsm-controller .unity-object-field-display__icon { display: none; }
 .yl-shell #fsm-controller .unity-object-field-display__label {
+    -unity-text-align: middle-left;
+    -unity-text-overflow-position: middle;
     font-size: 14px;
     -unity-font-style: bold;
     margin: 0;
@@ -73,16 +76,11 @@
 .yl-shell #fsm-toolbar > #fsm-save,
 .yl-shell #fsm-toolbar > #fsm-preview {
     height: 28px;
-    padding: 0 10px 0 30px;
-}
-.yl-shell .fsm-button-icon {
-    position: absolute;
-    left: 8px;
-    top: 6px;
+    padding-right: 10px;
 }
 .yl-shell #fsm-toolbar > #fsm-save { width: 69px; }
 .yl-shell #fsm-toolbar > #fsm-preview { width: 98px; margin-left: 12px; }
-.yl-shell #fsm-preview .fsm-button-icon { color: var(--yl-success); }
+.yl-shell #fsm-preview.fsm-live .yl-icon { -unity-background-image-tint-color: var(--yl-success); }
 .yl-shell #fsm-preview.fsm-live { color: var(--yl-success); border-color: var(--yl-success); }
 .yl-shell #fsm-toolbar .fsm-icon-button,
 .yl-shell #fsm-sidebar-tabs #fsm-collapse,
@@ -103,7 +101,6 @@
     margin: 0;
     border-width: 1px;
 }
-.yl-shell #fsm-expand { rotate: 180deg; }
 .yl-shell #fsm-page-tabs,
 .yl-shell #fsm-sidebar-tabs {
     background-color: var(--yl-surface);
@@ -162,7 +159,12 @@
 .yl-shell #fsm-path .fsm-crumb:enabled:active,
 .yl-shell #fsm-path .fsm-crumb.yl-menu-trigger-open { background-color: var(--yl-pressed); }
 .yl-shell #fsm-path .fsm-crumb:focus { color: var(--yl-selected-text); }
-.yl-shell #fsm-crumb-overflow { width: 28px; }
+.yl-shell #fsm-path #fsm-crumb-overflow {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+    align-items: center;
+}
 .yl-shell #fsm-current-layer {
     flex: 1;
     -unity-text-overflow-position: middle;
@@ -170,14 +172,6 @@
     background-color: transparent;
     color: var(--yl-text);
     -unity-font-style: bold;
-}
-.yl-shell #fsm-path .fsm-separator {
-    flex-shrink: 0;
-    width: 12px;
-    padding: 0;
-    margin: 0;
-    color: var(--yl-icon);
-    -unity-text-align: middle-center;
 }
 .yl-shell #fsm-empty {
     position: absolute;
@@ -206,7 +200,13 @@
 
 .yl-shell #fsm-parameter-toolbar { padding: 0 9px; background-color: var(--yl-surface); }
 .yl-shell #fsm-parameter-toolbar .unity-button { height: 26px; min-width: 0; padding: 0 8px; margin: 0; }
-.yl-shell #fsm-parameter-add { color: var(--yl-selected-text); }
+.yl-shell #fsm-parameter-toolbar #fsm-parameter-add { min-width: 86px; color: var(--yl-selected-text); }
+.yl-shell #fsm-toolbar > #fsm-more,
+.yl-shell #fsm-edge-conditions #fsm-add-condition { min-width: 60px; }
+.yl-shell #fsm-edge-conditions #fsm-add-group { min-width: 74px; }
+.yl-shell #fsm-edge-conditions #fsm-create-parameter { min-width: 88px; }
+.yl-shell #fsm-parameter-add .yl-icon,
+.yl-shell #fsm-enter-layer .yl-icon { -unity-background-image-tint-color: var(--yl-selected-text); }
 .yl-shell #fsm-parameter-remove:enabled:hover { color: var(--yl-danger); }
 .yl-shell #fsm-parameter-header {
     height: 29px;
@@ -380,12 +380,19 @@
     margin-top: 4px;
 }
 .yl-shell #fsm-state-scripts .yl-form-row { margin: 2px 0; }
+.yl-shell #fsm-detail-content #fsm-script-menu {
+    width: 25px;
+    min-width: 0;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+}
 .yl-shell #fsm-state-add-script {
     position: absolute;
     top: 8px;
     right: 8px;
     height: 25px;
-    min-width: 0;
+    min-width: 60px;
     padding: 0 6px;
     margin: 0;
     background-color: transparent;
@@ -508,11 +515,11 @@
     background-color: transparent;
     color: var(--yl-muted);
 }
-.yl-shell #fsm-footer #fsm-toggle-conditions { width: 62px; padding-left: 26px; font-size: 12px; }
-.yl-shell #fsm-footer #fsm-toggle-conditions .fsm-button-icon { left: 6px; top: 5px; }
+.yl-shell #fsm-footer #fsm-toggle-conditions { width: 62px; font-size: 12px; }
+.yl-shell #fsm-toggle-conditions.fsm-active .yl-icon { -unity-background-image-tint-color: var(--yl-selected-text); }
 .yl-shell #fsm-footer #fsm-toggle-conditions.fsm-active { color: var(--yl-selected-text); }
 .yl-shell #fsm-footer #fsm-zoom { font-size: 12px; width: 46px; padding: 0; }
-.yl-shell #fsm-footer #fsm-zoom-in, .yl-shell #fsm-footer #fsm-zoom-out { font-size: 16px; width: 24px; }
+.yl-shell #fsm-footer #fsm-zoom-in, .yl-shell #fsm-footer #fsm-zoom-out { min-width: 24px; width: 24px; padding: 0; }
 .yl-shell #fsm-footer .unity-button:enabled:hover,
 .yl-shell #fsm-toolbar .fsm-icon-button:enabled:hover,
 .yl-shell #fsm-sidebar-tabs #fsm-collapse:hover { background-color: var(--yl-hover); color: var(--yl-text); }
@@ -590,6 +597,11 @@
 .yl-shell #fsm-edge-conditions #fsm-create-parameter {
     color: var(--yl-selected-text);
 }
+.yl-shell #fsm-edge-conditions #fsm-add-condition .yl-icon,
+.yl-shell #fsm-edge-conditions #fsm-add-group .yl-icon,
+.yl-shell #fsm-edge-conditions #fsm-create-parameter .yl-icon {
+    -unity-background-image-tint-color: var(--yl-selected-text);
+}
 .yl-shell #fsm-edge-conditions #fsm-add-condition.fsm-split-add {
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
@@ -598,6 +610,8 @@
 .yl-shell #fsm-edge-conditions #fsm-add-options {
     margin-left: -1px;
     width: 23px;
+    align-items: center;
+    justify-content: center;
     color: var(--yl-muted);
     padding: 0;
     border-top-left-radius: 0;
@@ -677,23 +691,13 @@
 .yl-shell #fsm-edge-conditions #fsm-condition-parameter {
     flex: 1;
     font-size: 12px;
-    padding: 0 13px 0 5px;
+    padding-left: 5px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     -unity-text-align: middle-left;
     -unity-text-overflow-position: middle;
     background-color: var(--yl-input);
-}
-.yl-shell #fsm-condition-parameter .unity-label {
-    position: absolute;
-    top: 0;
-    right: 3px;
-    bottom: 0;
-    -unity-text-align: middle-center;
-    margin: 0;
-    padding: 0;
-    color: var(--yl-icon);
 }
 .yl-shell .fsm-target {
     flex-direction: row;
@@ -747,7 +751,7 @@
     margin: 0;
     padding: 0 4px;
 }
-.yl-shell #fsm-condition-compare .yl-select-arrow { width: 9px; padding: 0; margin: 0; }
+.yl-shell #fsm-condition-compare .yl-select-arrow { width: 9px; height: 9px; padding: 0; margin: 0; }
 .yl-shell #fsm-condition-compare .yl-select-caption { margin: 0; padding: 0; -unity-text-align: middle-center; }
 .yl-shell #fsm-edge-conditions #fsm-condition-more {
     width: 22px;

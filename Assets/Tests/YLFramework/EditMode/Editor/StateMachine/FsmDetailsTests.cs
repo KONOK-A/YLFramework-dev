@@ -258,7 +258,14 @@ namespace YLFramework.Tests.Extensions.Behavior
             var selector = root.Q<Button>("fsm-condition-parameter");
             Assert.That(root.Q("fsm-and"), Is.Null);
             Assert.That(root.Q("fsm-transition-auto"), Is.Null);
-            Assert.That(root.Q("fsm-add-options"), Is.Not.Null);
+            var options = root.Q<Button>("fsm-add-options");
+            Assert.That(options, Is.Not.Null);
+            foreach (var button in new[] { selector, options })
+            {
+                var arrow = button.Q<YLEditorIcon>(className: "yl-icon-down");
+                Assert.That(arrow, Is.Not.Null, button.name);
+                Assert.That(arrow.pickingMode, Is.EqualTo(PickingMode.Ignore));
+            }
             Assert.That(selector.text, Is.EqualTo(flag.name));
             Assert.That(no.ClassListContains("fsm-active"), Is.True);
             Assert.That(selector.tooltip, Does.Contain("发现目标 == false"));

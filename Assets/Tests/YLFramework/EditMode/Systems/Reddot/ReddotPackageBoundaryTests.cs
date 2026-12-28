@@ -251,6 +251,23 @@ namespace YLFramework.Tests.Extensions.Domain
                 Assert.That(aggregate.text, Is.EqualTo("5"));
                 Assert.That(ReadDiagnosticSelection(tree), Is.EqualTo(new[] { selected.Id }));
 
+                const string LongId = "mail/weekly/events/registration/rewards/server/primary";
+                using (ReddotManager.RegisterSource(Path, LongId, 42))
+                {
+                    sample.Invoke(window, null);
+                    var sources = root.Query<Label>("reddot-source").ToList();
+                    Assert.That(sources, Has.Count.EqualTo(2));
+                    var header = root.Q("reddot-sources-title");
+                    Assert.That(header.Q<Label>(className: "reddot-number").text, Is.EqualTo("贡献值"));
+                    var second = sources.Single(label => label.text == LongId);
+                    Assert.That(second.tooltip, Is.EqualTo(LongId));
+                    Assert.That(second.parent.Q<Label>(className: "reddot-number").text, Is.EqualTo("42"));
+                    Assert.That(aggregate.text, Is.EqualTo("47"));
+                }
+                sample.Invoke(window, null);
+                Assert.That(root.Query<Label>("reddot-source").ToList(), Has.Count.EqualTo(1));
+                Assert.That(aggregate.text, Is.EqualTo("5"));
+
                 var press = type.GetField("_isPointerDown", InstanceMembers);
                 press.SetValue(window, true);
                 ReddotManager.Reset();

@@ -119,6 +119,8 @@ namespace YLFramework.Editor.StateMachine
         /// <summary>以过渡图标和「过渡」标题代替代理对象的默认 Inspector 标题。</summary>
         protected override void OnHeaderGUI()
         {
+            // Unity 会把扩展头部向上收进原生标题的底部留白。
+            using var header = new GUILayout.HorizontalScope("In BigTitle");
             var icon = EditorGUIUtility.IconContent(
                 "icons/processed/unityeditor/animations/animatorstatetransition icon.asset");
             EditorGUILayout.LabelField(new GUIContent("过渡", icon.image), EditorStyles.boldLabel);
@@ -557,7 +559,7 @@ namespace YLFramework.Editor.StateMachine
                 return;
             }
 
-            const float ColumnSpacing = 4f;
+            const float ColumnSpacing = FsmConditionInspector.ColumnSpacing;
             float parameterWidth = (rect.width - ColumnSpacing) * 0.44f;
             var parameterRect = new Rect(rect.x, rect.y, parameterWidth, rect.height);
             Rect valueRect;

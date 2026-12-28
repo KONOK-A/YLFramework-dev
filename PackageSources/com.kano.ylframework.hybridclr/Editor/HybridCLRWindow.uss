@@ -2,6 +2,7 @@
 #hybrid-window #hybrid-panes,
 #hybrid-window #hybrid-fields,
 #hybrid-window #hybrid-build,
+#hybrid-window #hybrid-result-page,
 #hybrid-window #hybrid-result,
 #hybrid-window #hybrid-empty {
     flex: 1;
@@ -196,15 +197,22 @@
 }
 
 #hybrid-window #hybrid-result-header,
-#hybrid-window #hybrid-stale-row,
 #hybrid-window #hybrid-output {
     margin: 0 0 6px;
 }
 
 #hybrid-window #hybrid-stale-row {
-    padding-bottom: 8px;
+    flex-shrink: 0;
+    padding: 8px 10px;
+    background-color: var(--yl-warning-surface);
     border-bottom-width: 1px;
     border-bottom-color: var(--yl-line);
+}
+
+#hybrid-result.hybrid-history .yl-card-title,
+#hybrid-result.hybrid-history .yl-error {
+    color: var(--yl-muted);
+    -unity-font-style: normal;
 }
 
 #hybrid-window #hybrid-result .yl-card > .yl-error,

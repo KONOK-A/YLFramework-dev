@@ -11,7 +11,7 @@ namespace YLFramework.Editor.StateMachine
     /// <summary>参数编辑和运行预览。面板只保留当前绑定行和正在编辑的名称。</summary>
     internal sealed class ParamLayer : IDisposable
     {
-        private readonly Button _add = new() { name = "fsm-parameter-add", text = "添加参数 ▾" };
+        private readonly Button _add = new() { name = "fsm-parameter-add", text = "添加参数" };
         private readonly Button _remove = new() { name = "fsm-parameter-remove", text = "删除" };
         private readonly Label _empty = new() { name = "fsm-parameter-empty" };
         private readonly Label _valueHeader = new() { name = "fsm-parameter-value-header", text = "默认值" };
@@ -39,6 +39,7 @@ namespace YLFramework.Editor.StateMachine
             Root.style.minHeight = 0;
             var toolbar = new VisualElement { name = "fsm-parameter-toolbar" };
             toolbar.AddToClassList("yl-topbar");
+            YLEditorIcon.Dropdown(_add);
             YLEditorMenu.BindTrigger(_add);
             _add.clicked += ShowAddMenu;
             _remove.clicked += RemoveParameter;

@@ -984,9 +984,15 @@ namespace YLFramework.Tests.Extensions.Domain
                 var groupLabel = group.Q<Label>("effect-item");
                 var idCell = group.Q<Label>("effect-cell-id");
                 Assert.That(groupLabel.ClassListContains("effect-group-title"), Is.True);
+                Assert.That(groupLabel.text, Is.EqualTo("基础效果（3）"));
+                Assert.That(groupLabel.tooltip, Does.Contain(typeof(EffectData).FullName));
                 var firstCategory = tree.GetRootElementForIndex(1).Q<Button>("effect-category");
                 var secondCategory = tree.GetRootElementForIndex(2).Q<Button>("effect-category");
                 Assert.That(firstCategory.worldBound.width, Is.Positive);
+                var arrow = firstCategory.Q<YLEditorIcon>();
+                Assert.That(arrow.ClassListContains("yl-icon-down"), Is.True);
+                Assert.That(arrow.pickingMode, Is.EqualTo(PickingMode.Ignore));
+                Assert.That(firstCategory.worldBound.Contains(arrow.worldBound.center), Is.True);
                 Assert.That(firstCategory.worldBound.xMin, Is.EqualTo(secondCategory.worldBound.xMin).Within(1f));
                 Assert.That(firstCategory.worldBound.width, Is.EqualTo(secondCategory.worldBound.width).Within(1f));
                 Assert.That(groupLabel.worldBound.xMax, Is.LessThanOrEqualTo(idCell.worldBound.xMin + 1f),
@@ -1148,6 +1154,146 @@ namespace YLFramework.Tests.Extensions.Domain
             {
                 window.Close();
                 Undo.ClearUndo(settings);
+            }
+        }
+
+        private static class Wind
+        {
+            internal sealed class Aura : EffectData
+            {
+            }
+        }
+
+        private static class Frost
+        {
+            internal sealed class Aura : EffectData
+            {
+            }
+        }
+
+        [EffectName("Wind+Aura")]
+        private sealed class NamedSpell : EffectData
+        {
+        }
+
+        [EffectName("Aura")]
+        private sealed class AuraAlias : EffectData
+        {
+        }
+
+        [EffectName("Aura · AuraAlias")]
+        private sealed class CustomCaption : EffectData
+        {
+        }
+
+        [Test]
+        public void EffectGroupLabelsKeepAuthoredNamesDistinctFromShortTypeNames()
+        {
+            var captions = EffectGroups.TypeLabels(new[] { typeof(Wind.Aura), typeof(Frost.Aura), typeof(NamedSpell) });
+            Assert.That(captions[typeof(NamedSpell)], Is.EqualTo("Wind+Aura"));
+            Assert.That(captions[typeof(Frost.Aura)], Is.EqualTo("Frost+Aura"));
+            Assert.That(captions[typeof(Wind.Aura)], Does.EndWith("+Wind+Aura"));
+            Assert.That(captions.Values, Is.Unique);
+
+            var combined = EffectGroups.TypeLabels(new[] { typeof(Wind.Aura), typeof(AuraAlias), typeof(CustomCaption) });
+            Assert.That(combined[typeof(CustomCaption)], Is.EqualTo("Aura · AuraAlias"));
+            Assert.That(combined[typeof(AuraAlias)], Does.Contain("AuraAlias"));
+            Assert.That(combined.Values, Is.Unique);
+        }
+
+        [Test]
+        public void EffectGroupLabelsUseUnfilteredTypesAndKeepTheOriginalSelection()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var wind = ScriptableObject.CreateInstance<Wind.Aura>();
+            _ownedObjects.Add(wind);
+            wind.id = 702;
+            var frost = ScriptableObject.CreateInstance<Frost.Aura>();
+            _ownedObjects.Add(frost);
+            frost.id = 703;
+            settings.AllEffectDatas.AddRange(new EffectData[] { wind, frost });
+            settings.UpdateAllEffectDataWithType();
+            var groups = new EffectGroups();
+            groups.Refresh("", null);
+            var original = groups.Visible.Single(group => group.Effects.Contains(wind));
+            Assert.That(original.DisplayTitle, Is.EqualTo("Wind+Aura（1）"));
+            var other = groups.Visible.Single(group => group.Effects.Contains(frost));
+            Assert.That(other.DisplayTitle, Is.EqualTo("Frost+Aura（1）"));
+            groups.Refresh(typeof(Wind.Aura).FullName, null);
+            var filtered = groups.Visible.Single();
+            Assert.That(filtered.DisplayTitle, Is.EqualTo(original.DisplayTitle));
+            Assert.That(filtered.TypeName, Is.EqualTo(typeof(Wind.Aura).FullName));
+            Assert.That(filtered.Id, Is.EqualTo(original.Id));
+            Assert.That(filtered.Effects.Single(), Is.SameAs(wind));
+            AssertFiles();
+        }
+
+        [UnityTest]
+        public IEnumerator ReadOnlyEffectKeepsBasicTextSelectableAndRejectsLateWrites()
+        {
+            var settings = CreatePayload();
+            SettingsInstance.SetValue(null, settings);
+            var window = ScriptableObject.CreateInstance<EffectConfigsWindow>();
+            var flags = _effect.hideFlags;
+            try
+            {
+                _effect.hideFlags |= HideFlags.NotEditable;
+                window.ShowUtility();
+                window.position = new Rect(100, 100, 975, 540);
+                window.Focus();
+                window.CurrentEffectData = _effect;
+                window.RefreshList();
+                var root = window.rootVisualElement;
+                yield return WaitForAccess(true);
+                var name = root.Q<TextField>("effect-name");
+                var id = root.Q<IntegerField>("effect-id");
+                var description = root.Q<TextField>("domain-description");
+                Assert.That(root.Q<Label>("effect-readonly").text, Does.Contain("只读").And.Contain("创建副本"));
+                Assert.That(name.enabledInHierarchy && id.enabledInHierarchy && description.enabledInHierarchy, Is.True);
+                Assert.That(name.isReadOnly && id.isReadOnly && description.isReadOnly, Is.True);
+                Assert.That(root.Q("effect-type").enabledInHierarchy, Is.False);
+                var section = name.GetFirstAncestorOfType<Foldout>();
+                Assert.That(section.Q<Toggle>().enabledInHierarchy, Is.True);
+                section.value = false;
+                section.value = true;
+                _effect.hideFlags = flags;
+                window.RefreshList();
+                yield return WaitForAccess(false);
+                Assert.That(root.Q("effect-readonly"), Is.Null);
+                name = root.Q<TextField>("effect-name");
+                string original = _effect.effectName;
+                name.Focus();
+                yield return null;
+                name.SelectAll();
+                window.SendEvent(new Event { type = EventType.KeyDown, character = 'x' });
+                window.SendEvent(new Event { type = EventType.KeyUp, character = 'x' });
+                Assert.That(name.text, Is.EqualTo("x"));
+                Assert.That(name.value, Is.EqualTo(original));
+                _effect.hideFlags |= HideFlags.NotEditable;
+                int version = EditorUtility.GetDirtyCount(_effect);
+                root.Q<ToolbarSearchField>("gameplay-search").Focus();
+                yield return null;
+                Assert.That(_effect.effectName, Is.EqualTo(original));
+                Assert.That(EditorUtility.GetDirtyCount(_effect), Is.EqualTo(version));
+                Assert.That(Matches(_assetFolder + "/Effect.asset", _effectBefore), Is.True);
+                AssertFiles();
+
+                IEnumerator WaitForAccess(bool readOnly)
+                {
+                    for (int frame = 0; frame < 90 && root.Q<TextField>("effect-name")?.isReadOnly != readOnly; frame++)
+                    {
+                        window.Repaint();
+                        yield return null;
+                    }
+                    Assert.That(root.Q<TextField>("effect-name")?.isReadOnly, Is.EqualTo(readOnly));
+                }
+            }
+            finally
+            {
+                window.Close();
+                _effect.hideFlags = flags;
+                Undo.ClearUndo(_effect);
             }
         }
 
@@ -1545,6 +1691,7 @@ namespace YLFramework.Tests.Extensions.Domain
                 _ownedObjects.Add(effect);
                 effect.id = id;
                 effect.effectName = $"效果 {id}";
+                effect.description = $"移动速度提高 15%，持续 5 秒。\n第 {id} 项的说明。";
                 registered.Add(effect);
             }
 
@@ -1564,13 +1711,24 @@ namespace YLFramework.Tests.Extensions.Domain
                 var first = list.GetRootElementForIndex(0);
                 var second = list.GetRootElementForIndex(1);
                 var title = first.Q<Label>("effect-picker-name");
-                var mark = first.Q<Label>("effect-picker-current");
+                var mark = first.Q<YLEditorIcon>("effect-picker-current");
                 Assert.That(title.text, Is.EqualTo(_effect.effectName));
-                Assert.That(mark.text, Is.EqualTo("✓"));
+                Assert.That(mark.ClassListContains("yl-icon-check"), Is.True);
+                Assert.That(mark.style.visibility.value, Is.EqualTo(Visibility.Visible));
+                Assert.That(mark.pickingMode, Is.EqualTo(PickingMode.Ignore));
                 Assert.That(mark.worldBound.xMin, Is.GreaterThanOrEqualTo(title.worldBound.xMax - 1));
                 var nextColumn = first.Q<Label>("effect-picker-category");
                 Assert.That(mark.worldBound.xMax, Is.LessThanOrEqualTo(nextColumn.worldBound.xMin + 1));
-                Assert.That(second.Q<Label>("effect-picker-current").text, Is.Empty);
+                var description = second.Q<Label>("effect-picker-description");
+                var script = second.Q<Label>("effect-picker-script");
+                Assert.That(script.text, Is.EqualTo("基础效果"));
+                Assert.That(description.worldBound.width, Is.GreaterThan(script.worldBound.width));
+                Assert.That(description.text, Does.Not.Contain("\n"));
+                Assert.That(description.tooltip, Does.Contain("ID 702").And.Contain(registered[1].description)
+                    .And.Contain(typeof(EffectData).FullName));
+                var empty = second.Q<YLEditorIcon>("effect-picker-current");
+                Assert.That(empty.style.visibility.value, Is.EqualTo(Visibility.Hidden));
+                Assert.That(empty.worldBound.width, Is.EqualTo(mark.worldBound.width).Within(1));
                 Assert.That(second.Q<Label>("effect-picker-name").worldBound.width, Is.EqualTo(title.worldBound.width).Within(1));
                 list.sortColumnDescriptions.Add(new SortColumnDescription("id", SortDirection.Descending));
                 yield return WaitFor(() => list.selectedIndex == 31 && list.GetRootElementForIndex(31) is { } row &&
@@ -1578,7 +1736,10 @@ namespace YLFramework.Tests.Extensions.Domain
                 Assert.That(list.selectedItem, Is.SameAs(_effect));
                 Assert.That(registered[0], Is.SameAs(_effect));
                 var sorted = list.GetRootElementForIndex(31);
-                Assert.That(sorted.Q<Label>("effect-picker-current").text, Is.EqualTo("✓"));
+                Assert.That(sorted.Q("effect-picker-description").tooltip, Does.Contain("ID 701").And.Not.Contain("ID 702"));
+                var sortedMark = sorted.Q<YLEditorIcon>("effect-picker-current");
+                Assert.That(sortedMark.ClassListContains("yl-icon-check"), Is.True);
+                Assert.That(sortedMark.style.visibility.value, Is.EqualTo(Visibility.Visible));
 
                 search.Focus();
                 yield return null;

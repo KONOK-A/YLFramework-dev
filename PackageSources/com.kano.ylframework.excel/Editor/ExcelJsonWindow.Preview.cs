@@ -150,8 +150,19 @@ namespace YLFramework.Integrations.Excel.Editor
         {
             var bar = AddRegion(_previewBody, "excel-row", "json-side-bar");
             var hint = AddLabel(_previewBody, "json-limited", "仅预览片段，可复制全文。", "excel-muted");
-            var code = AddLabel(_previewBody, "json-content", string.Empty, "excel-code");
-            code.selection.isSelectable = true;
+            var scroll = new ScrollView(ScrollViewMode.Horizontal)
+            {
+                name = "json-code-scroll",
+                nestedInteractionKind = ScrollView.NestedInteractionKind.ForwardScrolling
+            };
+            _previewBody.Add(scroll);
+            // Label 绘制时会折叠行首空白。只读多行输入保留原文，选区也能按原字符复制。
+            var code = new TextField { name = "json-content", multiline = true, isReadOnly = true };
+            if (EditorGUIUtility.Load("Fonts/RobotoMono/RobotoMono-Regular.ttf") is Font mono)
+            {
+                code.style.unityFontDefinition = FontDefinition.FromFont(mono);
+            }
+            scroll.Add(code);
             VisualElement sides = null;
             if (_change.Before == null)
             {
@@ -177,7 +188,9 @@ namespace YLFramework.Integrations.Excel.Editor
                 }
                 var excerpt = _showExistingJson ? _before : _after;
                 hint.style.display = excerpt.IsLimited ? DisplayStyle.Flex : DisplayStyle.None;
-                code.text = excerpt.Text;
+                code.SetValueWithoutNotify(excerpt.Text);
+                code.SelectRange(0, 0);
+                scroll.scrollOffset = Vector2.zero;
             }
         }
 

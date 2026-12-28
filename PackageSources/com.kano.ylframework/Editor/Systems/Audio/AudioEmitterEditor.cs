@@ -47,6 +47,14 @@ namespace YLFramework.Editor.Audio
 
         private void DrawWeightedColumns(Rect rect)
         {
+            // 原生列表给行内容两侧各留 1 pt 边框，拖柄占用的宽度已包含左内边距。
+            const float RowBorder = 1f;
+            rect.xMin += RowBorder;
+            rect.xMax -= RowBorder;
+            if (_weightedClips.draggable)
+            {
+                rect.xMin += ReorderableList.Defaults.dragHandleWidth - ReorderableList.Defaults.padding;
+            }
             var weight = WeightColumn(rect);
             rect.xMax = weight.x - 4f;
             var clipLabel = new GUIContent("AudioClip",

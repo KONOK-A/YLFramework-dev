@@ -61,6 +61,7 @@ namespace YLFramework.RedDots.Editor
         private Label _registered;
         private Label _leases;
         private Label _sourcesTitle;
+        private Label _contributionTitle;
         private VisualElement _sources;
         private Label _childrenTitle;
         private VisualElement _children;
@@ -459,8 +460,13 @@ namespace YLFramework.RedDots.Editor
             AddLabel(_details, "本节点来源", "reddot-heading");
             _registered = AddField(_details, "路径登记", "AddPath 在本节点贡献 0 或 1。");
             _leases = AddField(_details, "有效租约", "每个当前有效的 RegisterPath 租约贡献 1。");
-            _sourcesTitle = AddLabel(_details, "", "yl-muted");
-            _sourcesTitle.name = "reddot-sources-title";
+            var header = new VisualElement { name = "reddot-sources-title" };
+            header.AddToClassList("reddot-source-row");
+            _details.Add(header);
+            _sourcesTitle = AddLabel(header, "", "yl-muted");
+            _sourcesTitle.AddToClassList("reddot-key");
+            _contributionTitle = AddLabel(header, "", "yl-muted");
+            _contributionTitle.AddToClassList("reddot-number");
             _sources = new VisualElement();
             _details.Add(_sources);
             _childrenTitle = AddLabel(_details, "直接子节点", "reddot-heading");
@@ -550,7 +556,8 @@ namespace YLFramework.RedDots.Editor
             _registered.text = data.HasPath ? "已登记" : "未登记";
             _leases.text = FormatNumber(data.LeaseCount);
 
-            _sourcesTitle.text = data.Sources.Count == 0 ? "暂无数值来源" : "来源标识（右键复制 sourceId）";
+            _sourcesTitle.text = data.Sources.Count == 0 ? "暂无数值来源" : "来源标识（右键复制）";
+            _contributionTitle.text = data.Sources.Count == 0 ? "" : "贡献值";
             ResizeEntries(_sources, data.Sources.Count, canCopy: true);
             for (int i = 0; i < data.Sources.Count; i++)
             {
@@ -593,6 +600,7 @@ namespace YLFramework.RedDots.Editor
                 YLEditorInteraction.ShowClippedText(_caption, _caption, tooltipIncludesFullText: true);
                 if (copyOwner != null)
                 {
+                    AddToClassList("reddot-source-row");
                     _caption.name = "reddot-source";
                     this.AddManipulator(new ContextualMenuManipulator(evt =>
                     {

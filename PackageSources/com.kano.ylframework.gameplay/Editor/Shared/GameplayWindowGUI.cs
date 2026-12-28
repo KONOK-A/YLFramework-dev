@@ -63,27 +63,15 @@ namespace YLFramework.Editor.Domain
             return selected.Where(visible.Contains);
         }
 
-        internal static GUIContent GetIcon(string project, string address)
-        {
-            if (string.IsNullOrEmpty(project) && string.IsNullOrEmpty(address))
-            {
-                return new GUIContent("—", "未设置图标");
-            }
-            var icon = string.IsNullOrEmpty(project) || string.IsNullOrEmpty(address)
-                ? new GUIContent(string.Empty, "请补全图标的 Project ID 和项目内路径。")
-                : EditorAssetTool.GetTextureGuiContent(project, address);
-            if (!string.IsNullOrEmpty(icon.tooltip))
-            {
-                icon.image = EditorGUIUtility.IconContent("console.warnicon.sml").image;
-            }
-            return icon;
-        }
+        internal static EditorAssetTool.IconPreview GetIcon(string project, string address) =>
+            EditorAssetTool.GetIconPreview(project, address);
 
-        internal static void DrawListRow(Rect row, GUIContent icon, int id, string name, string description,
+        internal static void DrawListRow(Rect row, EditorAssetTool.IconPreview preview, int id, string name, string description,
             bool selected, bool focused)
         {
+            var icon = preview.ToGUIContent();
             var iconRect = new Rect(row.x + 5, row.center.y - 11, 22, 22);
-            GUI.Label(iconRect, icon ?? GUIContent.none, icon?.image ? GUIStyle.none : EditorStyles.centeredGreyMiniLabel);
+            GUI.Label(iconRect, icon, icon.image ? GUIStyle.none : EditorStyles.centeredGreyMiniLabel);
             row.y += (row.height - EditorGUIUtility.singleLineHeight) / 2;
             row.height = EditorGUIUtility.singleLineHeight;
             var idRect = new Rect(row.x + IconWidth, row.y, IdWidth, row.height);

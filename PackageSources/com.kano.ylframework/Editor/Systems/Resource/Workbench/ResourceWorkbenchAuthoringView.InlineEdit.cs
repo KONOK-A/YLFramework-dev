@@ -101,7 +101,7 @@ namespace YLFramework.Editor.Resource
                 detail.Icon.image = GetAssetIcon(row);
             }
             detail.Heading.text = row.Address ?? "未设置地址";
-            detail.Group.text = row.Group.Name + " ›";
+            detail.Group.text = row.Group.Name;
             detail.Locate.style.display = string.IsNullOrEmpty(row.Path) ? DisplayStyle.None : DisplayStyle.Flex;
             detail.CopyAddress.SetEnabled(!string.IsNullOrEmpty(row.Address));
             detail.CopyConstant.userData = row;
@@ -166,6 +166,7 @@ namespace YLFramework.Editor.Resource
             var headingCopy = Styled(new VisualElement(), "yl-entry-heading-copy");
             detail.Heading = Styled(LiteralLabel(""), "yl-entry-heading-address");
             detail.Group = Button("", "yl-group-badge", () => ShowGroupDetails(detail.Row.Group.Asset));
+            YLEditorIcon.Trailing(detail.Group, "chevron-right");
             detail.Group.name = "workbench-detail-group";
             detail.Group.tooltip = "返回分组设置";
             YLEditorInteraction.ShowClippedText(detail.Group, detail.Group);
@@ -489,11 +490,12 @@ namespace YLFramework.Editor.Resource
             field.tooltip = "输入标签名，按 Enter 新建并添加，按 Esc 取消。";
             field.style.display = DisplayStyle.None;
             var draft = new InlineLabelDraft { Input = field };
-            var add = Button("+ 新标签", "yl-entry-label-chip", () =>
+            var add = Button("新标签", "yl-entry-label-chip", () =>
             {
                 field.style.display = DisplayStyle.Flex;
                 FocusInlineLabelInput(draft, Root.focusController?.focusedElement as VisualElement);
             });
+            YLEditorIcon.Leading(add, "plus");
             add.name = "workbench-inline-add-label";
             add.AddToClassList("yl-entry-label-chip--add");
             draft.Add = add;

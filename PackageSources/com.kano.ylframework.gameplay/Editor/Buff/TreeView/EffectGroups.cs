@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using YLFramework.Buff;
+using YLFramework.Editor.Common;
 
 namespace YLFramework.Editor.Buff
 {
@@ -14,6 +16,8 @@ namespace YLFramework.Editor.Buff
             internal readonly int Id;
             internal readonly List<EffectData> Effects = new();
             internal string Title;
+            internal string DisplayTitle;
+            internal string TypeName;
 
             internal Group(GroupEffectData source, int id)
             {
@@ -35,16 +39,12 @@ namespace YLFramework.Editor.Buff
             // 分组和效果共用树节点 ID。先预留所有效果的编号，避免筛选变化后分组占用隐藏条目的选择。
             var groupIds = new HashSet<int>(effects.Where(effect => effect).Select(effect => effect.id)) { 0 };
             query = query.Trim();
-            foreach (var group in groups)
+            var definitions = groups.Where(group => group != null && !group.IsEmpty())
+                .Select(group => (Group: group, Type: group.effectDatas.First(effect => effect).GetType())).ToArray();
+            var labels = TypeLabels(definitions.Select(entry => entry.Type));
+            foreach (var (group, scriptType) in definitions)
             {
-                if (group == null || group.IsEmpty())
-                {
-                    continue;
-                }
-
                 string groupName = group.GroupName;
-                var first = group.effectDatas.First(effect => effect);
-                var scriptType = first.GetType();
                 int groupId = (scriptType.FullName ?? scriptType.Name).GetHashCode();
                 while (!groupIds.Add(groupId))
                 {
@@ -72,10 +72,44 @@ namespace YLFramework.Editor.Buff
                 if (header.Effects.Count > 0)
                 {
                     int count = header.Effects.Count;
-                    header.Title = count == groupCount ? $"{groupName}（{count}）" : $"{groupName}（{count}/{groupCount}）";
+                    string suffix = count == groupCount ? $"（{count}）" : $"（{count}/{groupCount}）";
+                    header.Title = groupName + suffix;
+                    header.DisplayTitle = labels[scriptType] + suffix;
+                    header.TypeName = scriptType.FullName;
                     Visible.Add(header);
                 }
             }
+        }
+
+        // 始终用未筛选的类型集消歧，避免同一组在搜索中改名。
+        internal static Dictionary<Type, string> TypeLabels(IEnumerable<Type> types)
+        {
+            var labels = new Dictionary<Type, string>();
+            foreach (var type in types.Distinct())
+            {
+                string name = type == typeof(EffectData) ? "基础效果" : type.GetCustomAttribute<EffectName>()?.Name;
+                labels.Add(type, string.IsNullOrWhiteSpace(name) ? type.Name : name);
+            }
+
+            // 业务名本身可能正好是另一个类型的缩名。遇到这种情况，类型名再向外展开一级。
+            var reserved = new HashSet<string>(labels.Values, StringComparer.Ordinal);
+            foreach (var sameName in labels.GroupBy(pair => pair.Value).Where(group => group.Count() > 1))
+            {
+                var candidates = sameName.Select(pair => pair.Key).ToArray();
+                foreach (var type in candidates)
+                {
+                    string shortName = YLEditorPicker.ShortTypeName(type, candidates, reserved);
+                    string title = sameName.Key == type.Name ? shortName : $"{sameName.Key} · {shortName}";
+                    // 全名或拼出的标题仍可能被其他业务名占用。只让生成的标题避让。
+                    if (!reserved.Add(title))
+                    {
+                        title = UnityEditor.ObjectNames.GetUniqueName(reserved.ToArray(), title);
+                        reserved.Add(title);
+                    }
+                    labels[type] = title;
+                }
+            }
+            return labels;
         }
 
         private static bool Matches(EffectData effect, string groupName, string query, int? category)

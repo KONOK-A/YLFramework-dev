@@ -922,10 +922,9 @@ namespace YLFramework.Editor.Resource
 
         private static void ClearPreviewIndex() => _previewIndex = default;
 
-        private static UnityEngine.Object ResolveIcon(string projectId, string address)
+        private static AddressableAssetSettings ReadDefaultSettings(out string settingsGuid)
         {
-            var key = new ResourceAddress(projectId, address).ToKey();
-            var settingsGuid = ResourcePlayModeScripts.ReadProjectDefaultGuid();
+            settingsGuid = ResourcePlayModeScripts.ReadProjectDefaultGuid();
             var path = string.IsNullOrEmpty(settingsGuid) ? null : AssetDatabase.GUIDToAssetPath(settingsGuid);
             var settings = string.IsNullOrEmpty(path)
                 ? null
@@ -935,6 +934,83 @@ namespace YLFramework.Editor.Resource
                 throw new InvalidOperationException("请先指定工程默认的 Addressables 设置。");
             }
 
+            return settings;
+        }
+
+        // 项目列表不限定主资产类型。只在打开菜单时读取，保留自定义地址的手动输入能力。
+        internal static string[] GetAddressChoices(string projectId, Type assetType, AddressableAssetSettings settings = null)
+        {
+            if (assetType != null)
+            {
+                try
+                {
+                    ResourceAddress.ValidateId(projectId, nameof(projectId));
+                }
+                catch (ArgumentException error)
+                {
+                    throw new InvalidOperationException("请先选择或输入有效的 Project ID。", error);
+                }
+            }
+
+            List<AddressableAssetEntry> entries;
+            try
+            {
+                entries = ReadOwnedEntries(settings ? settings : ReadDefaultSettings(out _));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException($"无法读取资源目录。{error.Message}", error);
+            }
+            var choices = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var group in entries.GroupBy(entry => entry.address, StringComparer.Ordinal))
+            {
+                var key = group.Key;
+                int split = key?.IndexOf('/') ?? -1;
+                if (split <= 0)
+                {
+                    continue;
+                }
+                var project = key.Substring(0, split);
+                if (assetType != null && project != projectId)
+                {
+                    continue;
+                }
+
+                var path = key.Substring(split + 1);
+                try
+                {
+                    _ = new ResourceAddress(project, path);
+                }
+                catch (ArgumentException)
+                {
+                    // Addressables 也允许非 YL 地址，不把这些条目作为候选。
+                    continue;
+                }
+
+                if (assetType == null)
+                {
+                    choices.Add(project);
+                    continue;
+                }
+                var match = group.FirstOrDefault(entry =>
+                    assetType.IsAssignableFrom(AssetDatabase.GetMainAssetTypeAtPath(entry.AssetPath)));
+                if (match == null)
+                {
+                    continue;
+                }
+                if (group.Any(entry => entry.guid != match.guid))
+                {
+                    throw new InvalidOperationException($"资源键「{key}」对应多个 Addressables 条目。");
+                }
+                choices.Add(path);
+            }
+            return choices.ToArray();
+        }
+
+        private static UnityEngine.Object ResolveIcon(string projectId, string address)
+        {
+            var key = new ResourceAddress(projectId, address).ToKey();
+            var settings = ReadDefaultSettings(out var settingsGuid);
             // 列表每次重绘都逐行取图。仅在索引失效时展开文件夹，缓存 GUID，不持有资产或缩略图。
             var revision = settings.currentHash;
             if (_previewIndex.SettingsGuid != settingsGuid || _previewIndex.Revision != revision)

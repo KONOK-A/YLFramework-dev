@@ -13,6 +13,55 @@ namespace YLFramework.Editor.Mission
     /// <summary>任务完成条件。行和弹窗都核对原条件对象，重排后不把输入交给同位置的新条件。</summary>
     internal static class MissionConditionsView
     {
+        private static void TrackLayout(VisualElement section, ListView list)
+        {
+            var viewport = section.GetFirstAncestorOfType<ScrollView>()?.contentViewport;
+            list.Q<ScrollView>().nestedInteractionKind = ScrollView.NestedInteractionKind.ForwardScrolling;
+            list.RegisterCallback<GeometryChangedEvent>(Resize);
+            if (viewport != null)
+            {
+                list.RegisterCallback<AttachToPanelEvent>(_ =>
+                {
+                    viewport.RegisterCallback<GeometryChangedEvent>(Resize);
+                    section.RegisterCallback<GeometryChangedEvent>(Resize);
+                });
+                list.RegisterCallback<DetachFromPanelEvent>(_ =>
+                {
+                    viewport.UnregisterCallback<GeometryChangedEvent>(Resize);
+                    section.UnregisterCallback<GeometryChangedEvent>(Resize);
+                });
+            }
+
+            void Resize(GeometryChangedEvent evt)
+            {
+                if (!(list.layout.width > 0))
+                {
+                    return;
+                }
+
+                bool narrow = list.layout.width < 280;
+                if (narrow != list.ClassListContains("mission-narrow"))
+                {
+                    list.EnableInClassList("mission-narrow", narrow);
+                    list.fixedItemHeight = narrow ? 66 : 38;
+                    // Unity 为新行设置高度，但已挂载的拖拽外层可能沿用旧值。只同步当前可复用的行槽。
+                    list.Query(className: BaseVerticalCollectionView.itemUssClassName)
+                        .ForEach(slot => slot.style.height = list.fixedItemHeight);
+                }
+
+                if (viewport == null || !(viewport.layout.height > 0))
+                {
+                    GameplayWindowView.SetReferenceHeight(list);
+                    return;
+                }
+
+                // 保留标题、重置开关和底部操作，允许卡片底部留白滚出视口。短窗至少能在两行之间拖动。
+                float controls = section.layout.height - list.layout.height - section.resolvedStyle.paddingBottom;
+                int rows = Mathf.FloorToInt((viewport.layout.height - controls) / list.fixedItemHeight);
+                GameplayWindowView.SetReferenceHeight(list, Math.Max(2, rows));
+            }
+        }
+
         internal static void Add(VisualElement parent, ConfigsWindow window, MissionConfigData data,
             SerializedProperty conditions, Func<bool> isCurrent, Action<int> changed = null)
         {
@@ -38,29 +87,20 @@ namespace YLFramework.Editor.Mission
                         },
                         bindItem = Bind
                     };
+                    TrackLayout(parent, list);
                     GameplayWindowView.AddReferenceList(content, list, original, CanEdit(), Edit, rowHeight: 38);
-                    list.RegisterCallback<GeometryChangedEvent>(evt =>
-                    {
-                        // 窄栏给完整名称和目标各留一行。使用统一行高保持虚拟滚动和拖动命中一致。
-                        bool narrow = evt.newRect.width < 280;
-                        if (narrow == list.ClassListContains("mission-narrow"))
-                        {
-                            return;
-                        }
-                        list.EnableInClassList("mission-narrow", narrow);
-                        list.fixedItemHeight = narrow ? 66 : 38;
-                        list.style.height = Math.Min(6, original.Length) * list.fixedItemHeight;
-                        // Unity 为新行设置高度，但已挂载的拖拽外层可能沿用旧值。只同步当前可复用的行槽。
-                        list.Query(className: BaseVerticalCollectionView.itemUssClassName)
-                            .ForEach(slot => slot.style.height = list.fixedItemHeight);
-                    });
                 }
                 var add = new Button
                 {
                     name = hasParameters ? "mission-add-condition" : "mission-create-parameter",
-                    text = hasParameters ? "+ 条件" : "新建参数",
+                    text = hasParameters ? "条件" : "新建参数",
                     tooltip = hasParameters ? "选择参数后添加一项，需全部满足" : "先创建参数，再绑定条件"
                 };
+                if (hasParameters)
+                {
+                    YLEditorIcon.Leading(add, "plus");
+                    add.style.minWidth = 62;
+                }
                 add.clicked += () =>
                 {
                     if (!CanEdit())
@@ -173,7 +213,7 @@ namespace YLFramework.Editor.Mission
                         tooltip = parameter == null ? "重新选择有效参数，或新建同名参数恢复条件" :
                             $"{parameter.name} · {parameter.type}\n{parameter.description}".TrimEnd()
                     };
-                    choose.Add(new Label("▾") { pickingMode = PickingMode.Ignore });
+                    YLEditorIcon.Dropdown(choose);
                     choose.EnableInClassList("mission-missing", parameter == null);
                     choose.clicked += () => Pick(choose, index);
                     choose.SetEnabled(source != null && CanEdit() && hasParameters);
@@ -184,7 +224,8 @@ namespace YLFramework.Editor.Mission
                     values.AddToClassList("yl-form-row");
                     values.SetEnabled(CanEdit());
                     line.Add(values);
-                    var more = new Button { name = "mission-condition-more", text = "•••", tooltip = "条件操作" };
+                    var more = new Button { name = "mission-condition-more", tooltip = "条件操作" };
+                    more.Add(new YLEditorIcon("ellipsis", 16));
                     YLEditorMenu.BindTrigger(more);
                     more.clicked += ShowMenu;
                     line.Add(more);

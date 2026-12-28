@@ -135,6 +135,7 @@ namespace YLFramework.Editor.DataAssets
             toolbar.Add(new Label("配表"));
             _table = AddButton(toolbar, "data-table", "", OpenTableMenu);
             _table.enableRichText = false;
+            YLEditorIcon.Dropdown(_table);
             YLEditorInteraction.ShowClippedText(_table, _table);
             YLEditorMenu.BindTrigger(_table);
             _locate = AddButton(toolbar, "data-locate", "定位配表", () => EditorGUIUtility.PingObject(current));
@@ -360,7 +361,7 @@ namespace YLFramework.Editor.DataAssets
                 ReleaseDetails();
                 _canEditRoot = canEditRoot;
             }
-            _table.text = current ? TableName(current) + "   ▾" : "选择配表   ▾";
+            _table.text = current ? TableName(current) : "选择配表";
             _table.tooltip = current ? AssetDatabase.GetAssetPath(current) : "选择配表";
             _locate.tooltip = current ? "在 Project 中定位当前配表" : "请先选择配表";
             _locate.SetEnabled(current);

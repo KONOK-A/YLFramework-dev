@@ -18,6 +18,74 @@
 }
 
 .yl-shell .unity-label { color: var(--yl-text); }
+
+/* 图标只表示界面操作或反馈。资产预览使用原始纹理，避免套用单色乘色。 */
+.yl-shell .yl-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    align-self: center;
+    background-position: center;
+    background-repeat: no-repeat;
+    -unity-background-scale-mode: scale-to-fit;
+    -unity-background-image-tint-color: var(--yl-icon);
+}
+
+.yl-shell .unity-image.yl-icon-triangle-alert,
+.yl-shell .unity-image.yl-icon-image-off {
+    background-size: 16px 16px;
+    background-position: center;
+    background-repeat: no-repeat;
+    -unity-background-image-tint-color: var(--yl-muted);
+}
+.yl-shell .unity-image.yl-icon-triangle-alert { -unity-background-image-tint-color: var(--yl-warning); }
+
+.yl-shell .yl-icon-leading,
+.yl-shell .yl-icon-trailing {
+    position: absolute;
+    top: 50%;
+    translate: 0 -50%;
+}
+
+.yl-shell .yl-icon-leading { left: 6px; }
+.yl-shell .yl-icon-trailing { right: 5px; }
+.yl-shell .yl-icon-down { rotate: 90deg; }
+.yl-shell .unity-button:enabled:hover > .yl-icon { -unity-background-image-tint-color: var(--yl-text); }
+.yl-shell .yl-primary:enabled > .yl-icon,
+.yl-shell .yl-primary:enabled:hover > .yl-icon,
+.yl-shell .yl-help-button-open:enabled > .yl-icon,
+.yl-shell .yl-help-button-open:enabled:hover > .yl-icon {
+    -unity-background-image-tint-color: var(--yl-on-accent-emphasis);
+}
+.yl-shell .yl-danger > .yl-icon { -unity-background-image-tint-color: var(--yl-danger); }
+
+.yl-shell .yl-icon-chevron-right { background-image: url("Disclosure.png"); }
+.yl-shell .yl-icon-search { background-image: url("Icons/search.png"); }
+.yl-shell .yl-icon-x { background-image: url("Icons/x.png"); }
+.yl-shell .yl-icon-check { background-image: url("Icons/check.png"); }
+.yl-shell .yl-icon-circle-question-mark { background-image: url("Icons/circle-question-mark.png"); }
+.yl-shell .yl-icon-plus { background-image: url("Icons/plus.png"); }
+.yl-shell .yl-icon-minus { background-image: url("Icons/minus.png"); }
+.yl-shell .yl-icon-ellipsis { background-image: url("Icons/ellipsis.png"); }
+.yl-shell .yl-icon-list { background-image: url("Icons/list.png"); }
+.yl-shell .yl-icon-file { background-image: url("Icons/file.png"); }
+.yl-shell .yl-icon-folder { background-image: url("Icons/folder.png"); }
+.yl-shell .yl-icon-circle-check { background-image: url("Icons/circle-check.png"); }
+.yl-shell .yl-icon-triangle-alert { background-image: url("Icons/triangle-alert.png"); }
+.yl-shell .yl-icon-circle-x { background-image: url("Icons/circle-x.png"); }
+.yl-shell .yl-icon-circle-dot { background-image: url("Icons/circle-dot.png"); }
+.yl-shell .yl-icon-arrow-up { background-image: url("Icons/arrow-up.png"); }
+.yl-shell .yl-icon-image-off { background-image: url("Icons/image-off.png"); }
+.yl-shell .yl-icon-save { background-image: url("Icons/save.png"); }
+.yl-shell .yl-icon-locate { background-image: url("Icons/locate.png"); }
+.yl-shell .yl-icon-panel-right-close { background-image: url("Icons/panel-right-close.png"); }
+.yl-shell .yl-icon-panel-right-open { background-image: url("Icons/panel-right-open.png"); }
+.yl-shell .yl-icon-scan { background-image: url("Icons/scan.png"); }
+.yl-shell .yl-icon-eye { background-image: url("Icons/eye.png"); }
+.yl-shell .yl-icon-external-link { background-image: url("Icons/external-link.png"); }
+.yl-shell .yl-icon-arrow-left { background-image: url("Icons/arrow-left.png"); }
+.yl-shell .yl-icon-info { background-image: url("Icons/info.png"); }
+
 /* 悬停只过渡底色。按下、键盘轮廓、布局和虚拟行的状态始终立即更新。 */
 .yl-shell .unity-button,
 .yl-shell .yl-native-tabs .unity-tab__header,
@@ -443,7 +511,7 @@
     background-image: none;
 }
 
-/* Shared inputs use a neutral, single focus outline. Icons keep Unity shapes. */
+/* 公共输入框保持单层焦点描边，原生选择器继续使用 Unity 自带图形。 */
 .yl-shell .unity-base-field { min-width: 0; min-height: 24px; }
 .yl-shell .unity-base-field__label { color: var(--yl-muted); }
 
@@ -483,14 +551,7 @@
     transition: background-color 70ms ease-out-sine;
 }
 
-.yl-shell .yl-select-arrow {
-    flex-shrink: 0;
-    width: 14px;
-    margin: 0 0 0 4px;
-    padding: 0;
-    color: var(--yl-icon);
-    -unity-text-align: middle-center;
-}
+.yl-shell .yl-select-arrow { width: 12px; height: 12px; margin: 0 0 0 4px; }
 
 .yl-shell .yl-select-caption {
     flex-grow: 1;
@@ -760,6 +821,7 @@
 }
 
 .yl-shell .yl-search-wrapper .unity-toolbar-search-field .unity-search-field-base__search-button {
+    background-image: url("Icons/search.png");
     width: 14px;
     min-width: 14px;
     max-width: 14px;
@@ -778,10 +840,16 @@
     max-height: 20px;
     margin: 0 3px;
     border-radius: 4px;
-    background-size: 17px 17px;
+    background-image: url("Icons/x.png");
+    background-size: 14px 14px;
+}
+
+.yl-shell .yl-search-wrapper .unity-toolbar-search-field .unity-search-field-base__cancel-button--off {
+    background-image: none;
 }
 
 .yl-shell .unity-toolbar-search-field .unity-search-field-base__cancel-button:enabled:hover {
+    -unity-background-image-tint-color: var(--yl-text);
     background-color: var(--yl-hover);
 }
 
@@ -918,16 +986,14 @@
     padding: 0;
     border-width: 1px;
     border-radius: 9px;
-    border-color: var(--yl-control-line);
-    color: var(--yl-muted);
-    background-color: var(--yl-surface);
+    border-color: transparent;
+    background-color: transparent;
     background-image: none;
-    font-size: 11px;
-    -unity-font-style: bold;
-    -unity-text-align: middle-center;
 }
 
-.yl-shell .yl-help-button:enabled:hover { color: var(--yl-text); }
+/* 2022.3 中自动居中会把标题间距计入图标位置。16 点图形刚好填满按钮边框内侧。 */
+.yl-shell .yl-help-button > .yl-icon { position: absolute; top: 0; left: 0; }
+.yl-shell .yl-help-button:enabled:hover { background-color: var(--yl-hover); }
 
 .yl-shell .yl-help-button.yl-help-button-open:enabled {
     color: var(--yl-on-accent-emphasis);
@@ -1294,6 +1360,86 @@
     margin: 0;
 }
 
+/* 预览跨两行地址输入，错误在字段附近换行，不改变方槽比例。 */
+.yl-shell .yl-icon-field > .unity-foldout__content { margin-left: 0; }
+.yl-shell .yl-icon-field > .unity-foldout__toggle .unity-foldout__input,
+.yl-shell .yl-icon-field > .unity-foldout__toggle .unity-foldout__text {
+    min-width: 0;
+    flex-shrink: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    -unity-text-overflow-position: middle;
+}
+.yl-shell .yl-icon-warning > .unity-foldout__toggle .unity-foldout__text { color: var(--yl-warning); }
+
+.yl-shell .yl-icon-row {
+    flex-direction: row;
+    align-items: flex-start;
+    flex-shrink: 0;
+    min-width: 0;
+}
+.yl-shell .yl-icon-inputs {
+    flex: 1;
+    min-width: 0;
+}
+.yl-shell .yl-icon-inputs > .yl-form-row { margin-top: 4px; }
+
+/* 两个 26 pt 控件，行间距 4 pt。 */
+.yl-shell .yl-icon-row > .yl-icon-preview {
+    width: 56px;
+    height: 56px;
+    padding: 3px;
+    margin: 4px 0 0 12px;
+    flex-shrink: 0;
+    align-items: stretch;
+}
+.yl-shell .yl-icon-warning .yl-icon-preview:disabled {
+    opacity: 1;
+    border-color: var(--yl-warning);
+}
+.yl-shell .yl-icon-preview > .unity-image {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+
+.yl-shell .yl-icon-narrow > .yl-icon-preview {
+    align-self: center;
+    margin-left: 4px;
+}
+.yl-shell .yl-icon-narrow .yl-form-field {
+    flex-direction: column;
+    height: 46px;
+    align-items: stretch;
+}
+.yl-shell .yl-icon-narrow .yl-form-field > .unity-base-field__label {
+    height: 20px;
+    width: auto;
+    min-width: 0;
+}
+/* 标题在窄栏上移时，选择入口仍与末行输入框共用右边界。 */
+.yl-shell .yl-address-row .unity-base-text-field__input { padding-right: 29px; }
+.yl-shell .yl-address-row > .unity-button.yl-address-picker {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: var(--yl-control-height);
+    min-width: 0;
+    height: var(--yl-control-height);
+    margin: 0;
+    padding: 0;
+    justify-content: center;
+    align-items: center;
+    border-color: transparent;
+    background-color: transparent;
+}
+.yl-shell .yl-address-row > .yl-address-picker:enabled:hover { background-color: var(--yl-hover); }
+.yl-shell .yl-address-picker:enabled:hover > .yl-icon,
+.yl-shell .yl-address-picker.yl-menu-trigger-open > .yl-icon {
+    -unity-background-image-tint-color: var(--yl-accent);
+}
+
 /* 表单仅管理第一层。集合、向量分量和业务绘制器保留自己的布局。 */
 .yl-shell .yl-form-details { --yl-form-label-width: 122px; }
 .yl-shell .yl-form-details.yl-form-compact {
@@ -1325,6 +1471,23 @@
     max-width: 112px;
 }
 
+/* 只限制顶层的短值控件，名称、对象引用、描述和自绘器保留可用宽度。 */
+.yl-shell .yl-property-row.yl-property-wide > .unity-base-field > .unity-base-field__input {
+    max-width: 360px;
+}
+
+.yl-shell .yl-property-row > .unity-color-field > .unity-base-field__input {
+    max-width: 180px;
+}
+
+.yl-shell .yl-property-row > .unity-base-popup-field > .unity-base-field__input,
+.yl-shell .yl-property-row > .unity-enum-field > .unity-base-field__input {
+    flex-basis: auto;
+    flex-grow: 0;
+    flex-shrink: 1;
+    min-width: 136px;
+}
+
 /* 复用绑定的 Toggle，勾选框靠左，标签整行可读。 */
 .yl-shell .yl-property-toggle > .unity-toggle {
     margin: 0;
@@ -1350,6 +1513,8 @@
 }
 
 .yl-shell .yl-property-row > .unity-base-slider .unity-text-field {
+    min-width: 56px;
+    flex-shrink: 0;
     height: var(--yl-control-height);
     min-height: var(--yl-control-height);
     margin-right: 0;
@@ -1449,9 +1614,11 @@
 .yl-workbench-menu .yl-menu-search {
     flex-grow: 0;
     flex-shrink: 0;
-    padding: 4px 6px;
+    padding: 4px;
     background-color: transparent;
 }
+
+.yl-workbench-menu .yl-menu-search > .yl-search-wrapper { max-width: 100%; }
 
 .yl-workbench-menu #workbench-menu-empty {
     margin: 0;

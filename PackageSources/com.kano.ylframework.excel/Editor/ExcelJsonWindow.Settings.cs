@@ -88,6 +88,7 @@ namespace YLFramework.Integrations.Excel.Editor
 
             AddLabel(card, null, "工作表", "json-caption");
             _sheetButton = AddButton(card, "json-sheet", SheetLabel, OpenSheetMenu, "excel-cut");
+            YLEditorIcon.Dropdown(_sheetButton);
             YLEditorMenu.BindTrigger(_sheetButton);
             _sheetError = YLEditorForm.AddIssue(card, "json-sheet-error");
             AddLabel(card, null, "JSON 输出路径", "json-caption");
@@ -189,7 +190,7 @@ namespace YLFramework.Integrations.Excel.Editor
             Sync(_workbookField, _workbook);
             Sync(_destinationField, _destination);
             Sync(_prefixField, _excludedPrefix);
-            _sheetButton.text = SheetLabel + "   ▾";
+            _sheetButton.text = SheetLabel;
             _sheetButton.tooltip = SheetLabel;
             _sheetButton.SetEnabled(_workbookIssue == null);
             bool showWorkbookIssue = _workbook.Length > 0 || _isPreviewInvalidated;

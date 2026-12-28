@@ -393,6 +393,7 @@ namespace YLFramework.Editor.Buff
         private readonly bool _canEditAtOpen;
         private readonly EffectData[] _original;
         private readonly List<EffectData> _rows = new();
+        private Dictionary<Type, string> _typeLabels;
         private MultiColumnListView _list;
         private Label _empty;
         private string _query;
@@ -506,9 +507,9 @@ namespace YLFramework.Editor.Buff
             _list.columns.stretchMode = Columns.StretchMode.GrowAndFill;
             AddColumn("id", "ID", 56, effect => effect.id.ToString());
             AddColumn("name", "名称", 100, effect => effect.effectName);
-            AddColumn("category", "效果分类", 86, effect => EffectGroups.CategoryName(effect.type));
-            AddColumn("script", "效果脚本类型", 142, ScriptName);
-            AddColumn("description", "描述", 100, effect => effect.description?.Replace('\n', ' '));
+            AddColumn("category", "分类", 82, effect => EffectGroups.CategoryName(effect.type));
+            AddColumn("script", "脚本类型", 80, effect => _typeLabels[effect.GetType()]);
+            AddColumn("description", "描述", 164, effect => effect.description?.Replace('\r', ' ').Replace('\n', ' '));
 #if UNITY_6000_0_OR_NEWER
             _list.sortingMode = ColumnSortingMode.Custom;
 #else
@@ -518,8 +519,8 @@ namespace YLFramework.Editor.Buff
             YLEditorInteraction.BindColumnLayout(_list, width =>
             {
                 _list.columns["category"].visible = width >= 260;
-                _list.columns["script"].visible = width >= 360;
-                _list.columns["description"].visible = width >= 450;
+                _list.columns["description"].visible = width >= 360;
+                _list.columns["script"].visible = width >= 450;
             });
             _empty = new Label();
             _empty.AddToClassList("yl-empty-copy");
@@ -538,13 +539,6 @@ namespace YLFramework.Editor.Buff
             picker.name = "effect-picker";
             picker.Add(_empty);
             Refresh();
-        }
-
-        private static string ScriptName(EffectData effect)
-        {
-            var type = effect.GetType();
-            var name = type.GetCustomAttribute<EffectName>()?.Name;
-            return string.IsNullOrEmpty(name) ? type.FullName : name;
         }
 
         private void AddColumn(string key, string title, int width, Func<EffectData, string> text)
@@ -570,7 +564,7 @@ namespace YLFramework.Editor.Buff
                     cell.style.whiteSpace = WhiteSpace.NoWrap;
                     cell.style.overflow = Overflow.Hidden;
                     cell.style.textOverflow = TextOverflow.Ellipsis;
-                    if (key == "description")
+                    if (key == "script")
                     {
                         cell.style.unityTextOverflowPosition = TextOverflowPosition.Middle;
                     }
@@ -600,7 +594,7 @@ namespace YLFramework.Editor.Buff
                 if (label == null)
                 {
                     label = (Label)cell[0];
-                    ((Label)cell[1]).text = effect && effect == _currentEffect ? "✓" : "";
+                    YLEditorPicker.SetCurrentMark((YLEditorIcon)cell[1], effect && effect == _currentEffect);
                 }
                 label.text = effect ? text(effect) : ReferenceEquals(effect, null) ? "" : "引用失效";
                 cell.tooltip = !effect ? null : $"{effect.effectName} · ID {effect.id}\n" +
@@ -614,6 +608,7 @@ namespace YLFramework.Editor.Buff
             var selected = _list.selectedItem as EffectData;
             _list.SetSelectionWithoutNotify(Array.Empty<int>());
             _rows.Clear();
+            _typeLabels = EffectGroups.TypeLabels(source.Where(effect => effect).Select(effect => effect.GetType()));
             var matches = source.Where(effect => effect && (string.IsNullOrEmpty(_query) ||
                 SelectEffectDataTreeViewItem.Matches(effect, _query)));
             var sort = _list.sortedColumns.FirstOrDefault();

@@ -436,6 +436,58 @@ namespace YLFramework.Tests.Extensions.Equipment
             }
         }
 
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator SwitchingSourceKeepsTheConfigTypeAndHiddenEquipmentValues()
+        {
+            int id = EquipmentsConfigController.CreateEquipmentConfigData(typeof(EquipmentConfigData), _root);
+            var data = _root.GetEquipmentConfigData(id);
+            data.equipmentType = EquipmentType.Asset;
+            data.projectName = "inventory";
+            data.assetName = "weapons/axe";
+            data.equipmentClassFullName = "Missing.Axe";
+            EquipmentConfigDataInspector.SaveEditedEntry(data);
+            var window = ScriptableObject.CreateInstance<ConfigsWindow>();
+            try
+            {
+                SetInitialTable(window);
+                window.ShowUtility();
+                window.position = new Rect(80, 80, 900, 600);
+                yield return null;
+                window.SetSelection(id);
+                yield return null;
+                var root = window.rootVisualElement;
+                var configType = root.Q<ObjectField>("domain-m_Script");
+                Assert.That(configType.label, Is.EqualTo("配置类型"));
+                Assert.That(configType.enabledInHierarchy, Is.False);
+                Assert.That(configType.GetFirstAncestorOfType<Foldout>().text, Is.EqualTo("基础信息"));
+                var source = root.Q<YLEditorMenu.SelectField<int>>("domain-equipmentType");
+                Assert.That(source.GetFirstAncestorOfType<Foldout>().Contains(configType), Is.False);
+                Undo.IncrementCurrentGroup();
+                source.value = (int)EquipmentType.Script;
+                yield return null;
+                Assert.That(data.equipmentType, Is.EqualTo(EquipmentType.Script));
+                Assert.That(data.assetName, Is.EqualTo("weapons/axe"));
+                Assert.That(data.projectName, Is.EqualTo("inventory"));
+                Assert.That(root.Q<Button>("domain-equipmentClassFullName").text, Does.Contain("未找到"));
+                Assert.That(root.Q("equipment-class-warning").worldBound.height, Is.Positive);
+                Assert.That(root.Q("equipment-prefab-source").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                Assert.That(root.Q("equipment-script-source").resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+
+                Undo.PerformUndo();
+                yield return null;
+                Assert.That(data.equipmentType, Is.EqualTo(EquipmentType.Asset));
+                Assert.That(data.equipmentClassFullName, Is.EqualTo("Missing.Axe"));
+                Assert.That(root.Q<TextField>("domain-assetName").value, Is.EqualTo("weapons/axe"));
+                Assert.That(root.Q("domain-assetName").worldBound.height, Is.Positive);
+                Assert.That(root.Q("equipment-script-source").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+            }
+            finally
+            {
+                window.Close();
+                Undo.ClearUndo(data);
+            }
+        }
+
         [UnityTest]
         public IEnumerator SavedInspectorAddressRefreshesOnlyTheSelectedEquipment() =>
             CheckInspectorSource(EquipmentType.Asset);
@@ -515,7 +567,7 @@ namespace YLFramework.Tests.Extensions.Equipment
             }
         }
 
-        [UnityTest]
+        [UnityTest, Category("YL.Window")]
         public IEnumerator SavedSourceChangesPreserveAnActiveAddressDraft()
         {
             int id = EquipmentsConfigController.CreateEquipmentConfigData(typeof(EquipmentConfigData), _root);

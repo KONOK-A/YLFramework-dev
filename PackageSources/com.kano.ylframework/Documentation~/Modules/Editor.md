@@ -48,11 +48,27 @@
 - 区分只读查询和显式修改；只修改明确选择或拥有的资产，按操作使用 `SerializedObject` / `SerializedProperty`、Undo 与 Prefab 保存机制。方法名或 getter 形式不是无副作用保证。
 - 配置定义与运行实例分开。外部引用只解除关联，不因其出现在列表里就删除外部文件。
 - 使用工程的配置数据位于 `Assets/YLFrameworkData` 等明确所有者根，不是 UPM 包输入。安装、更新或移除包不覆盖或删除这些数据。
-- 配置图标时，填写 Project ID 和项目内路径，例如 `inventory` 和 `icons/star`。`EditorAssetTool` 默认在工程已有的 Addressables 设置中按 `inventory/icons/star` 精确匹配主资产，区分大小写。设置缺失、地址未找到或对应多个资产时，控件显示替代图标，悬停可查看原因。预览不启动资源服务，也不代表资产已发布到 Catalog。
+- 配置图标时，填写 Project ID 和项目内路径，例如 `inventory` 和 `icons/star`。使用内嵌选择器时，点下箭头选项目，再点圆点选资源地址。候选来自工程已有的 Addressables 配置。独立窗口中可将焦点移到图标按钮，按 Enter 打开菜单，按 Esc 取消。`EditorAssetTool` 默认在工程已有的 Addressables 设置中按 `inventory/icons/star` 精确匹配主资产，区分大小写。在配置窗口中展开「图标」，沿右侧方框核对图片，单击可定位原资产。收起后仍可查看地址末段，悬停可看完整地址。未配置时列表显示短横线。只填写一项、地址未找到或对应多个资产时，独立配置窗口显示警告，悬停可查看原因。资产已找到但 Unity 暂无预览时显示缺图标记。详情中的定位只指向已解析的项目资产。预览不启动资源服务，也不代表资产已发布到 Catalog。
 - 默认解析器由 Resource 编辑器安装，不覆盖已有的 `EditorAssetTool.PreviewResolver`。临时替换时保存并恢复原委托，显式清空会停用预览解析。
 - 剪贴板与序列化属性扩展的限制见 [Attributes](Attributes.md#编辑器剪贴板)，不要直接覆盖共享资源来实现预览。
 
 `ProjectSettingsScriptableObject<T>.Instance` 在设置缺失时会创建默认实例并保存。Gameplay 的 `BuffSystemSettings.AllEffectDatas` 读取也可能清理失效项、扫描 EffectData 并保存。因此做只读统计前应先核实调用的真实副作用和资产路径。
+
+### 给配表增加自绘字段
+
+普通的可见序列化字段会沿用窗口的自动排版。需要特殊交互时，可以在自己的 Editor 程序集中为该字段提供 `PropertyDrawer`，由 `PropertyField` 创建并绑定控件。不要在绘制时给目标对象直接赋值。
+
+**方法片段**　在已关联整数特性的 `PropertyDrawer` 类中重写 `public override VisualElement CreatePropertyGUI(SerializedProperty property)`，将以下代码放入方法体。文件引入 `UnityEditor` 和 `UnityEngine.UIElements`。选择条目，修改数值后撤销，再切换条目，字段会跟随当前绑定。
+
+```csharp
+return new IntegerField(property.displayName)
+{
+    bindingPath = property.propertyPath,
+    tooltip = property.tooltip
+};
+```
+
+显式标注的 [CustomPropertyGui](Attributes.md#custompropertygui) 继续使用 IMGUI。自定义绘制器自行决定内部控件和行数。宿主只提供外部间距和标签列，保留绘制器自身的多行与嵌套布局。提供专用 `CustomEditor` 的通用数据条目仍优先走该编辑器。
 
 ## ReorderableTreeView
 

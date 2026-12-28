@@ -160,7 +160,8 @@ namespace YLFramework.Editor.DataAssets
                     case 0:
                         if (data)
                         {
-                            var icon = IconInfoDrawer.GetPreview(data.icon?.projectName, data.icon?.iconName);
+                            var icon = EditorAssetTool.GetIconPreview(data.icon?.projectName, data.icon?.iconName)
+                                .ToGUIContent();
                             var preview = new Rect(rect.center.x - 10, rect.center.y - 10, 20, 20);
                             GUI.Label(preview, icon, icon.image ? GUIStyle.none : EditorStyles.centeredGreyMiniLabel);
                         }

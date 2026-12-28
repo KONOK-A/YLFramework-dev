@@ -193,6 +193,7 @@ namespace YLFramework.Editor.Buff
             _categoryFilter.style.minWidth = 0;
             _categoryFilter.style.overflow = Overflow.Hidden;
             _categoryFilter.style.textOverflow = TextOverflow.Ellipsis;
+            YLEditorIcon.Dropdown(_categoryFilter);
             YLEditorMenu.BindTrigger(_categoryFilter);
             _categoryFilter.clicked += () => CategoryMenu(_categoryFilter, null);
             _view.Toolbar.Add(_categoryFilter);

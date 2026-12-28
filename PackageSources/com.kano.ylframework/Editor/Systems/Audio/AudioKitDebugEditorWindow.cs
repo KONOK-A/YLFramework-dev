@@ -447,7 +447,7 @@ namespace YLFramework.Editor.Audio
                 caption.enableRichText = false;
                 YLEditorInteraction.ShowClippedText(toggle, caption);
                 // 序号跟随请求而非行号。同名请求出现、交换位置或声部被复用时保留原来请求的身份。
-                _number = AddLabel(toggle, "#" + number, "yl-muted");
+                _number = AddLabel(caption.parent, "#" + number, "yl-muted");
                 _number.name = "audio-counter";
                 _number.style.display = DisplayStyle.None;
                 _number.tooltip = "同名请求的会话内序号";

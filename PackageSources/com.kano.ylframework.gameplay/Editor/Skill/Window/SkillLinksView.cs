@@ -14,10 +14,7 @@ namespace YLFramework.Editor.Skill
         internal static Action Add(VisualElement parent, SkillsConfig table, SkillConfigData owner,
             Func<bool> isCurrent, Action<int> changed)
         {
-            var section = new Foldout { name = "skill-links", value = false };
-            section.AddToClassList("yl-form-section");
-            section.AddToClassList("yl-card");
-            parent.Add(section);
+            var section = GameplayWindowView.AddReferenceSection(parent, "skill-links", expanded: false, out var actions);
             int[] displayed = null;
             Refresh();
             return () =>
@@ -34,18 +31,12 @@ namespace YLFramework.Editor.Skill
 
             void Refresh(int reveal = -1)
             {
-                bool restoreFocus = GameplayWindowView.ClearReferences(section);
+                bool restoreFocus = GameplayWindowView.ClearReferences(section, actions);
                 // 已弹出的选择器保留发起时的快照，外部项目变更只与最近一次绑定的列表比较。
                 var original = owner.simultaneousSkillIds.ToArray();
                 displayed = original;
                 section.text = $"可同时释放的技能（{original.Length}）";
-                if (original.Length == 0)
-                {
-                    var empty = new Label("尚未添加关联技能。");
-                    empty.AddToClassList("yl-muted");
-                    section.Add(empty);
-                }
-                else
+                if (original.Length > 0)
                 {
                     var list = new ListView
                     {
@@ -65,11 +56,12 @@ namespace YLFramework.Editor.Skill
                     GameplayWindowView.AddReferenceList(section, list, original, CanEdit(), Edit);
                 }
 
-                var add = new Button { name = "skill-link-add", text = "添加技能 ▾" };
+                var add = new Button { name = "skill-link-add", text = "添加技能" };
+                YLEditorIcon.Dropdown(add);
                 add.AddToClassList("yl-secondary");
                 YLEditorMenu.BindTrigger(add);
                 add.clicked += () => Choose(add, -1);
-                section.Add(add);
+                actions.Add(add);
                 section.SetEnabled(CanEdit());
                 GameplayWindowView.RevealReference(section, add, reveal, restoreFocus);
 
@@ -100,6 +92,7 @@ namespace YLFramework.Editor.Skill
                                     index < 0 ? null : original[index]))
                             {
                                 changed(version);
+                                section.value = true;
                                 Refresh(index < 0 ? original.Length : index);
                             }
                         });
@@ -164,6 +157,7 @@ namespace YLFramework.Editor.Skill
             {
                 AddToClassList("yl-form-row");
                 _choice.displayTooltipWhenElided = false;
+                YLEditorIcon.Dropdown(_choice);
                 _choice.clicked += () => _choose?.Invoke(_choice);
                 YLEditorMenu.BindTrigger(_choice);
                 Add(_choice);
@@ -173,7 +167,7 @@ namespace YLFramework.Editor.Skill
             internal void Bind(string text, bool hasTarget, Action<Button> choose, Action remove)
             {
                 _choice.EnableInClassList("yl-warning", !hasTarget);
-                _choice.text = text + "  ▾";
+                _choice.text = text;
                 _choice.tooltip = hasTarget ? "更换关联技能 · " + text : text + "，可重新选择技能或移除引用。";
                 _choose = choose;
                 _remove = remove;

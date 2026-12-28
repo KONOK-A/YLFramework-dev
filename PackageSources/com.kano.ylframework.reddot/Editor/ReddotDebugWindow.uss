@@ -114,6 +114,20 @@
     max-width: none;
     -unity-text-align: middle-left;
 }
+.yl-shell .reddot-source-row {
+    flex-direction: row;
+    justify-content: flex-start;
+    flex-shrink: 0;
+}
+.yl-shell .reddot-source-row .reddot-key {
+    flex: 0 1 132px;
+    -unity-text-overflow-position: middle;
+}
+.yl-shell .reddot-source-row .reddot-number {
+    flex-shrink: 0;
+    max-width: none;
+    -unity-text-align: middle-left;
+}
 .yl-shell #reddot-sources-title { margin: 10px 0 3px; font-size: 12px; }
 .yl-shell #reddot-value.reddot-changed {
     color: var(--yl-selected-text);

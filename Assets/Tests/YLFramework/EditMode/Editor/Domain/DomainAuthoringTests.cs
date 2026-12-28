@@ -18,6 +18,7 @@ using YLFramework.Mission;
 using YLFramework.Testing.EditorFixtures;
 using YLFramework.Skill;
 using YLFramework.Editor.Buff;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.Mission;
 using YLFramework.Editor.Skill;
 #if UNITY_6000_2_OR_NEWER
@@ -1045,6 +1046,11 @@ namespace YLFramework.Tests.Extensions.Domain
             [InspectorFieldProbe.Track, HideInInspector] public int hidden = 5;
         }
 
+        private sealed class EquipmentEntry : YLFramework.Equipment.EquipmentConfigData
+        {
+            [InspectorFieldProbe.Track] public int durability = 25;
+        }
+
         private sealed class ExtraEffect : EffectData
         {
             [InspectorFieldProbe.Track] public int bonus = 6;
@@ -1092,6 +1098,47 @@ namespace YLFramework.Tests.Extensions.Domain
             yield return Check(typeof(EquipmentTable), typeof(YLFramework.Editor.Equipment.EquipmentsConfigInspector),
                 locked: true);
             yield return Check(typeof(ExtraEffect), typeof(EffectDataInspector));
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator EquipmentIconKeepsTheFollowingFieldEditableAndBorrowsThePreview()
+        {
+            const string IconPath = "UI/Inventory/Seasons/Autumn/Equipment/ExpeditionSatchel";
+            var item = ScriptableObject.CreateInstance<EquipmentEntry>();
+            var borrowed = new Texture2D(2, 2);
+            var previous = EditorAssetTool.PreviewResolver;
+            try
+            {
+                item.icon.projectName = "ui";
+                item.icon.iconName = IconPath;
+                item.projectName = "gear";
+                item.assetName = "Prefabs/Satchel";
+                bool requested = false;
+                EditorAssetTool.PreviewResolver = (project, path) =>
+                {
+                    if (project == "ui" && path == IconPath)
+                    {
+                        requested = true;
+                        return borrowed;
+                    }
+                    return previous?.Invoke(project, path);
+                };
+
+                // 临时纹理不可定位。禁用范围应只包住预览按钮，不影响后面的业务字段。
+                yield return InspectorFieldProbe.Check(item,
+                    typeof(YLFramework.Editor.Equipment.EquipmentConfigDataInspector),
+                    nameof(EquipmentEntry.durability), editable: true);
+                Assert.That(requested, Is.True);
+                Assert.That(borrowed != null, Is.True);
+                Assert.That(item.icon.iconName, Is.EqualTo(IconPath));
+                Assert.That(item.assetName, Is.EqualTo("Prefabs/Satchel"));
+            }
+            finally
+            {
+                EditorAssetTool.PreviewResolver = previous;
+                UnityEngine.Object.DestroyImmediate(borrowed);
+                UnityEngine.Object.DestroyImmediate(item);
+            }
         }
 
         private static IEnumerator Check(Type targetType, Type inspectorType, bool locked = false)

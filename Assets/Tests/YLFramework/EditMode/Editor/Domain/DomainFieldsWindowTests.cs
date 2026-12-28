@@ -26,6 +26,11 @@ namespace YLFramework.Tests.Extensions.Domain
 {
     public sealed class GameplayWindowTests
     {
+        // ListView 会将公开焦点重定向到列表，断言需要区分各行实际获得焦点的子按钮。
+        internal static Focusable FocusedLeaf(VisualElement root) =>
+            (Focusable)typeof(FocusController).GetMethod("GetLeafFocusedElement",
+                BindingFlags.Instance | BindingFlags.NonPublic).Invoke(root.focusController, null);
+
         private sealed class DashSkill : SkillConfigData
         {
             [Tooltip("连续施放的最大次数")] public int charges = 2;
@@ -57,10 +62,17 @@ namespace YLFramework.Tests.Extensions.Domain
             [TextArea(2, 4)] public string hint = "沿石阶走到塔顶，\n再拉下灯室的开关。";
         }
 
+        private enum AimMode
+        {
+            [InspectorName("在移动中瞄准时优先跟随上一次锁定的目标")]
+            TrackPrevious
+        }
+
         private sealed class Longbow : EquipmentConfigData
         {
             public int attackPower = 32;
             public KeyCode aimKey = KeyCode.LeftShift;
+            public AimMode aimMode = AimMode.TrackPrevious;
             public Sprite reticle = null;
         }
 
@@ -276,16 +288,13 @@ namespace YLFramework.Tests.Extensions.Domain
                 yield return null;
             }
             details.ScrollTo(section);
-            // 滚动完成后再等一次重绘，避免图形设备仍保留上一项的内容。
-            window.Repaint();
-            yield return null;
             window.Repaint();
             yield return null;
             var number = property.Q<IntegerField>();
             Assert.That(number.worldBound.height, Is.Positive);
             Assert.That(details.contentViewport.worldBound.Overlaps(number.worldBound), Is.True);
             CheckLayout(window, details, section, number);
-            YLFramework.Testing.Editor.YLTestEntry.CaptureWindow(window, name);
+            yield return YLFramework.Testing.Editor.YLTestEntry.CaptureSettledWindow(window, name, number);
         }
 
         private static void CheckLayout(EditorWindow window, ScrollView details, Foldout section, IntegerField number)
@@ -302,6 +311,44 @@ namespace YLFramework.Tests.Extensions.Domain
                 var id = details.Q<IntegerField>(window is EffectConfigsWindow ? "effect-id" : "domain-id");
                 Assert.That(label.width, Is.EqualTo(compact ? 96 : 122).Within(1));
                 Assert.That(input.xMin, Is.EqualTo(id.Q(className: Input).worldBound.xMin).Within(1));
+            }
+            if (window is SkillWindow)
+            {
+                var slider = details.Q("domain-moveDistance").Q<Slider>();
+                var range = slider.Q(className: Input);
+                var value = slider.Q<TextField>();
+                Assert.That(range.worldBound.width, Is.InRange(160, 362));
+                Assert.That(value.worldBound.width, Is.GreaterThanOrEqualTo(48));
+                Assert.That(value.worldBound.xMax, Is.LessThanOrEqualTo(range.worldBound.xMax + 1));
+                var vector = details.Q("domain-launchOffset").Q<Vector2Field>();
+                Assert.That(vector.Q(className: Input).worldBound.width, Is.InRange(160, 362));
+                var components = vector.Query<FloatField>().ToList();
+                Assert.That(components, Has.Count.EqualTo(2));
+                foreach (var component in components)
+                {
+                    Assert.That(component.Q(className: Input).worldBound.width, Is.GreaterThan(32));
+                }
+            }
+            if (window is EquipmentWindow)
+            {
+                var source = details.Q("domain-equipmentType").Q(className: "yl-select-box");
+                Assert.That(source.worldBound.width, Is.InRange(100, 242));
+                Assert.That(source.Q<Label>().isElided, Is.False);
+                var key = details.Q("domain-aimKey").Q(className: Input);
+                Assert.That(key.worldBound.width, Is.InRange(100, 242));
+                Assert.That(key.worldBound.xMin, Is.EqualTo(input.xMin).Within(1));
+                var mode = details.Q("domain-aimMode").Q(className: Input);
+                Assert.That(mode.worldBound.width, Is.GreaterThan(key.worldBound.width));
+                Assert.That(mode.worldBound.xMax, Is.LessThanOrEqualTo(details.contentViewport.worldBound.xMax + 1));
+                Assert.That(mode.Q<TextElement>().isElided, Is.False);
+                Assert.That(details.Q("domain-reticle").Q(className: Input).worldBound.width,
+                    Is.GreaterThan(key.worldBound.width));
+            }
+            if (window is EffectConfigsWindow)
+            {
+                var color = details.Q("domain-shieldColor").Q(className: Input);
+                Assert.That(color.worldBound.width, Is.InRange(110, 182));
+                Assert.That(color.worldBound.xMin, Is.EqualTo(input.xMin).Within(1));
             }
             if (window is SkillWindow or BuffConfigsWindow or MissionWindow)
             {
@@ -416,6 +463,147 @@ namespace YLFramework.Tests.Extensions.Domain
             {
                 window.Close();
                 Object.DestroyImmediate(skill);
+                Object.DestroyImmediate(table);
+            }
+        }
+
+        [UnityTest, Category("YL.Window")]
+        public IEnumerator IconPreviewFollowsItsAddressAndStaysIndependentOfTheEquipmentSource()
+        {
+            const string Path = "Icons/Weapons/Bow.png";
+            var table = ScriptableObject.CreateInstance<EquipmentsConfig>();
+            var item = ScriptableObject.CreateInstance<EquipmentConfigData>();
+            table.Equipments.Add(item);
+            item.parent = table;
+            item.id = 103;
+            item.name = item.id.ToString();
+            item.icon.projectName = "ui";
+            item.icon.iconName = Path;
+            item.projectName = "models";
+            item.assetName = "Weapons/Bow";
+            var window = ScriptableObject.CreateInstance<E0ReorderableTestWindow>();
+            var previous = EditorAssetTool.PreviewResolver;
+            try
+            {
+                int queries = 0;
+                var script = MonoScript.FromScriptableObject(table);
+                EditorAssetTool.PreviewResolver = (project, path) =>
+                {
+                    queries++;
+                    return project == "ui" && path == Path ? script : null;
+                };
+                window.ShowUtility();
+                window.position = new Rect(80, 80, 540, 450);
+                var root = window.rootVisualElement;
+                Assert.That(YLEditorTheme.Apply(root), Is.True);
+                using var fields = new DomainFields(item, (_, _) => { }, table);
+                var basic = fields.AddSection(root, "基础信息", "icon");
+                fields.AddSection(root, "来源设置", "equipmentType", "projectName", "assetName");
+                var icon = root.Q<Foldout>("domain-icon");
+                Assert.That(icon.text, Does.EndWith("Weapons/Bow.png"));
+                Assert.That(icon.tooltip, Is.EqualTo("ui/" + Path));
+                Assert.That(queries, Is.Zero, "收起的图标字段不应查询资产。");
+                icon.value = true;
+                var locate = icon.Q<Button>("domain-preview");
+                var projectField = icon.Q<TextField>("domain-icon.projectName");
+                var pathField = icon.Q<TextField>("domain-icon.iconName");
+                Assert.That(projectField.isDelayed && pathField.isDelayed, Is.True);
+                Assert.That(locate.userData, Is.SameAs(script));
+                yield return null;
+                Assert.That(locate.worldBound.height, Is.Positive);
+                Assert.That(locate.worldBound.xMin, Is.GreaterThan(pathField.parent.Q<Button>().worldBound.xMax));
+                CheckPicker(projectField, "chevron-right");
+                CheckPicker(pathField, "circle-dot");
+                CheckPicker(root.Q<TextField>("domain-projectName"), "chevron-right");
+                CheckPicker(root.Q<TextField>("domain-assetName"), "circle-dot");
+
+                void CheckPicker(TextField field, string glyph)
+                {
+                    var box = field.Q(className: "unity-base-field__input");
+                    var button = field.parent.Q<Button>();
+                    Assert.That(button.worldBound.center.y, Is.EqualTo(box.worldBound.center.y).Within(1));
+                    Assert.That(button.worldBound.xMax, Is.EqualTo(box.worldBound.xMax).Within(1));
+                    Assert.That(button.worldBound.width, Is.EqualTo(26).Within(1));
+                    Assert.That(box.resolvedStyle.paddingRight, Is.GreaterThanOrEqualTo(26));
+                    Assert.That(button.tooltip, Does.Contain(field.label));
+                    Assert.That(button.Q(className: "yl-icon-" + glyph), Is.Not.Null);
+                    Assert.That(root.panel.Pick(button.worldBound.center), Is.SameAs(button));
+                    var textHit = root.panel.Pick(box.LocalToWorld(box.contentRect.center));
+                    Assert.That(textHit == box || box.Contains(textHit), Is.True);
+                }
+                Assert.That(locate.worldBound.height, Is.EqualTo(locate.worldBound.width).Within(1));
+                Assert.That(pathField.worldBound.xMax, Is.EqualTo(projectField.worldBound.xMax).Within(1));
+
+                var picker = pathField.parent.Q<Button>();
+                picker.Focus();
+                yield return null;
+                window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.Return });
+                window.SendEvent(new Event { type = EventType.KeyUp, keyCode = KeyCode.Return });
+                yield return null;
+                Assert.That(root.panel.visualTree.Q("workbench-menu"), Is.Not.Null);
+                window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape });
+                window.SendEvent(new Event { type = EventType.KeyUp, keyCode = KeyCode.Escape });
+                yield return null;
+                Assert.That(root.panel.visualTree.Q("workbench-menu"), Is.Null);
+                Assert.That(item.icon.iconName, Is.EqualTo(Path));
+
+                var image = locate.Q<Image>().image;
+                int beforeDetach = queries;
+                basic.RemoveFromHierarchy();
+                Assert.That(icon.panel, Is.Null);
+                root.Insert(0, basic);
+                Assert.That(icon.panel, Is.SameAs(root.panel));
+                Assert.That(icon.value, Is.True);
+                Assert.That(icon.text, Does.EndWith("Weapons/Bow.png"));
+                Assert.That(icon.tooltip, Is.EqualTo("ui/" + Path));
+                Assert.That(pathField.value, Is.EqualTo(Path));
+                Assert.That(locate.userData, Is.SameAs(script));
+                Assert.That(locate.Q<Image>().image, Is.SameAs(image));
+                Assert.That(queries, Is.EqualTo(beforeDetach));
+
+                projectField.value = "missing";
+                Assert.That(locate.enabledSelf, Is.False);
+                Assert.That(locate.userData, Is.Null);
+                Assert.That(icon.Q<Label>("domain-preview-issue").text, Does.Contain("资源预览失败"));
+                icon.value = false;
+                Assert.That(icon.text, Does.Contain("预览失败"));
+                icon.value = true;
+                projectField.value = "ui";
+                Assert.That(locate.userData, Is.SameAs(script));
+                pathField.value = "Icons/Rewards/Bow.png";
+                Assert.That(locate.userData, Is.Null);
+                Assert.That(icon.text, Does.EndWith("Rewards/Bow.png"));
+                pathField.value = Path;
+                Assert.That(locate.userData, Is.SameAs(script));
+
+                var source = root.Q<YLEditorMenu.SelectField<int>>("domain-equipmentType");
+                source.value = (int)EquipmentType.Script;
+                root.Q<TextField>("domain-assetName").value = "ignored";
+                Assert.That(item.assetName, Is.EqualTo("Weapons/Bow"));
+                Assert.That(root.Q<TextField>("domain-assetName").value, Is.EqualTo(item.assetName));
+                source.value = (int)EquipmentType.Asset;
+                Assert.That(item.projectName, Is.EqualTo("models"));
+                Assert.That(item.icon.projectName, Is.EqualTo("ui"));
+                Assert.That(item.icon.iconName, Is.EqualTo(Path));
+                Assert.That(locate.userData, Is.SameAs(script));
+                table.Equipments.Remove(item);
+                pathField.value = "late-edit";
+                Assert.That(item.icon.iconName, Is.EqualTo(Path));
+                Assert.That(pathField.value, Is.EqualTo(Path));
+                fields.Dispose();
+                Assert.That(locate.enabledSelf, Is.False);
+                Assert.That(locate.userData, Is.Null);
+                Assert.That(locate.Q<Image>().image, Is.Null);
+                root.Clear();
+                Assert.That(locate.userData, Is.Null);
+                Assert.That(locate.Q<Image>().image, Is.Null);
+            }
+            finally
+            {
+                EditorAssetTool.PreviewResolver = previous;
+                window.Close();
+                Undo.ClearUndo(item);
+                Object.DestroyImmediate(item);
                 Object.DestroyImmediate(table);
             }
         }

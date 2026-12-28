@@ -37,6 +37,8 @@ namespace YLFramework.Editor.StateMachine
         /// <summary>以状态图标和「状态」标题代替代理对象的默认 Inspector 标题。</summary>
         protected override void OnHeaderGUI()
         {
+            // Unity 会把扩展头部向上收进原生标题的底部留白。
+            using var header = new GUILayout.HorizontalScope("In BigTitle");
             var icon = EditorGUIUtility.IconContent("icons/processed/unityeditor/animations/animatorstate icon.asset");
             EditorGUILayout.LabelField(new GUIContent("状态", icon.image), EditorStyles.boldLabel);
         }

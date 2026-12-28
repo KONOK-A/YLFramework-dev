@@ -245,7 +245,7 @@ namespace YLFramework.Editor.StateMachine
             AddTab(Page.Details, "details", "详情");
             if (!includeCanvas)
             {
-                IconButton(tabs, "fsm-collapse", FsmGlyph.Sidebar, "收起侧栏", () => ToggleSidebar(true));
+                IconButton(tabs, "fsm-collapse", "panel-right-close", "收起侧栏", () => ToggleSidebar(true));
             }
             parent.Add(tabs);
             return tabs;
@@ -528,17 +528,15 @@ namespace YLFramework.Editor.StateMachine
             _dirty = new Label("未保存") { name = "fsm-dirty", tooltip = "有未保存的配置修改。" };
             footer.Add(_dirty);
             _conditions = AddButton(footer, "fsm-toggle-conditions", "条件", ToggleConditions);
-            AddGlyph(_conditions, FsmGlyph.Eye);
+            YLEditorIcon.Leading(_conditions, "eye");
             _zoomTools = new VisualElement { name = "fsm-zoom-tools" };
             footer.Add(_zoomTools);
-            _zoomOut = AddButton(_zoomTools, "fsm-zoom-out", "−", () => ZoomBy(1 / 1.2f));
-            _zoomOut.tooltip = "缩小画布";
+            _zoomOut = IconButton(_zoomTools, "fsm-zoom-out", "minus", "缩小画布", () => ZoomBy(1 / 1.2f));
             _zoomPercent = 0;
             _zoom = AddButton(_zoomTools, "fsm-zoom", "100%", () => ZoomTo(1));
             _zoom.tooltip = "恢复 100% 缩放";
-            _zoomIn = AddButton(_zoomTools, "fsm-zoom-in", "+", () => ZoomBy(1.2f));
-            _zoomIn.tooltip = "放大画布";
-            _fit = IconButton(footer, "fsm-center", FsmGlyph.Fit, "适应画布  A", () => _graphGui.FitLayer());
+            _zoomIn = IconButton(_zoomTools, "fsm-zoom-in", "plus", "放大画布", () => ZoomBy(1.2f));
+            _fit = IconButton(footer, "fsm-center", "scan", "适应画布  A", () => _graphGui.FitLayer());
         }
 
         private void ToggleConditions()

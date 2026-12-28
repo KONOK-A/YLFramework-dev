@@ -415,7 +415,8 @@ namespace YLFramework.Editor.Resource
             _shade.RegisterCallback<PointerDownEvent>(_ => CloseDetail());
             _detail = Styled(new VisualElement { name = "workbench-analysis-detail" }, "yl-analysis-detail");
             var bar = Styled(new VisualElement(), "yl-analysis-heading");
-            _previous = Button("‹ 返回", "yl-secondary", Previous);
+            _previous = Button("返回", "yl-secondary", Previous);
+            YLEditorIcon.Leading(_previous, "arrow-left");
             _previous.name = "workbench-analysis-previous";
             _detailTitle = Styled(LiteralLabel(""), "yl-card-title", "yl-analysis-title");
             _detailTitle.name = "workbench-analysis-detail-title";
@@ -638,13 +639,14 @@ namespace YLFramework.Editor.Resource
         private Button BundleLink(Bundle target, string caption, string key)
         {
             string name = "workbench-analysis-" + key;
-            var link = Button(caption + "  ›", "yl-secondary", () =>
+            var link = Button(caption, "yl-secondary", () =>
             {
                 _history.Push((_current, target, name, _detailBody.scrollOffset));
                 Display(target);
                 _detailTitle.Focus();
             });
             link.name = name;
+            YLEditorIcon.Trailing(link, "chevron-right");
             link.tooltip = target.Data.Name;
             link.userData = target;
             return Styled(link, "yl-analysis-link", "yl-tool-action");

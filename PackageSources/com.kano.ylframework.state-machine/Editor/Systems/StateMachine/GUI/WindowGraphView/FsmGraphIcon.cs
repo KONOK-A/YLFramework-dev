@@ -6,8 +6,7 @@ namespace YLFramework.Editor.StateMachine
 {
     internal enum FsmGlyph
     {
-        State, Nested, Any, Entry, Up, Default, Running, Next, Graph, Fit, Eye, Sidebar, Save, Locate, Inspect, Relation, Back,
-        Bool, Int, Float, Trigger, Forward, More
+        State, Nested, Any, Entry, Up, Default, Running, Next, Graph, Relation, Bool, Int, Float, Trigger, Forward
     }
 
     /// <summary>画布和详情共用的状态图符号。尺寸随控件缩放，颜色由所在行的样式决定。</summary>
@@ -97,12 +96,6 @@ namespace YLFramework.Editor.StateMachine
                     Line(9, 6.5f);
                     painter.ClosePath();
                     break;
-                case FsmGlyph.More:
-                    Circle(3, 8, 1.35f);
-                    Circle(8, 8, 1.35f);
-                    Circle(13, 8, 1.35f);
-                    painter.Fill();
-                    return;
                 case FsmGlyph.Forward:
                     Move(1, 8);
                     Line(14, 8);
@@ -110,31 +103,12 @@ namespace YLFramework.Editor.StateMachine
                     Line(14, 8);
                     Line(9, 13);
                     break;
-                case FsmGlyph.Inspect:
-                    Move(6, 3);
-                    Line(2, 3);
-                    Line(2, 14);
-                    Line(13, 14);
-                    Line(13, 10);
-                    Move(8, 8);
-                    Line(14, 2);
-                    Move(9, 2);
-                    Line(14, 2);
-                    Line(14, 7);
-                    break;
                 case FsmGlyph.Relation:
                     Move(2, 14);
                     Line(14, 2);
                     Move(4, 2);
                     Line(14, 2);
                     Line(14, 12);
-                    break;
-                case FsmGlyph.Back:
-                    Move(7, 2);
-                    Line(1, 8);
-                    Line(7, 14);
-                    Move(1, 8);
-                    Line(15, 8);
                     break;
                 case FsmGlyph.Graph:
                     Box(1, 6, 4, 4);
@@ -146,56 +120,6 @@ namespace YLFramework.Editor.StateMachine
                     Line(8, 3);
                     Line(8, 13);
                     Line(11, 13);
-                    break;
-                case FsmGlyph.Fit:
-                    Move(1, 5);
-                    Line(1, 1);
-                    Line(5, 1);
-                    Move(11, 1);
-                    Line(15, 1);
-                    Line(15, 5);
-                    Move(15, 11);
-                    Line(15, 15);
-                    Line(11, 15);
-                    Move(5, 15);
-                    Line(1, 15);
-                    Line(1, 11);
-                    Box(5.5f, 5.5f, 5, 5);
-                    break;
-                case FsmGlyph.Eye:
-                    Move(1, 8);
-                    painter.BezierCurveTo(Point(5, 1), Point(11, 1), Point(15, 8));
-                    painter.BezierCurveTo(Point(11, 15), Point(5, 15), Point(1, 8));
-                    Circle(8, 8, 2);
-                    break;
-                case FsmGlyph.Sidebar:
-                    Box(1.5f, 2, 13, 12);
-                    Move(10, 2);
-                    Line(10, 14);
-                    Move(4.5f, 6);
-                    Line(6.5f, 8);
-                    Line(4.5f, 10);
-                    break;
-                case FsmGlyph.Save:
-                    Move(1.5f, 1.5f);
-                    Line(11, 1.5f);
-                    Line(14.5f, 5);
-                    Line(14.5f, 14.5f);
-                    Line(1.5f, 14.5f);
-                    painter.ClosePath();
-                    Box(5, 1.5f, 5, 5);
-                    Box(4.5f, 9, 7, 5.5f);
-                    break;
-                case FsmGlyph.Locate:
-                    Circle(8, 8, 5);
-                    Move(8, 1);
-                    Line(8, 4);
-                    Move(8, 12);
-                    Line(8, 15);
-                    Move(1, 8);
-                    Line(4, 8);
-                    Move(12, 8);
-                    Line(15, 8);
                     break;
                 case FsmGlyph.State:
                     Circle(8, 8, 6);

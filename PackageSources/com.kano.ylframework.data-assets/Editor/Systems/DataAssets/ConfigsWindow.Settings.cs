@@ -102,12 +102,13 @@ namespace YLFramework.Editor.DataAssets
                     RequestRefresh();
                 }
             });
-            _more = AddButton(_settings, "data-more", "更多 ▾", () =>
+            _more = AddButton(_settings, "data-more", "更多", () =>
             {
                 var menu = new YLEditorMenu();
                 menu.Add("删除配表…", () => DeleteRoot(root), _canEditRoot ? null : "当前配表只读", isDangerous: true);
                 menu.Open(_more);
             });
+            YLEditorIcon.Dropdown(_more);
             YLEditorMenu.BindTrigger(_more);
         }
 

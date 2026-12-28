@@ -40,6 +40,10 @@ namespace YLFramework.Tests.Extensions.Domain
                     yield return null;
                 }
                 Assert.That(back.worldBound.width, Is.GreaterThan(10));
+                var arrow = back.Q(className: "yl-icon-arrow-left");
+                Assert.That(arrow.worldBound.width, Is.Positive);
+                Assert.That(back.worldBound.Contains(arrow.worldBound.center), Is.True);
+                Assert.That(arrow.pickingMode, Is.EqualTo(PickingMode.Ignore));
                 var title = root.Q<Label>("gameplay-name");
                 Assert.That(title.text, Does.Contain(owner.skillName));
                 Assert.That(title.worldBound.width, Is.GreaterThan(20));
@@ -278,7 +282,8 @@ namespace YLFramework.Tests.Extensions.Domain
                 var root = window.rootVisualElement;
                 yield return null;
                 var links = root.Q<Foldout>("skill-links");
-                links.value = true;
+                Assert.That(links.value, Is.False);
+                Assert.That(links.contentContainer.childCount, Is.Zero);
                 foreach (int id in new[] { 102, 103 })
                 {
                     var name = id == 102 ? "skill-link-add" : "skill-link-choice";
@@ -286,6 +291,13 @@ namespace YLFramework.Tests.Extensions.Domain
                     var button = root.Q<Button>(name);
                     root.Q<ScrollView>("gameplay-details").ScrollTo(button);
                     yield return WaitFor(() => CanPick(button), "关联按钮可点击");
+                    if (id == 102)
+                    {
+                        var heading = links.Q<Toggle>().worldBound;
+                        Assert.That(button.worldBound.center.y, Is.EqualTo(heading.center.y).Within(2));
+                        Assert.That(button.worldBound.xMin, Is.GreaterThanOrEqualTo(heading.xMax - 1));
+                    }
+                    bool expanded = links.value;
                     foreach (var type in new[] { EventType.MouseDown, EventType.MouseUp })
                     {
                         window.SendEvent(new Event { type = type, button = 0, clickCount = 1, mousePosition = button.worldBound.center });
@@ -293,6 +305,8 @@ namespace YLFramework.Tests.Extensions.Domain
 
                     var panel = root.panel.visualTree;
                     yield return WaitFor(() => HasFocus(panel.Q<ToolbarSearchField>("skill-link-search")), "菜单搜索框获得焦点");
+                    Assert.That(links.value, Is.EqualTo(expanded), "操作按钮不应切换折叠状态。");
+                    Assert.That(panel.Query<ToolbarSearchField>("skill-link-search").ToList(), Has.Count.EqualTo(1));
                     var search = panel.Q<ToolbarSearchField>("skill-link-search");
                     var menu = panel.Q("workbench-menu");
                     search.value = "拍击";
@@ -308,6 +322,8 @@ namespace YLFramework.Tests.Extensions.Domain
                     yield return WaitFor(() => menu.panel == null && owner.simultaneousSkillIds.Contains(id),
                         "菜单关闭并提交当前候选");
                     Assert.That(owner.simultaneousSkillIds, Is.EqualTo(new[] { id }));
+                    yield return WaitFor(() => links.Q<Button>("skill-link-choice") is Button active &&
+                        GameplayWindowTests.FocusedLeaf(root) == active, "键盘提交后应能直接操作刚添加或替换的关联");
                     yield return WaitForVersionCheck(root);
                     Assert.That(root.Q<Foldout>("skill-links"), Is.SameAs(links));
                     Assert.That(links.value, Is.True, "关联提交后不应因刷新而收起原列表。");
@@ -547,6 +563,9 @@ namespace YLFramework.Tests.Extensions.Domain
                     window.SendEvent(new Event { type = type, button = 0, clickCount = 1, mousePosition = remove.worldBound.center });
                 }
                 Assert.That(buff.effects, Is.Empty);
+                Assert.That(links.contentContainer.childCount, Is.Zero);
+                Assert.That(links.Query<Button>("buff-effect-add").ToList(), Has.Count.EqualTo(1));
+                Assert.That(links.Query<Button>().ToList().Count(button => button.text == "打开效果配置"), Is.EqualTo(1));
                 yield return WaitForVersionCheck(root);
                 Assert.That(root.Q<Foldout>("buff-effects"), Is.SameAs(links));
                 buff.buffName = "外部改名";

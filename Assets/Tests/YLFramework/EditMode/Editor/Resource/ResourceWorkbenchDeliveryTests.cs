@@ -749,7 +749,9 @@ namespace YLFramework.Tests.Resource
                 Assert.That(first.value, Is.EqualTo("shared/second"));
                 Submit(root.Q<Button>("workbench-extraction-cancel"));
                 Assert.That(_settings.FindGroup("A_Block").entries, Is.Empty);
-                Assert.That(root.Q<Button>("workbench-analysis-back").text, Is.EqualTo("‹ 返回构建与交付"));
+                var back = root.Q<Button>("workbench-analysis-back");
+                Assert.That(back.text, Is.EqualTo("返回构建与交付"));
+                Assert.That(back.Q<YLEditorIcon>(className: "yl-icon-arrow-left"), Is.Not.Null);
                 var extract = root.Q<Button>("workbench-analysis-extract");
                 yield return WaitFor(() => root.focusController.focusedElement == extract);
                 Submit(extract);
@@ -1633,6 +1635,11 @@ namespace YLFramework.Tests.Resource
                 Assert.That(updateInput.worldBound.xMin, Is.EqualTo(input.worldBound.xMin).Within(1));
                 AssertBuildAction(chooseFull, fullBuild, sameRow: width == 1280);
                 AssertBuildAction(chooseUpdate, updateBuild, sameRow: width == 1280);
+                if (width == 1280)
+                {
+                    Assert.That(chooseUpdate.worldBound.xMin, Is.EqualTo(chooseFull.worldBound.xMin).Within(tolerance));
+                    Assert.That(updateBuild.worldBound.xMin, Is.EqualTo(fullBuild.worldBound.xMin).Within(tolerance));
+                }
                 var style = bar.resolvedStyle;
                 Assert.That(style.flexWrap, Is.EqualTo(Wrap.Wrap));
                 var borders = new[] { style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth };
@@ -1683,7 +1690,7 @@ namespace YLFramework.Tests.Resource
                 var card = root.Q(cardName);
                 var help = card.Q<Button>(helpName);
                 var note = card.Q<Label>(helpName + "-note");
-                Assert.That(help.text, Is.EqualTo("?"));
+                AssertHelpIcon(help);
                 Assert.That(help.parent, Is.SameAs(card.Q(className: "yl-help-heading-content").parent));
                 Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Submit(help);
@@ -1749,7 +1756,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(toggle.parent.parent, Is.SameAs(bar));
             Assert.That(codePanel.parent.parent, Is.SameAs(bar.parent));
             Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.Flex));
-            Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
+            AssertCodeToggle(toggle, expanded: true);
             Assert.That(bar.Q<Foldout>(), Is.Null);
             var code = codePanel.Q<Label>(className: "yl-delivery-code-text");
             var highlight = codePanel.Q<Label>("workbench-reference-code-highlight");
@@ -1786,7 +1793,7 @@ namespace YLFramework.Tests.Resource
 
             Submit(toggle);
             Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.None));
-            Assert.That(toggle.text, Is.EqualTo("查看代码 ▾"));
+            AssertCodeToggle(toggle, expanded: false);
             yield return null;
             var copyBounds = copy.worldBound;
             yield return AssertClipboardCopy(generatedCode, () => Submit(copy));
@@ -1803,7 +1810,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(root.Q<Label>("workbench-copy-feedback"), Is.SameAs(copyFeedback));
 
             Submit(toggle);
-            Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
+            AssertCodeToggle(toggle, expanded: true);
             Assert.That(codePanel.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             yield return WaitFor(() => code.contentRect.width > 0 && highlight.contentRect.width > 0);
             Assert.That(highlight.contentRect.width, Is.EqualTo(code.contentRect.width).Within(layoutTolerance));
@@ -1895,6 +1902,10 @@ namespace YLFramework.Tests.Resource
             yield return OpenDelivery(openConstants: true);
 
             var root = _window.rootVisualElement;
+            var heading = root.Q<Button>("workbench-reference-section-toggle");
+            var caption = heading.MeasureTextSize(heading.text, 0, VisualElement.MeasureMode.Undefined,
+                0, VisualElement.MeasureMode.Undefined);
+            Assert.That(heading.contentRect.width + 1, Is.GreaterThanOrEqualTo(caption.x));
             var directory = root.Q<TextField>("workbench-reference-directory");
             var output = _root + "/References";
             directory.value = output;
@@ -1926,7 +1937,7 @@ namespace YLFramework.Tests.Resource
             Assert.That(root.Q<Label>(className: "yl-delivery-code-text"), Is.SameAs(source));
             Assert.That(root.Q<Label>("workbench-reference-code-highlight"), Is.SameAs(highlight));
             Assert.That(root.Q<Button>("workbench-reference-toggle-code"), Is.SameAs(toggle));
-            Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
+            AssertCodeToggle(toggle, expanded: true);
             Assert.That(code.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             Assert.That(source.text, Does.Contain("preview/current-25").And.Not.Contain("preview/original-25"));
             Assert.That(highlight.text, Does.Contain("preview/current-25").And.Not.Contain("preview/original-25"));
@@ -1941,7 +1952,7 @@ namespace YLFramework.Tests.Resource
             var other = root.Q<ScrollView>("workbench-reference-code");
             Assert.That(other, Is.Not.SameAs(code));
             Assert.That(other.style.display.value, Is.EqualTo(DisplayStyle.Flex));
-            Assert.That(toggle.text, Is.EqualTo("收起代码 ▴"));
+            AssertCodeToggle(toggle, expanded: true);
             Assert.That(Directory.Exists(output), Is.False);
         }
 
@@ -3430,6 +3441,16 @@ namespace YLFramework.Tests.Resource
             Assert.That(original.ReadText() == replacement, Is.True);
         }
 
+        internal static void AssertHelpIcon(Button help)
+        {
+            Assert.That(help.text, Is.Null.Or.Empty);
+            Assert.That(help.tooltip, Is.EqualTo("展开说明"));
+            var icon = help.Q<YLEditorIcon>();
+            Assert.That(icon, Is.Not.Null);
+            Assert.That(icon.ClassListContains("yl-icon-circle-question-mark"), Is.True);
+            Assert.That(icon.pickingMode, Is.EqualTo(PickingMode.Ignore));
+        }
+
         internal static IEnumerator AssertMenuCopy(VisualElement root, string expected, string feedback,
             Action<Action<string>> setWriter, Action click)
         {
@@ -3612,6 +3633,14 @@ namespace YLFramework.Tests.Resource
 #endif
         }
 
+        private static void AssertCodeToggle(Button toggle, bool expanded)
+        {
+            Assert.That(toggle.text, Is.EqualTo(expanded ? "收起代码" : "查看代码"));
+            var chevron = toggle.Q<YLEditorIcon>(className: "yl-icon-chevron-right");
+            Assert.That(chevron.pickingMode, Is.EqualTo(PickingMode.Ignore));
+            Assert.That(toggle.ClassListContains("yl-disclosure-open"), Is.EqualTo(expanded));
+        }
+
         private static void AssertCodeReviewUnavailable(VisualElement bar, string hint)
         {
             var summary = bar.Q<Label>("workbench-reference-summary");
@@ -3619,7 +3648,7 @@ namespace YLFramework.Tests.Resource
             var copy = bar.Q<Button>("workbench-reference-copy");
             Assert.That(toggle.parent, Is.SameAs(summary.parent));
             Assert.That(copy.parent, Is.SameAs(summary.parent));
-            Assert.That(toggle.text, Is.EqualTo("查看代码 ▾"));
+            AssertCodeToggle(toggle, expanded: false);
             Assert.That(copy.text, Is.EqualTo("复制代码"));
             Assert.That(toggle.enabledSelf, Is.False);
             Assert.That(copy.enabledSelf, Is.False);

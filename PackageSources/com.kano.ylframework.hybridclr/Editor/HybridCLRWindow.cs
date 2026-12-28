@@ -35,6 +35,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         private VisualElement _resultTab;
         private ScrollView _profilePane;
         private ScrollView _buildPane;
+        private VisualElement _resultPage;
         private ScrollView _resultPane;
         private Label _target;
         private Label _baseOwner;
@@ -44,6 +45,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
         private Label _saveHint;
         private Button _saveBeforeBuild;
         private Label _resultTitle;
+        private Button _copyReport;
         private VisualElement _staleRow;
         private Label _stale;
         private Label _inspectionWarnings;
@@ -114,7 +116,10 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             _panes = AddRow(_view, "hybrid-panes");
             _profilePane = AddPane(_panes, "hybrid-fields");
             _buildPane = AddPane(_panes, "hybrid-build");
-            _resultPane = AddPane(_panes, "hybrid-result");
+            _resultPage = new VisualElement { name = "hybrid-result-page" };
+            _panes.Add(_resultPage);
+            _staleRow = AddRow(_resultPage, "hybrid-stale-row");
+            _resultPane = AddPane(_resultPage, "hybrid-result");
             BuildActions();
             _footer = AddText(_view, "", "yl-muted");
             _footer.name = "hybrid-status";
@@ -208,7 +213,7 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             _resultTab.EnableInClassList("yl-tab-active", _page == Page.Result);
             _profilePane.style.display = profile && (_isWide || _page == Page.Profile) ? DisplayStyle.Flex : DisplayStyle.None;
             _buildPane.style.display = profile && showBuild ? DisplayStyle.Flex : DisplayStyle.None;
-            _resultPane.style.display = profile && _page == Page.Result ? DisplayStyle.Flex : DisplayStyle.None;
+            _resultPage.style.display = profile && _page == Page.Result ? DisplayStyle.Flex : DisplayStyle.None;
             // 退出编辑页可能刚提交字段，不等下一次 Inspector 刷新才更新构建权限。
             RefreshState();
         }
@@ -402,21 +407,26 @@ namespace YLFramework.Integrations.HybridCLR.Editor
             if (_result != null)
             {
                 _result.RefreshProfileState();
-                _resultTitle.text = _result.IsStale ? "上次" + _result.Status : _result.Status;
-                _staleRow.style.display = _result.IsStale ? DisplayStyle.Flex : DisplayStyle.None;
+                bool stale = _result.IsStale;
+                _resultTitle.text = stale ? "上次" + _result.Status : _result.Status;
+                _resultTitle.EnableInClassList("yl-error", !stale && !_result.HasSucceeded);
+                _resultTitle.EnableInClassList("yl-success", !stale && _result.HasSucceeded);
+                _copyReport.text = stale ? "复制上次报告" : "复制报告";
+                _resultPane.EnableInClassList("hybrid-history", stale);
+                _staleRow.style.display = stale ? DisplayStyle.Flex : DisplayStyle.None;
                 _stale.text = _result.StaleReason;
                 // 旧检查的操作提示（例如要求保存已保存的配置）只留在历史报告中。
                 if (_inspectionWarnings != null)
                 {
-                    _inspectionWarnings.style.display = _result.IsStale ? DisplayStyle.None : DisplayStyle.Flex;
+                    _inspectionWarnings.style.display = stale ? DisplayStyle.None : DisplayStyle.Flex;
                 }
-                if (_page != Page.Result)
-                {
-                    status += "  ·  " + _result.Status;
-                }
-                if (_result.IsStale)
+                if (stale)
                 {
                     status += "  ·  修改前的结果";
+                }
+                else if (_page != Page.Result)
+                {
+                    status += "  ·  " + _result.Status;
                 }
             }
             _footer.style.display = showBuild && !ready && _result == null ? DisplayStyle.None : DisplayStyle.Flex;

@@ -415,7 +415,7 @@ namespace YLFramework.Editor.Resource
                 if (_extraction == transaction && Root.panel != null)
                 {
                     HasExtracted = true;
-                    _returnButton.text = "‹ 返回并检查配置";
+                    _returnButton.text = "返回并检查配置";
                     _checked.Clear();
                     EndExtraction();
                 }

@@ -80,6 +80,8 @@ namespace YLFramework.Editor.Overlap
             }
         }
 
+        private bool _singleTarget;
+        private Vector3 _centerHandleOffset;
         private bool _showGeometry = true;
         private bool _showSampling = true;
         private bool _showFilter = true;
@@ -110,9 +112,13 @@ namespace YLFramework.Editor.Overlap
         private int _hitCount;
         private bool TwoD => target is OverlapDetector2D;
         private Component Detector => (Component)target;
+        private bool HasSingleSceneSelection => _singleTarget && target && !EditorUtility.IsPersistent(target) &&
+            Selection.count == 1 && Selection.Contains(Detector.gameObject);
 
         private void OnEnable()
         {
+            // SceneView 按单个目标调用 OnSceneGUI，回调中不能再读取 targets。
+            _singleTarget = targets.Length == 1;
             // 预览独占工作区。取消选择或退出播放时，即使 Inspector 仍锁定此对象也应释放私有三维场景。
             EditorApplication.update += AutoSample;
             Selection.selectionChanged += ReleaseUnselectedWorkspace;
@@ -138,7 +144,7 @@ namespace YLFramework.Editor.Overlap
 
         private void ReleaseUnselectedWorkspace()
         {
-            if (!target || !Selection.Contains(Detector.gameObject))
+            if (!HasSingleSceneSelection)
             {
                 ReleaseWorkspace3D();
             }
@@ -580,8 +586,7 @@ namespace YLFramework.Editor.Overlap
                     EditorGUILayout.HelpBox("预览频率必须为有限正数，自动采样已暂停。", MessageType.Error);
                 }
             }
-            using (new EditorGUI.DisabledScope(!hasValidConfiguration || requiresPlayMode ||
-                !Selection.Contains(Detector.gameObject)))
+            using (new EditorGUI.DisabledScope(!hasValidConfiguration || requiresPlayMode || !HasSingleSceneSelection))
             {
                 if (GUILayout.Button(_previewStatus == null ? "查询预览" : "更新预览"))
                 {
@@ -631,8 +636,7 @@ namespace YLFramework.Editor.Overlap
 
         private void AutoSample()
         {
-            if (!_autoSample || targets.Length != 1 || !target || EditorUtility.IsPersistent(target) ||
-                !Selection.Contains(Detector.gameObject) || EditorApplication.isCompiling || EditorApplication.isUpdating ||
+            if (!_autoSample || !HasSingleSceneSelection || EditorApplication.isCompiling || EditorApplication.isUpdating ||
                 !OverlapShape3D.IsFinite(_previewFrequency) || _previewFrequency <= 0 || EditorApplication.timeSinceStartup < _nextSample)
             {
                 return;
@@ -1013,8 +1017,7 @@ namespace YLFramework.Editor.Overlap
         {
             // 只查询选中的子形状，预览不调用检测器 Sample，以免修改已提交接触或触发业务事件。
             ClearPreview();
-            if (targets.Length != 1 || !target || EditorUtility.IsPersistent(target) ||
-                !Selection.Contains(Detector.gameObject))
+            if (!HasSingleSceneSelection)
             {
                 SetPreviewError("请单选一个场景或 Prefab 模式中的实例，再查询预览。");
                 return;
@@ -1347,9 +1350,48 @@ namespace YLFramework.Editor.Overlap
             return OverlapShape3D.IsFinite(local.x) && OverlapShape3D.IsFinite(local.y);
         }
 
-        private void OnSceneGUI()
+        private void DrawCenterHandle(Vector3 center)
         {
-            if (targets.Length != 1 || EditorUtility.IsPersistent(target) || !Selection.Contains(Detector.gameObject) || ValidateConfiguration(Detector).Length != 0)
+            // Center 模式下物体和形状的移动轴可能重合。错开操作点，拖动中固定偏移以免跳变。
+            var camera = Camera.current.transform;
+            float size = HandleUtility.GetHandleSize(center);
+            if (GUIUtility.hotControl == 0)
+            {
+                var tool = UnityEditor.Tools.current;
+                _centerHandleOffset = Vector3.zero;
+                if ((tool == Tool.Move || tool == Tool.Transform) && !UnityEditor.Tools.hidden)
+                {
+                    var origin = HandleUtility.WorldToGUIPoint(center);
+                    var pivot = HandleUtility.WorldToGUIPoint(UnityEditor.Tools.handlePosition);
+                    var axis = HandleUtility.WorldToGUIPoint(center + camera.right * size);
+                    if ((pivot - origin).sqrMagnitude < (axis - origin).sqrMagnitude)
+                    {
+                        _centerHandleOffset = -(camera.right + camera.up) * (size * 1.1f);
+                    }
+                }
+            }
+
+            var handle = center + _centerHandleOffset;
+            if (_centerHandleOffset != Vector3.zero)
+            {
+                using var guide = new Handles.DrawingScope(Color.cyan);
+                Handles.DrawDottedLine(center, handle, 4);
+                Handles.Label(handle - (camera.right * 0.65f + camera.up * 0.16f) * size, "形状中心", EditorStyles.helpBox);
+            }
+            using var change = new EditorGUI.ChangeCheckScope();
+            var moved = Handles.PositionHandle(handle, Quaternion.identity);
+            if (change.changed)
+            {
+                // 未拖动的分量保持原值，尤其避免二维形状只拖 Z 时产生浮点误差和空撤销。
+                MoveCenter(Detector, _child, _centerHandleOffset == Vector3.zero ? moved : center + (moved - handle));
+                ClearPreview();
+            }
+        }
+
+        // Unity 从具体的 2D/3D Inspector 类型查找可继承的回调。
+        internal void OnSceneGUI()
+        {
+            if (!HasSingleSceneSelection || ValidateConfiguration(Detector).Length != 0)
             {
                 return;
             }
@@ -1369,13 +1411,7 @@ namespace YLFramework.Editor.Overlap
             }
             else
             {
-                EditorGUI.BeginChangeCheck();
-                Vector3 moved = Handles.PositionHandle(center, Quaternion.identity);
-                if (EditorGUI.EndChangeCheck())
-                {
-                    MoveCenter(Detector, _child, moved);
-                    ClearPreview();
-                }
+                DrawCenterHandle(center);
             }
             using var scope = new Handles.DrawingScope(Color.cyan);
             if (!TwoD)

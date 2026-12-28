@@ -132,7 +132,8 @@ namespace YLFramework.Editor.StateMachine
             bool canAdd = _canEditDetails && controller.parameters.Count > 0;
             if (_canEditDetails && !canAdd && _detailWindow)
             {
-                var create = new Button { name = "fsm-create-parameter", text = "+ 添加参数", tooltip = "先在参数页创建参数" };
+                var create = new Button { name = "fsm-create-parameter", text = "添加参数", tooltip = "先在参数页创建参数" };
+                YLEditorIcon.Leading(create, "plus");
                 create.clicked += () =>
                 {
                     if (CanNavigate(create, controller, edge))
@@ -148,7 +149,10 @@ namespace YLFramework.Editor.StateMachine
                 if (!multiple && HasConditions(edge))
                 {
                     add.AddToClassList("fsm-split-add");
-                    var more = new Button { name = "fsm-add-options", text = "▾", tooltip = "添加条件组 · 组间为 OR" };
+                    var more = new Button { name = "fsm-add-options", tooltip = "添加条件组 · 组间为 OR" };
+                    var arrow = new YLEditorIcon("chevron-right", 12);
+                    arrow.AddToClassList("yl-icon-down");
+                    more.Add(arrow);
                     YLEditorMenu.BindTrigger(more);
                     more.clicked += () =>
                     {
@@ -182,10 +186,11 @@ namespace YLFramework.Editor.StateMachine
                 var add = new Button
                 {
                     name = newGroup ? "fsm-add-group" : "fsm-add-condition",
-                    text = newGroup ? "+ 条件组" : "+ 条件",
+                    text = newGroup ? "条件组" : "条件",
                     tooltip = newGroup ? "添加条件组 · 组间为 OR" :
                         HasConditions(edge) ? "添加一条同时满足的条件 · AND" : "选择参数，添加条件"
                 };
+                YLEditorIcon.Leading(add, "plus");
                 add.clicked += () => Pick(add, group, newGroup);
                 parent.Add(add);
                 return add;
@@ -260,7 +265,7 @@ namespace YLFramework.Editor.StateMachine
                     int index = i;
                     row.clicked += () => JumpToParameter(row, controller, edge, group, item, index, data);
                     row.AddToClassList("fsm-link");
-                    row.Add(new FsmGraphIcon(FsmGlyph.Eye, 14));
+                    row.Add(new YLEditorIcon("eye"));
                     var expression = FsmConditionInspector.ComparisonText(item, data.parameterType);
                     var title = new Label(i > 0 ? "AND   " + expression : expression) { enableRichText = false };
                     title.AddToClassList("fsm-link-title");
@@ -453,7 +458,7 @@ namespace YLFramework.Editor.StateMachine
                 tooltip = item?.parameterName,
                 enableRichText = false
             };
-            parameter.Add(new Label("▾") { pickingMode = PickingMode.Ignore });
+            YLEditorIcon.Dropdown(parameter);
             parameter.SetEnabled(_canEditDetails && item != null && controller.parameters.Count != 0);
             row.Add(parameter);
             var data = FindParameter(controller, item?.parameterName);
@@ -479,7 +484,7 @@ namespace YLFramework.Editor.StateMachine
             }
 
             var more = new Button { name = "fsm-condition-more", tooltip = "查看参数与更多操作" };
-            more.Add(new FsmGraphIcon(FsmGlyph.More));
+            more.Add(new YLEditorIcon("ellipsis", 16));
             YLEditorMenu.BindTrigger(more);
             more.SetEnabled(_canEditDetails || data != null && _detailWindow);
             more.clicked += () =>

@@ -68,8 +68,14 @@ namespace YLFramework.Editor.Resource
                 isDelayed = true,
                 tooltip = _depthRow.tooltip
             };
-            var decrease = Button("−", "yl-secondary", () => _folderDepth.value--);
-            var increase = Button("+", "yl-secondary", () => _folderDepth.value++);
+            var decrease = Button("", "yl-secondary", () => _folderDepth.value--);
+            decrease.AddToClassList("yl-depth-step");
+            decrease.Add(new YLEditorIcon("minus"));
+            decrease.tooltip = "减少一级";
+            var increase = Button("", "yl-secondary", () => _folderDepth.value++);
+            increase.AddToClassList("yl-depth-step");
+            increase.Add(new YLEditorIcon("plus"));
+            increase.tooltip = "增加一级";
             decrease.SetEnabled(false);
             _depthRow.Add(decrease);
             _depthRow.Add(_folderDepth);

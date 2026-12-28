@@ -225,9 +225,15 @@ namespace YLFramework.Tests.Resource
                 Assert.That(summary.text, Does.Contain("LoadFailed").And.Contain("ScopeLoad").And.Contain("请求 13"));
                 var raw = root.Q<ScrollView>("workbench-event-raw");
                 var toggle = root.Q<Button>("workbench-event-toggle-raw");
+                var arrow = toggle.Q(className: "yl-icon-chevron-right");
+                Assert.That(arrow.resolvedStyle.backgroundImage.texture, Is.Not.Null);
+                Assert.That(arrow.pickingMode, Is.EqualTo(PickingMode.Ignore));
+                Assert.That(toggle.ClassListContains("yl-disclosure-open"), Is.False);
                 Assert.That(raw.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Submit(toggle);
                 yield return WaitFor(() => raw.contentViewport.layout.height > 0 && raw.Contains(detail));
+                Assert.That(toggle.ClassListContains("yl-disclosure-open"), Is.True);
+                Assert.That(arrow.worldBound.xMax, Is.LessThanOrEqualTo(toggle.worldBound.xMax));
                 yield return VerifySelection(1, "失败");
                 var more = root.Q<Button>("workbench-event-more");
                 Submit(more);
@@ -251,6 +257,8 @@ namespace YLFramework.Tests.Resource
                 Submit(help);
                 Submit(more);
                 Submit(toggle);
+                Assert.That(toggle.ClassListContains("yl-disclosure-open"), Is.False);
+                Assert.That(toggle.Q(className: "yl-icon-chevron-right"), Is.SameAs(arrow));
                 Assert.That(raw.style.display.value, Is.EqualTo(DisplayStyle.None));
                 list.SetSelection(2);
                 yield return VerifySelection(2, "取消");
@@ -449,7 +457,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(snapshotsTab.tooltip, Does.Contain("手动采集").And.Contain("原始资源键、持有者和错误"));
                 var help = root.Q<Button>("workbench-help-diagnostics");
                 var note = root.Q<Label>("workbench-help-diagnostics-note");
-                Assert.That(help.text, Is.EqualTo("?"));
+                AssertHelpIcon(help);
                 Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Submit(help);
                 Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.Flex));

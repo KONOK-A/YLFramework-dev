@@ -172,6 +172,7 @@ namespace YLFramework.Editor.Resource
             });
             toggle.name = "workbench-folder-toggle";
             toggle.tabIndex = -1;
+            toggle.Add(new YLEditorIcon("chevron-right", 12));
             cell.Add(toggle);
             cell.Add(Styled(new Image { pickingMode = PickingMode.Ignore }, "yl-entry-icon"));
             var caption = Styled(LiteralLabel(""), "yl-entry-cell-text");
@@ -190,24 +191,16 @@ namespace YLFramework.Editor.Resource
             bool canToggle = row != null && CanToggleFolder(row);
             var toggle = cell.Q<Button>();
             toggle.style.display = canToggle ? DisplayStyle.Flex : DisplayStyle.None;
-            if (canToggle)
-            {
-                bool expanded = _expanded.Contains((row.Group.Asset, row.AssetGuid));
-                toggle.text = expanded ? "▾" : "▸";
-                toggle.tooltip = expanded ? "折叠继承条目" : "展开继承条目";
-            }
-            else
-            {
-                toggle.text = "";
-                toggle.tooltip = null;
-            }
+            bool expanded = canToggle && _expanded.Contains((row.Group.Asset, row.AssetGuid));
+            toggle.EnableInClassList("yl-folder-expanded", expanded);
+            toggle.tooltip = !canToggle ? null : expanded ? "折叠继承条目" : "展开继承条目";
 
             bool isSource = row is { IsInherited: false } && !row.Matches(_filter, _label, _isMissingFilterActive);
             cell.EnableInClassList("yl-entry-cell--inherited", row?.IsInherited == true);
             cell.EnableInClassList("yl-entry-cell--source", isSource);
-            cell.Q<Image>().image = row == null ? null : GetAssetIcon(row);
+            cell.Q<Image>(className: "yl-entry-icon").image = row == null ? null : GetAssetIcon(row);
             var address = row == null ? "" : row.Address ?? "未设置";
-            cell.Q<Label>().text = isSource ? "来源 · " + address : address;
+            cell.Q<Label>(className: "yl-entry-cell-text").text = isSource ? "来源 · " + address : address;
             var location = string.IsNullOrEmpty(row?.Path) ? row?.AssetGuid : row.Path;
             cell.tooltip = address == location ? null : location;
         }
@@ -389,7 +382,7 @@ namespace YLFramework.Editor.Resource
 
             if (!_settings)
             {
-                AddEmptyContent(_empty, "Folder Icon", "尚未配置 Addressables", "在官方分组窗口创建项目的默认资源设置。");
+                AddEmptyContent(_empty, "folder", "尚未配置 Addressables", "在官方分组窗口创建项目的默认资源设置。");
                 _empty.Add(Button("打开官方分组窗口", "yl-primary", () =>
                     EditorApplication.ExecuteMenuItem("Window/Asset Management/Addressables/Groups")));
             }
@@ -397,17 +390,17 @@ namespace YLFramework.Editor.Resource
             {
                 if (_isMissingFilterActive && _filter.Length == 0 && !_label.HasValue)
                 {
-                    AddEmptyContent(_empty, "Search Icon", "当前范围没有丢失资产");
+                    AddEmptyContent(_empty, "search", "当前范围没有丢失资产");
                 }
                 else
                 {
-                    AddEmptyContent(_empty, "Search Icon", "未找到匹配条目");
+                    AddEmptyContent(_empty, "search", "未找到匹配条目");
                 }
             }
             else if (_activeGroup)
             {
                 bool canEdit = _query.Groups.Any(group => group.Asset == _activeGroup && IsWritableTarget(group));
-                AddEmptyContent(_empty, "Folder Icon", "分组中还没有资源",
+                AddEmptyContent(_empty, "folder", "分组中还没有资源",
                     canEdit ? "拖入资产或文件夹" : "此分组不可写入。");
                 if (canEdit)
                 {
@@ -416,11 +409,11 @@ namespace YLFramework.Editor.Resource
             }
             else if (!_query.Groups.Any(IsWritableTarget))
             {
-                AddEmptyContent(_empty, "Folder Icon", "暂无可写分组", "点左侧「+ 新建」创建分组。");
+                AddEmptyContent(_empty, "folder", "暂无可写分组", "点左侧「新建」创建分组。");
             }
             else
             {
-                AddEmptyContent(_empty, "Folder Icon", "还没有资源条目", "拖入资产或文件夹");
+                AddEmptyContent(_empty, "folder", "还没有资源条目", "拖入资产或文件夹");
                 AddEmptyAction();
             }
         }
@@ -436,11 +429,7 @@ namespace YLFramework.Editor.Resource
         private static void AddEmptyContent(VisualElement target, string iconName, string title, string copy = null)
         {
             target.AddToClassList("yl-empty-card");
-            target.Add(Styled(new Image
-            {
-                image = EditorGUIUtility.IconContent(iconName).image,
-                pickingMode = PickingMode.Ignore
-            }, "yl-empty-icon"));
+            target.Add(Styled(new YLEditorIcon(iconName, 28), "yl-empty-icon"));
             target.Add(Styled(LiteralLabel(title), "yl-empty-title"));
             if (copy != null)
             {

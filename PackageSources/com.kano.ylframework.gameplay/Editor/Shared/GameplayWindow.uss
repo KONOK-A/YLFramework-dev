@@ -43,6 +43,10 @@
     padding: 0 8px;
 }
 
+.yl-shell #gameplay-create { min-width: 60px; }
+.yl-shell #gameplay-list-tab { min-width: 82px; }
+.yl-shell #skill-link-add, .yl-shell #buff-effect-add { min-width: 86px; }
+
 .yl-shell #gameplay-list-tools .yl-search-wrapper {
     min-width: 0;
     max-width: none;
@@ -113,6 +117,31 @@
     -unity-font-style: bold;
 }
 
+.yl-shell #gameplay-details .gameplay-links {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+/* 2022 默认按整行估算 Foldout 标题，先给标题留足文字和数量，再由它分配剩余空间。 */
+.yl-shell #gameplay-details .gameplay-links > .unity-foldout__toggle {
+    flex-basis: 175px;
+    flex-grow: 1;
+}
+
+.yl-shell #gameplay-details #buff-effects > .unity-foldout__toggle {
+    flex-basis: 126px;
+}
+
+.yl-shell #gameplay-details .gameplay-links > .unity-foldout__content {
+    width: 100%;
+    margin: 0;
+}
+
+.yl-shell #gameplay-details .gameplay-links .unity-list-view {
+    margin-top: 5px;
+}
+
 .yl-shell .yl-tab-strip #gameplay-locate {
     padding: 0 6px;
 }
@@ -135,7 +164,7 @@
 }
 
 .yl-shell #mission-return {
-    align-self: flex-start;
+    align-self: stretch;
     margin: 0 0 8px;
     max-width: 100%;
     min-height: var(--yl-control-height);
@@ -145,6 +174,7 @@
     text-overflow: ellipsis;
 }
 
+.yl-shell #gameplay-details #domain-equipmentType,
 .yl-shell #gameplay-details #parameter-type {
     max-width: 320px;
 }
@@ -334,6 +364,13 @@
 }
 .yl-shell #mission-references #mission-reference:hover { background-color: var(--yl-hover); }
 .yl-shell #mission-use-parameter { align-self: flex-start; margin: 0 0 6px; }
+/* 奖励沿用集合自己的折叠标题。仅略去该属性的 Header，保留元素和业务字段的修饰。 */
+.yl-shell #gameplay-details #domain-rewards.yl-form-section > .unity-decorator-drawers-container {
+    display: none;
+}
+.yl-shell #domain-rewards.yl-form-section > .unity-list-view > .unity-foldout > .unity-foldout__toggle .unity-foldout__text {
+    -unity-font-style: bold;
+}
 .yl-shell #mission-conditions { margin: 5px 0 0; border-width: 0; }
 .yl-shell #mission-conditions .unity-list-view__reorderable-item__container {
     padding: 0;
@@ -350,23 +387,12 @@
 .yl-shell #mission-conditions .unity-button { height: 27px; min-width: 0; margin: 0; padding: 0 6px; }
 .yl-shell #mission-conditions #mission-choose-parameter {
     flex: 1;
-    padding: 0 16px 0 6px;
     white-space: nowrap;
     text-overflow: ellipsis;
     overflow: hidden;
     -unity-text-align: middle-left;
     -unity-text-overflow-position: middle;
     background-color: var(--yl-input);
-}
-.yl-shell #mission-choose-parameter .unity-label {
-    position: absolute;
-    right: 4px;
-    top: 0;
-    bottom: 0;
-    padding: 0;
-    margin: 0;
-    color: var(--yl-icon);
-    -unity-text-align: middle-center;
 }
 .yl-shell #mission-choose-parameter.mission-missing { color: var(--yl-warning); }
 .yl-shell .mission-values {
@@ -389,7 +415,7 @@
 }
 .yl-shell #mission-comparison .yl-select-box { padding: 0 5px; }
 .yl-shell #mission-comparison .yl-select-caption { -unity-text-align: middle-center; padding: 0; margin: 0; }
-.yl-shell #mission-comparison .yl-select-arrow { margin: 0; width: 10px; }
+.yl-shell #mission-comparison .yl-select-arrow { margin: 0; width: 10px; height: 10px; }
 .yl-shell #mission-conditions #mission-target-true { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .yl-shell #mission-conditions #mission-target-false {
     border-top-left-radius: 0;
@@ -404,8 +430,8 @@
 }
 .yl-shell #mission-conditions #mission-condition-more {
     position: absolute;
-    font-size: 11px;
-    -unity-font-style: bold;
+    align-items: center;
+    justify-content: center;
     padding: 0;
     top: 3px;
     right: 1px;

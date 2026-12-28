@@ -9,6 +9,8 @@ namespace YLFramework.Editor.StateMachine
     /// <summary>过渡条件的绘制基类，统一原生 Inspector 和窗口详情对比较符、目标值的解释。</summary>
     public class FsmConditionInspector
     {
+        internal const float ColumnSpacing = 4f;
+
         private static readonly List<CompareType> _integerComparisons = new()
         {
             CompareType.Greater, CompareType.Less, CompareType.Equal, CompareType.NotEqual
@@ -33,8 +35,9 @@ namespace YLFramework.Editor.StateMachine
             ParameterType type)
         {
             bool raw = NeedsRawValue(type, condition);
-            var operation = new Rect(rect.x, rect.y, rect.width / 2, rect.height);
-            var target = new Rect(operation.xMax, rect.y, rect.width / 2, rect.height);
+            float width = (rect.width - ColumnSpacing) * 0.5f;
+            var operation = new Rect(rect.x, rect.y, width, rect.height);
+            var target = new Rect(operation.xMax + ColumnSpacing, rect.y, width, rect.height);
             var label = new GUIContent(GetComparisonLabel(condition.compareType), ComparisonText(condition, type));
             if (EditorGUI.DropdownButton(operation, label, FocusType.Keyboard))
             {

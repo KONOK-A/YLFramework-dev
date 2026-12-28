@@ -109,9 +109,8 @@ namespace YLFramework.Integrations.Excel.Editor
             });
 
             var footer = AddRegion(root, "excel-footer");
-            _status = AddLabel(footer, "preview-status", "", "excel-cut");
-            _status.AddToClassList("excel-fill");
-            YLEditorInteraction.ShowClippedText(_status, _status);
+            _status = AddLabel(footer, "preview-status", "", "excel-fill");
+            _status.style.whiteSpace = WhiteSpace.Normal;
             _cancel = AddButton(footer, "preview-close", "取消", Close);
             _apply = AddButton(footer, "preview-apply", "应用全部变更…", ConfirmApply, "yl-primary");
             RefreshFilter(_selection.Current);

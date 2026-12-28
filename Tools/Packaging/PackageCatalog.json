@@ -20,6 +20,7 @@
         "Runtime/Systems/Action/Integration/DOTween/LICENSE.md",
         "Prefabs/YLFramework.prefab",
         "Plugins/BouncyCastle/SOURCE.txt",
+        "Editor/Licenses/Lucide-LICENSE.txt",
         "Runtime/Core/Analyzers/YLFramework.Analyzers.dll",
         "Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs",
         "Samples~/ResourceStartup/Runtime/ResourcePreparationExample.cs",

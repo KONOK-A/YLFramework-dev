@@ -17,6 +17,7 @@ namespace YLFramework.Editor.Domain
         private readonly VisualElement _root;
         private readonly VisualElement _tabs = new();
         private readonly Button _listTab = new() { name = "gameplay-list-tab" };
+        private readonly YLEditorIcon _backArrow;
         private readonly Button _detailTab = new() { name = "gameplay-detail-tab", text = "详情" };
         private readonly VisualElement _header = new() { name = "gameplay-heading" };
         private readonly Label _title = new() { name = "gameplay-name", enableRichText = false };
@@ -72,6 +73,7 @@ namespace YLFramework.Editor.Domain
             _tabs.AddToClassList("yl-tab-strip");
             _tabs.style.display = DisplayStyle.None;
             AddTab(_listTab, false);
+            _backArrow = YLEditorIcon.Leading(_listTab, "arrow-left");
             AddTab(_detailTab, true);
             _root.Add(_tabs);
             Split = new YLEditorSplit(window);
@@ -154,7 +156,9 @@ namespace YLFramework.Editor.Domain
             _tabs.style.display = Split.IsCompact ? DisplayStyle.Flex : DisplayStyle.None;
             bool combined = Split.IsCompact && _showDetails && _header.style.display.value != DisplayStyle.None;
             _detailTab.parent.style.display = combined ? DisplayStyle.None : DisplayStyle.Flex;
-            _listTab.text = combined ? "‹ 列表" : _noun + "列表";
+            _listTab.text = combined ? "列表" : _noun + "列表";
+            _backArrow.style.display = combined ? DisplayStyle.Flex : DisplayStyle.None;
+            _listTab.style.paddingLeft = combined ? 23 : StyleKeyword.Null;
             _listTab.tooltip = combined ? "返回" + _noun + "列表" : null;
             if (combined && _header.parent != _tabs)
             {
@@ -186,10 +190,11 @@ namespace YLFramework.Editor.Domain
             var picker = new Button
             {
                 name = "gameplay-table",
-                text = current ? name(current) + "  ▾" : "选择配表  ▾",
+                text = current ? name(current) : "选择配表",
                 tooltip = AssetDatabase.GetAssetPath(current),
                 enableRichText = false
             };
+            YLEditorIcon.Dropdown(picker);
             YLEditorMenu.BindTrigger(picker);
             picker.clicked += () =>
             {
@@ -266,7 +271,8 @@ namespace YLFramework.Editor.Domain
             ListPane.Add(tools);
             Search = YLEditorSearch.Add(tools, "gameplay-search", hint, query ?? string.Empty);
             Search.RegisterValueChangedCallback(evt => filter(evt.newValue ?? string.Empty));
-            CreateButton = new Button { name = "gameplay-create", text = "新建 ▾", tooltip = "新建" + _noun };
+            CreateButton = new Button { name = "gameplay-create", text = "新建", tooltip = "新建" + _noun };
+            YLEditorIcon.Dropdown(CreateButton);
             CreateButton.AddToClassList("yl-primary");
             YLEditorMenu.BindTrigger(CreateButton);
             CreateButton.clicked += () =>
@@ -318,12 +324,28 @@ namespace YLFramework.Editor.Domain
             return list;
         }
 
+        internal static Foldout AddReferenceSection(VisualElement parent, string name, bool expanded, out VisualElement actions)
+        {
+            var section = new Foldout { name = name, value = expanded };
+            section.AddToClassList("yl-form-section");
+            section.AddToClassList("yl-card");
+            section.AddToClassList("gameplay-links");
+            // 操作与标题并列，点击按钮不经过 Toggle，折叠和刷新只影响关联列表。
+            actions = new VisualElement();
+            actions.AddToClassList("yl-form-row");
+            section.hierarchy.Insert(section.hierarchy.IndexOf(section.contentContainer), actions);
+            parent.Add(section);
+            return section;
+        }
+
         // 只记住即将拆除的内容是否持有焦点。折叠标题和其他区域不参与恢复。
-        internal static bool ClearReferences(VisualElement section)
+        internal static bool ClearReferences(VisualElement section, VisualElement actions = null)
         {
             var content = section.contentContainer;
-            bool focused = content.focusController?.focusedElement is VisualElement current && content.Contains(current);
+            bool focused = content.focusController?.focusedElement is VisualElement current &&
+                (content.Contains(current) || actions?.Contains(current) == true);
             section.Clear();
+            actions?.Clear();
             return focused;
         }
 
@@ -335,11 +357,16 @@ namespace YLFramework.Editor.Domain
             list.reorderable = editable;
             list.reorderMode = ListViewReorderMode.Animated;
             list.itemsSource = original.ToList();
-            list.style.height = Math.Min(6, original.Length) * list.fixedItemHeight;
+            SetReferenceHeight(list);
             list.style.flexShrink = 0;
             list.itemIndexChanged += edit;
             YLEditorInteraction.BindCollection(list);
             parent.Add(list);
+        }
+
+        internal static void SetReferenceHeight(ListView list, int visibleRows = 6)
+        {
+            list.style.height = Math.Min(visibleRows, list.itemsSource.Count) * list.fixedItemHeight;
         }
 
         internal static void RevealReference(VisualElement parent, Button add, int revealIndex, bool restoreFocus)
@@ -485,13 +512,13 @@ namespace YLFramework.Editor.Domain
             Add(_name);
         }
 
-        internal void Bind(int slot, GUIContent icon, string id, string title, string description)
+        internal void Bind(int slot, EditorAssetTool.IconPreview icon, string id, string title, string description)
         {
             Binding++;
             Slot = slot;
-            _icon.image = icon?.image;
-            _empty.text = _icon.image ? "" : "–";
-            _icon.parent.tooltip = icon?.tooltip ?? "未设置图标";
+            YLEditorIcon.BindPreview(_icon, icon);
+            _empty.text = icon.IsEmpty ? "–" : "";
+            _icon.parent.tooltip = icon.Hint;
             _id.text = id;
             _name.text = title;
             _name.tooltip = $"{title} · ID {id}\n{description}".TrimEnd();
@@ -499,7 +526,8 @@ namespace YLFramework.Editor.Domain
 
         internal void Unbind()
         {
-            _icon.image = null;
+            YLEditorIcon.BindPreview(_icon, default);
+            _icon.tooltip = null;
             _icon.parent.tooltip = _name.tooltip = null;
             _name.text = _id.text = _empty.text = "";
             Slot = -1;

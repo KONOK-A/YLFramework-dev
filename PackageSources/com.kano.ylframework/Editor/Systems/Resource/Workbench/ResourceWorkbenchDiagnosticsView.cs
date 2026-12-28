@@ -301,8 +301,9 @@ namespace YLFramework.Editor.Resource
                 _summary = LiteralLabel("", "yl-event-summary", "workbench-event-summary");
                 YLEditorInteraction.ShowClippedText(_summary, _summary);
                 _overview.Add(_summary);
-                _toggleRaw = AddButton(_overview, "workbench-event-toggle-raw", "原文 ▾",
+                _toggleRaw = AddButton(_overview, "workbench-event-toggle-raw", "原文",
                     () => ShowRaw(_raw.style.display == DisplayStyle.None), "yl-secondary");
+                YLEditorIcon.Dropdown(_toggleRaw);
                 _toggleRaw.AddToClassList("yl-tool-action");
                 Root.Add(_overview);
                 _raw = new ScrollView { name = "workbench-event-raw" };
@@ -578,7 +579,8 @@ namespace YLFramework.Editor.Resource
             private void ShowRaw(bool expanded)
             {
                 _raw.style.display = expanded ? DisplayStyle.Flex : DisplayStyle.None;
-                _toggleRaw.text = expanded ? "收起 ▴" : "原文 ▾";
+                _toggleRaw.text = expanded ? "收起" : "原文";
+                _toggleRaw.EnableInClassList("yl-disclosure-open", expanded);
             }
 
             private void HandleListResize(GeometryChangedEvent evt)

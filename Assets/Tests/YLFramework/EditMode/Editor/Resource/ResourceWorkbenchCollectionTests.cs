@@ -347,15 +347,25 @@ namespace YLFramework.Tests.Resource
             var table = view.Root.Q<MultiColumnListView>("workbench-entries");
             var column = table.columns["address"];
             var cell = column.makeCell();
-            column.bindCell(cell, 0);
             var toggle = cell.Q<Button>("workbench-folder-toggle");
-            Assert.That(toggle, Is.Not.Null);
+            // 按钮里的装饰元素不能成为资产图或地址的绑定目标。
+            var decoration = new Image();
+            var hint = new Label("展开");
+            toggle.Add(decoration);
+            toggle.Add(hint);
+            column.bindCell(cell, 0);
+            var thumbnail = cell.Q<Image>(className: "yl-entry-icon");
+            Assert.That(thumbnail.image, Is.Not.Null);
+            Assert.That(decoration.image, Is.Null);
+            Assert.That(hint.text, Is.EqualTo("展开"));
+            Assert.That(toggle.Q(className: "yl-icon-chevron-right"), Is.Not.Null);
             Assert.That(toggle.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             Assert.That(toggle.tooltip, Is.EqualTo("展开继承条目"));
             column.unbindCell(cell, 0);
             Assert.That(cell.userData, Is.Null);
             Assert.That(toggle.style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(toggle.text, Is.Empty);
+            Assert.That(thumbnail.image, Is.Null);
             Assert.That(toggle.tooltip, Is.Null.Or.Empty);
 
             view.SetFilter("Potion");
@@ -363,7 +373,7 @@ namespace YLFramework.Tests.Resource
                 Is.EqualTo(new[] { folder, child }));
             Assert.That(view.Root.Q<Label>("workbench-entry-count").text, Is.EqualTo("筛选命中 1 项"));
             column.bindCell(cell, 0);
-            Assert.That(cell.Q<Label>().text, Is.EqualTo("来源 · UI/Icons"));
+            Assert.That(cell.Q<Label>(className: "yl-entry-cell-text").text, Is.EqualTo("来源 · UI/Icons"));
             Assert.That(cell.ClassListContains("yl-entry-cell--source"), Is.True);
             Assert.That(toggle.style.display.value, Is.EqualTo(DisplayStyle.None));
             column.unbindCell(cell, 0);
@@ -376,9 +386,12 @@ namespace YLFramework.Tests.Resource
             view.SetFilter("");
             column.bindCell(cell, 1);
             Assert.That(cell.ClassListContains("yl-entry-cell--inherited"), Is.False);
-            Assert.That(cell.Q<Label>().text, Is.EqualTo("UI/Panel"));
+            Assert.That(cell.Q<Label>(className: "yl-entry-cell-text").text, Is.EqualTo("UI/Panel"));
             Assert.That(toggle.style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(group.GetAssetEntry(child), Is.Null);
+            Assert.That(thumbnail.image, Is.Not.Null);
+            Assert.That(decoration.image, Is.Null);
+            Assert.That(hint.text, Is.EqualTo("展开"));
         }
 
         [Test]

@@ -87,6 +87,10 @@ namespace YLFramework.Tests.Extensions.Data
                 Assert.That(path.worldBound.center.y, Is.EqualTo(browse.worldBound.center.y).Within(1f));
                 Assert.That(menu.worldBound.center.y, Is.EqualTo(browse.worldBound.center.y).Within(1f));
                 Assert.That(menu.worldBound.width, Is.GreaterThanOrEqualTo(24f));
+                var more = menu.Q(className: "yl-icon-ellipsis");
+                Assert.That(more.pickingMode, Is.EqualTo(PickingMode.Ignore));
+                Assert.That(more.worldBound.center.x, Is.EqualTo(menu.worldBound.center.x).Within(1));
+                Assert.That(more.worldBound.center.y, Is.EqualTo(menu.worldBound.center.y).Within(1));
                 Assert.That(root.Q<Button>("workbook-export").enabledInHierarchy, Is.True);
                 Assert.That(root.Q<Button>("workbook-preview").enabledInHierarchy, Is.False);
                 Assert.That(hint.ClassListContains("yl-warning"), Is.False, "未选择导入文件不应标成导出警告。");

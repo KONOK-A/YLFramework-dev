@@ -388,7 +388,7 @@ namespace YLFramework.Editor.Mission
 
         private sealed class Row : VisualElement
         {
-            private readonly Label _mark = YLEditorPicker.CreateCurrentMark("parameter-picker-current");
+            private readonly YLEditorIcon _mark = YLEditorPicker.CreateCurrentMark("parameter-picker-current");
             private readonly Label _title = new() { enableRichText = false };
             private readonly Label _type = new();
             private readonly Label _summary = new() { enableRichText = false };
@@ -438,7 +438,7 @@ namespace YLFramework.Editor.Mission
                 _summary.style.display = match < 0 ? DisplayStyle.None : DisplayStyle.Flex;
                 _summary.text = match < 0 ? "" : match < 5 ? parameter.description : "…" + parameter.description.Substring(match);
                 bool isCurrent = ReferenceEquals(parameter, current);
-                _mark.text = isCurrent ? "✓" : "";
+                YLEditorPicker.SetCurrentMark(_mark, isCurrent);
                 SetEnabled(issue == null);
                 _title.text = string.IsNullOrWhiteSpace(parameter.name) ? "未命名" : parameter.name;
                 string type = MissionParameterInspector.GetTypeLabel(parameter.type);

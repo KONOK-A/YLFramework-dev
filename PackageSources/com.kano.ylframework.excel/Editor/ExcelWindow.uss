@@ -61,8 +61,8 @@
 .excel-window #workbook-menu {
     width: var(--yl-control-height);
     padding: 0;
-    font-size: 11px;
-    -unity-font-style: bold;
+    align-items: center;
+    justify-content: center;
 }
 .excel-window #workbook-output,
 .excel-window #workbook-input {
@@ -128,6 +128,26 @@
 }
 .excel-window #json-side-bar { justify-content: space-between; }
 .excel-window #json-side .unity-button { padding: 0 8px; }
+.excel-window #json-code-scroll {
+    flex-grow: 0;
+    flex-shrink: 0;
+    min-width: 0;
+    margin: 6px 0 10px;
+}
+.excel-window #json-code-scroll .unity-scroll-view__content-container { padding: 0; }
+.excel-window #json-content {
+    margin: 0;
+    padding: 0;
+    flex-grow: 1;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+.excel-window #json-content .unity-base-text-field__input {
+    flex-basis: auto;
+    padding: 8px;
+    -unity-text-align: upper-left;
+    white-space: nowrap;
+}
 .excel-window #json-error { margin: 6px 0; }
 .excel-window #json-empty {
     margin: 28px 8px;

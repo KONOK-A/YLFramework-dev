@@ -842,6 +842,10 @@ namespace YLFramework.Tests.Resource
                 Assert.That(files, Is.Not.Null);
                 Assert.That(files.value, Is.False);
                 var pendingFiles = ResourceConfigurationSave.InspectPolicy(_settings, _schema).Pending;
+                var saveCount = view.Q<Label>("group-policy-save-count");
+                Assert.That(saveCount.text, Is.EqualTo($"待保存 {pendingFiles.Count} 个文件"));
+                Assert.That(saveCount.parent, Is.SameAs(view.Q<Button>("group-policy-save").parent));
+                Assert.That(saveCount.parent.style.display.value, Is.EqualTo(DisplayStyle.Flex));
                 Assert.That(files.text, Does.Contain(pendingFiles.Count.ToString()));
                 files.value = true;
                 Assert.That(files.Q<Label>("group-policy-storage-paths").text, Is.EqualTo(string.Join("\n", pendingFiles)));
@@ -854,6 +858,7 @@ namespace YLFramework.Tests.Resource
                 Submit(view.Q<Button>("group-policy-save"));
                 Assert.That(view.Q<Button>("group-policy-save").enabledSelf, Is.False);
                 Assert.That(files.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(saveCount.parent.style.display.value, Is.EqualTo(DisplayStyle.None));
                 yield return null;
                 Assert.That(view.Q<ScrollView>("group-policy-scroll").contentViewport.layout.height, Is.GreaterThan(0));
                 Assert.That(view.focusController.focusedElement, Is.SameAs(view.Q<Label>("group-policy-title")));
@@ -918,8 +923,8 @@ namespace YLFramework.Tests.Resource
                 var packingNote = view.Q<Label>("workbench-help-packing-note");
                 var keysHelp = view.Q<Button>("workbench-help-keys");
                 var keysNote = view.Q<Label>("workbench-help-keys-note");
-                Assert.That(packingHelp.text, Is.EqualTo("?"));
-                Assert.That(keysHelp.text, Is.EqualTo("?"));
+                ResourceWorkbenchDeliveryTests.AssertHelpIcon(packingHelp);
+                ResourceWorkbenchDeliveryTests.AssertHelpIcon(keysHelp);
                 Assert.That(packingNote.style.display.value, Is.EqualTo(DisplayStyle.None));
                 Assert.That(keysNote.style.display.value, Is.EqualTo(DisplayStyle.None));
 

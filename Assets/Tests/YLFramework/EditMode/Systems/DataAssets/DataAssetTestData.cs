@@ -14,6 +14,7 @@ namespace YLFramework.Tests.DataAssets
 
 #if UNITY_EDITOR
         [System.NonSerialized] internal bool IncrementRequested;
+        [System.NonSerialized] internal float DrawerLabelWidth;
         [System.NonSerialized] internal UnityEditor.SerializedProperty LastCursor;
 #endif
     }
@@ -32,6 +33,7 @@ namespace YLFramework.Tests.DataAssets
                 property.serializedObject.targetObject is DataAssetTestData item && item.IncrementRequested)
             {
                 item.IncrementRequested = false;
+                item.DrawerLabelWidth = UnityEditor.EditorGUIUtility.labelWidth;
                 item.LastCursor = property;
                 property.intValue++;
                 GUI.changed = true;

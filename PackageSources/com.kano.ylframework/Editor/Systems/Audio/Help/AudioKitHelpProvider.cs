@@ -355,7 +355,7 @@ namespace YLFramework.Editor.Audio
                 HelpBlock.Notice("输入保护边界", "空/非法输入先校验，不切断旧自有音频；此保护不保证容量拒播、通道关闭、原生启动失败或回调异常时回滚旧声音。"),
                 HelpBlock.Paragraph("AudioClipLibrary 素材组", "菜单 Assets/Create/YLFramework/音频/音频库 创建共享资产；Groups 的 Name 精确区分大小写，不是控制通道名。" +
                     "每组 Selection 为 Uniform/Weighted，Entries 每项 Source/Clip/ProjectId/Key/Weight；Uniform 忽略 Weight，Weighted 的 0 排除，所有加权值必须有限且非负。缺组、重名、非法枚举/权重或无候选返回失败，不停止已有播放。" +
-                    "Clip 为借用；Resource 使用正式 ProjectId 与 Key 逻辑地址，物理来源由已初始化的 Resource Catalog 决定。应用先 InitializeAsync，再通过 GetAudioClipProvider 装配领域地址；Library 只读取已初始化的 Current，不隐式初始化。来源编号 Clip=0、ExternalProvider=3、Resource=4；1/2 与未知值整组拒绝，即使该项零权重也不跳过、不猜 BundleName、不自动清空或修复未知库。ExternalProvider 必须代码 SetProvider，不自动注册后端。" +
+                    "Clip 为借用。单选音频库时，Resource 可用下箭头选择 Project ID，用圆点选择项目内 AudioClip 的 Key，也可手输。物理来源由已初始化的 Resource Catalog 决定。应用先 InitializeAsync，再通过 GetAudioClipProvider 装配领域地址；Library 只读取已初始化的 Current，不隐式初始化。来源编号 Clip=0、ExternalProvider=3、Resource=4；1/2 与未知值整组拒绝，即使该项零权重也不跳过、不猜 BundleName、不自动清空或修复未知库。ExternalProvider 必须代码 SetProvider，不自动注册后端。" +
                     "Inspector 使用 SerializedObject，多对象追加分别保留各自列表长度，新条目为 Clip/null/空 ProjectId/空 Key/Weight=1；Undo 保留旧零权重，不随机抽选、不加载、不静默修复配置。"),
                 HelpBlock.Paragraph("AudioGroupPlayer 组播放所有者", "绑定 library/groupName，再显式配置唯一 channelName；素材组与控制通道是两种身份。category 选择 Music/Voice/Sound 设置，channelMode 为 Exclusive/Overlap；空 persistenceId 不持久化，稳定 ID 只允许 ASCII 字母/数字及 . _ - /，多个实例不得共用通道名或持久化 ID。" +
                     "autoPlay 默认 Manual，FirstStart 在首次 Start 播放，EveryEnable 在 Start 及后续启用时播放；UnityEvent 可绑定无参 Play/Stop 或 PlayGroup(string)。停用停止所有自有播放与 pending，销毁释放通道，不控制其他组件。" +

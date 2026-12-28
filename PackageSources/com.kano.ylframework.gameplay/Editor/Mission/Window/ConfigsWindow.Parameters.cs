@@ -295,9 +295,10 @@ namespace YLFramework.Editor.Mission
             var back = new Button(ReturnToMission)
             {
                 name = "mission-return",
-                text = $"‹ 返回任务 · ID {mission.id} · {mission.missionName}",
+                text = $"返回任务 · ID {mission.id} · {mission.missionName}",
                 enableRichText = false
             };
+            YLEditorIcon.Leading(back, "arrow-left");
             YLEditorInteraction.ShowClippedText(back, back);
             details.Add(back);
         }

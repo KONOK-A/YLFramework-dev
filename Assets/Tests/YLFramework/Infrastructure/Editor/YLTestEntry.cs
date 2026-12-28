@@ -7,6 +7,7 @@ using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEditor.TestTools.TestRunner.Api;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace YLFramework.Testing.Editor
 {
@@ -31,6 +32,50 @@ namespace YLFramework.Testing.Editor
             if (_request?.capture == true)
             {
                 CaptureCurrentWindow(window, name);
+            }
+        }
+
+        /// <summary>等待窗口连续两次绘制的目标边界一致，再保存当前视图。调用前应先确认业务内容已就绪。</summary>
+        public static System.Collections.IEnumerator CaptureSettledWindow(EditorWindow window, string name,
+            VisualElement target)
+        {
+            if (_request?.capture != true)
+            {
+                yield break;
+            }
+
+            // Unity 6 可能已经更新布局，但 GUIView 仍是上一帧。仅等待下一次 Editor 更新不足以判定已绘制。
+            bool painted = false;
+            void OnPaint(MeshGenerationContext context) => painted = true;
+            target.generateVisualContent += OnPaint;
+            try
+            {
+                double deadline = EditorApplication.timeSinceStartup + 5;
+                int stable = 0;
+                var last = (window.position, target.worldBound);
+                while (stable < 2)
+                {
+                    painted = false;
+                    target.MarkDirtyRepaint();
+                    window.Repaint();
+                    do
+                    {
+                        yield return null;
+                        if (EditorApplication.timeSinceStartup >= deadline)
+                        {
+                            throw new TimeoutException($"{name} 未稳定绘制，窗口 {window.position}，目标 {target.worldBound}。");
+                        }
+                    } while (!painted);
+
+                    var current = (window.position, target.worldBound);
+                    stable = current == last ? stable + 1 : 0;
+                    last = current;
+                }
+                CaptureWindow(window, name);
+            }
+            finally
+            {
+                target.generateVisualContent -= OnPaint;
             }
         }
 

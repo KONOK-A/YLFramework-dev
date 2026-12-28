@@ -188,7 +188,7 @@ namespace YLFramework.Editor.StateMachine
             private readonly FsmGraphIcon _icon = new(FsmGlyph.Bool, 15);
             private readonly Label _name = new() { name = "fsm-candidate-name", enableRichText = false };
             private readonly Label _type = new() { name = "fsm-candidate-type" };
-            private readonly Label _current = YLEditorPicker.CreateCurrentMark("fsm-candidate-current");
+            private readonly YLEditorIcon _current = YLEditorPicker.CreateCurrentMark("fsm-candidate-current");
 
             internal CandidateRow()
             {
@@ -221,7 +221,7 @@ namespace YLFramework.Editor.StateMachine
                 _icon.SetGlyph(FsmGraphIcon.ParameterKind(type));
                 _name.text = string.IsNullOrWhiteSpace(parameterName) ? "未命名" : parameterName;
                 _type.text = issue == null ? type.ToString() : $"{type} · {issue}";
-                _current.text = isCurrent ? "✓" : "";
+                YLEditorPicker.SetCurrentMark(_current, isCurrent);
                 tooltip = (isCurrent ? "当前绑定 · " : "") + $"{_name.text} · {_type.text}";
             }
         }

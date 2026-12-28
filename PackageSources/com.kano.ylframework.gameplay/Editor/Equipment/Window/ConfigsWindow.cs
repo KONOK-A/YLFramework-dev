@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 using YLFramework.Editor.Common;
@@ -381,7 +382,7 @@ namespace YLFramework.Editor.Equipment
             var data = currentEquipmentConfig.Equipments[slot];
             if (!data)
             {
-                row.Bind(slot, null, "—", "（缺失）", "这条装备引用已失效");
+                row.Bind(slot, default, "—", "（缺失）", "这条装备引用已失效");
                 return;
             }
             var icon = GameplayWindowGUI.GetIcon(data.icon?.projectName, data.icon?.iconName);
@@ -450,11 +451,12 @@ namespace YLFramework.Editor.Equipment
         {
             var properties = _view.Details;
             properties.SetEnabled(CanEditTable() && DomainRootInspectorGUI.CanEdit(data));
-            var prefab = new VisualElement();
-            var script = new VisualElement();
+            var prefab = new VisualElement { name = "equipment-prefab-source" };
+            var script = new VisualElement { name = "equipment-script-source" };
             _fields = new DomainFields(data, Changed, currentEquipmentConfig);
-            _fields.AddSection(properties, "基础信息", nameof(data.equipmentName), nameof(data.id),
-                nameof(data.parent), nameof(data.icon), nameof(data.description));
+            var basic = _fields.AddSection(properties, "基础信息", nameof(data.equipmentName), nameof(data.id),
+                nameof(data.parent), nameof(data.icon), nameof(data.description), "m_Script");
+            basic.Q<ObjectField>("domain-m_Script").label = "配置类型";
             var source = _fields.AddSection(properties, "来源设置", nameof(data.equipmentType));
             source.Add(prefab);
             _fields.AddField(prefab, nameof(data.projectName));
@@ -467,7 +469,6 @@ namespace YLFramework.Editor.Equipment
             source.Add(script);
             _fields.AddSpecial(script, nameof(data.equipmentClassFullName), (parent, _) => AddScriptChoice(parent, data));
             ShowSource();
-            _fields.AddField(source, "m_Script");
             _fields.AddCustomFields(properties);
 
             void ShowSource()

@@ -90,10 +90,16 @@ namespace YLFramework.Editor.Resource
             var discardButton = StyledButton("放弃更改", null, "yl-secondary");
             discardButton.name = "group-policy-discard";
             policyActions.Add(discardButton);
+            var saveRow = new VisualElement();
+            saveRow.AddToClassList("yl-detail-actions");
+            toolbar.Add(saveRow);
+            var saveCount = new Label { name = "group-policy-save-count" };
+            saveCount.AddToClassList("yl-muted");
+            saveRow.Add(saveCount);
             var saveButton = StyledButton("保存资源配置", null, "yl-secondary");
             saveButton.name = "group-policy-save";
             saveButton.tooltip = "仅将当前分组 Schema 中已应用的策略写入磁盘。";
-            policyActions.Add(saveButton);
+            saveRow.Add(saveButton);
             var storageStatus = Help("");
             storageStatus.name = "group-policy-storage";
             toolbar.Add(storageStatus);
@@ -409,14 +415,15 @@ namespace YLFramework.Editor.Resource
                     storageStatus.text = string.Join("\n", savePreview.Blocked);
                     storageStatus.style.display = savePreview.Blocked.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
                     storageFiles.text = $"待保存文件（{savePreview.Pending.Count}）";
+                    saveCount.text = $"待保存 {savePreview.Pending.Count} 个文件";
                     storagePaths.text = string.Join("\n", savePreview.Pending);
                     storageFiles.style.display = savePreview.Pending.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
                 }
 
                 bool canSave = savePreview?.Pending.Count > 0;
-                saveButton.style.display = canSave ? DisplayStyle.Flex : DisplayStyle.None;
+                saveRow.style.display = canSave ? DisplayStyle.Flex : DisplayStyle.None;
                 saveButton.SetEnabled(canSave);
-                policyActions.style.display = hasChanges || canSave ? DisplayStyle.Flex : DisplayStyle.None;
+                policyActions.style.display = hasChanges ? DisplayStyle.Flex : DisplayStyle.None;
                 if (hadActionFocus && (focused.style.display.value == DisplayStyle.None || !focused.enabledInHierarchy))
                 {
                     if (canSave)

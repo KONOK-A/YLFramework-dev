@@ -1044,9 +1044,10 @@ namespace YLFramework.Tests.Resource
                 Assert.That(chipTitle.text, Does.Contain(groups[^1].Name));
                 Assert.That(chipTitle.layout.width, Is.GreaterThan(48));
                 Assert.That(chip.tooltip, Does.Contain(groups[^1].Name));
-                var clearGroup = chip.Q<Label>(className: "yl-filter-remove");
+                var clearGroup = chip.Q<YLEditorIcon>(className: "yl-filter-remove");
                 Assert.That(clearGroup, Is.Not.Null);
-                Assert.That(clearGroup.text, Is.EqualTo("×"));
+                Assert.That(clearGroup.ClassListContains("yl-icon-x"), Is.True);
+                Assert.That(clearGroup.resolvedStyle.backgroundImage.texture, Is.Not.Null);
                 Assert.That(clearGroup.worldBound.xMin, Is.GreaterThan(chipTitle.worldBound.xMax));
                 Assert.That(clearGroup.pickingMode, Is.EqualTo(PickingMode.Ignore));
                 Assert.That(chip.panel.Pick(clearGroup.worldBound.center), Is.SameAs(chip));
@@ -1072,6 +1073,12 @@ namespace YLFramework.Tests.Resource
                 search.value = "pANEL_03";
                 yield return WaitFor(() => options.Children().Where(row => row.resolvedStyle.display == DisplayStyle.Flex)
                     .Select(row => row.userData).SequenceEqual(new object[] { groups[2] }), "matching group");
+                var clearSearch = search.Q(className: "unity-search-field-base__cancel-button");
+                yield return WaitFor(() => clearSearch.resolvedStyle.backgroundImage.texture,
+                    "分组过滤先于原生搜索框的清除按钮样式刷新");
+                Assert.That(clearSearch.resolvedStyle.backgroundImage.texture.name, Is.EqualTo("x"));
+                var magnifier = search.Q(className: "unity-search-field-base__search-button");
+                Assert.That(magnifier.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
                 Assert.That(entries.value, Is.EqualTo("unchanged"));
                 Assert.That(options.Q("workbench-group-" + groups[0].Guid).ClassListContains("yl-group-button-active"), Is.True);
                 search.value = "unknown";
@@ -1189,6 +1196,8 @@ namespace YLFramework.Tests.Resource
                 yield return WaitFor(() => FindPopup(root) == null && HasFocus(field), "closed short menu");
 
                 names.Add("UI_Shop");
+                field.style.width = 700;
+                yield return WaitFor(() => field.layout.width > 650, "wide group selector");
                 SendKey(field, KeyCode.Return, '\n');
                 popup = FindPopup(root);
                 var filter = popup.Q<ToolbarSearchField>("workbench-menu-group-search");
@@ -1197,6 +1206,11 @@ namespace YLFramework.Tests.Resource
                 filter.value = "ui_sho";
                 var rows = popup.Query(className: "yl-workbench-menu-row").ToList();
                 yield return WaitFor(() => CanPickMenuRow(rows[^1]), "last group after filtering");
+                Assert.That(filter.worldBound.width, Is.GreaterThan(440));
+                Assert.That(filter.worldBound.yMin, Is.GreaterThanOrEqualTo(field.worldBound.yMax - 1));
+                Assert.That(filter.worldBound.yMax, Is.LessThanOrEqualTo(rows[^1].worldBound.yMin + 1));
+                Assert.That(filter.worldBound.xMin, Is.EqualTo(rows[^1].worldBound.xMin).Within(1));
+                Assert.That(filter.worldBound.xMax, Is.EqualTo(rows[^1].worldBound.xMax).Within(1));
                 Assert.That(popup.Q(className: "yl-menu-first-match"), Is.SameAs(rows[^1]));
                 filter.value = " ";
                 Assert.That(popup.Q(className: "yl-menu-first-match"), Is.Null);
@@ -1214,6 +1228,27 @@ namespace YLFramework.Tests.Resource
                 SendKey(filter, KeyCode.KeypadEnter, '\n');
                 yield return WaitFor(() => field.value == "UI_Shared" && FindPopup(root) == null && HasFocus(field),
                     "visible first match selected");
+
+                // 为无原生标签栏的测试宿主也留出窗口上沿，验证长列表上弹后首个候选仍能点击。
+                root.style.translate = new Translate(0, 24);
+                field.style.top = root.layout.height * 0.65f;
+                names.AddRange(Enumerable.Range(1, 40).Select(index => "Zone_" + index));
+                yield return WaitFor(() => field.worldBound.yMin > root.worldBound.center.y, "lower group selector");
+                SendKey(field, KeyCode.Return, '\n');
+                popup = FindPopup(root);
+                filter = popup.Q<ToolbarSearchField>("workbench-menu-group-search");
+                yield return WaitFor(() => HasFocusWithin(filter), "upward search focus");
+                filter.value = "Zone_";
+                first = popup.Q(className: "yl-menu-first-match");
+                var scroll = popup.Q<ScrollView>();
+                yield return WaitFor(() => scroll.verticalScroller.highValue > 0 && CanPickMenuRow(first),
+                    "first filtered group above the trigger");
+                Assert.That(first.worldBound.yMin, Is.GreaterThanOrEqualTo(root.worldBound.yMin - 1));
+                Assert.That(filter.worldBound.yMax, Is.LessThanOrEqualTo(field.worldBound.yMin + 1));
+                Assert.That(filter.worldBound.xMax, Is.EqualTo(first.worldBound.xMax).Within(1));
+                ResourceWorkbenchViewTests.SendPointerClick(first, 0);
+                yield return WaitFor(() => field.value == "Zone_1" && FindPopup(root) == null && HasFocus(field),
+                    "first filtered group selected and focus restored");
             }
             finally
             {

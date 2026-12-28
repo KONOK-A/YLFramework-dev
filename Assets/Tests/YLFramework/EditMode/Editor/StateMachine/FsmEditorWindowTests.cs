@@ -8,6 +8,7 @@ using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
+using YLFramework.Editor.Common;
 using YLFramework.Editor.StateMachine;
 using YLFramework.StateMachine;
 using YLFramework.Testing.EditorFixtures;
@@ -56,6 +57,11 @@ namespace YLFramework.Tests.Extensions.Behavior
                 var root = window.rootVisualElement;
                 var field = root.Q<ObjectField>("fsm-controller");
                 Assert.That(field.value, Is.SameAs(selected));
+                var caption = field.Q<Label>(className: "unity-object-field-display__label");
+                Assert.That(caption.text, Is.EqualTo(selected.name));
+                Assert.That(field.tooltip, Is.EqualTo(AssetDatabase.GetAssetPath(selected)));
+                Assert.That(caption.resolvedStyle.unityTextAlign, Is.EqualTo(TextAnchor.MiddleLeft));
+                Assert.That(caption.worldBound.center.y, Is.EqualTo(field.worldBound.center.y).Within(1f));
                 var graph = root.Q<FsmStateGraphView>();
                 Assert.That(graph.GetNode("Idle"), Is.Not.Null);
                 var bounds = graph.GetNode("Idle").BodyBounds;
@@ -65,6 +71,8 @@ namespace YLFramework.Tests.Extensions.Behavior
                     "宽窗中基础层名称不应在侧栏布局后被省略。");
                 field.value = other;
                 yield return null;
+                Assert.That(caption.text, Is.EqualTo(other.name));
+                Assert.That(field.tooltip, Is.EqualTo(AssetDatabase.GetAssetPath(other)));
                 Assert.That(graph.GetNode("Run"), Is.Not.Null);
                 Assert.That(Selection.activeObject, Is.SameAs(selected));
                 Assert.That(selected.states[0].stateScripts[0].className, Is.EqualTo("OldStateName"));
@@ -80,6 +88,12 @@ namespace YLFramework.Tests.Extensions.Behavior
                 Assert.That(AssetDatabase.OpenAsset(selected), Is.True);
                 yield return null;
                 Assert.That(graph.GetNode("Idle"), Is.SameAs(idle));
+                field.value = null;
+                Assert.That(caption.text, Is.EqualTo("选择配置"));
+                Assert.That(field.tooltip, Is.EqualTo("选择或拖入状态机配置"));
+                yield return null;
+                Assert.That(caption.text, Is.EqualTo("选择配置"));
+                Assert.That(Selection.activeObject, Is.SameAs(selected));
             }
             finally
             {
@@ -388,6 +402,12 @@ namespace YLFramework.Tests.Extensions.Behavior
                 var root = window.rootVisualElement;
                 Resize(960, 560);
                 yield return WaitFor(() => root.Q("fsm-sidebar")?.layout.width > 240);
+                AssertIcon("fsm-create", "plus");
+                AssertIcon("fsm-create", "chevron-right");
+                AssertIcon("fsm-save", "save");
+                AssertIcon("fsm-preview", "info");
+                Assert.That(root.Q<Button>("fsm-preview").text, Is.EqualTo("预览说明"));
+                AssertIcon("fsm-collapse", "panel-right-close");
                 var splitter = root.Q("fsm-splitter");
                 var start = splitter.worldBound.center;
                 var end = start - Vector2.right * 300;
@@ -405,6 +425,10 @@ namespace YLFramework.Tests.Extensions.Behavior
                 yield return WaitFor(() => Visible("fsm-parameters") && !Visible("fsm-graph"));
                 Resize(360, 280);
                 yield return WaitFor(() => root.layout.width <= 361);
+                var create = root.Q<Button>("fsm-create");
+                yield return WaitFor(() => create.Q(className: "yl-icon-plus").resolvedStyle.display == DisplayStyle.None);
+                AssertIcon("fsm-create", "chevron-right");
+                Assert.That(create.isElided, Is.False);
                 Click("fsm-page-details");
                 yield return WaitFor(() => Visible("fsm-details") && !Visible("fsm-parameters"));
                 var oldGraph = root.Q<FsmStateGraphView>();
@@ -431,10 +455,22 @@ namespace YLFramework.Tests.Extensions.Behavior
                 yield return WaitFor(() => !Visible("fsm-sidebar") && Visible("fsm-expand"));
                 Assert.That(window.PercentOfParam, Is.Zero);
                 Assert.That(Visible("fsm-splitter"), Is.False);
+                AssertIcon("fsm-expand", "panel-right-open");
                 Click("fsm-expand");
                 yield return WaitFor(() => Visible("fsm-parameters") && !Visible("fsm-details"));
                 Assert.That(root.Q("fsm-sidebar").layout.width, Is.EqualTo(460).Within(1));
                 Assert.That(graph.scale, Is.EqualTo(.8f).Within(.001f));
+
+                void AssertIcon(string name, string glyph)
+                {
+                    var button = root.Q<Button>(name);
+                    var icon = button.Q<YLEditorIcon>(className: "yl-icon-" + glyph);
+                    Assert.That(icon, Is.Not.Null, name);
+                    Assert.That(icon.resolvedStyle.backgroundImage.texture, Is.Not.Null, name);
+                    Assert.That(icon.pickingMode, Is.EqualTo(PickingMode.Ignore), name);
+                    Assert.That(icon.worldBound.width, Is.GreaterThan(0), name);
+                    Assert.That(button.worldBound.Contains(icon.worldBound.center), Is.True, name);
+                }
 
                 bool Visible(string name)
                 {

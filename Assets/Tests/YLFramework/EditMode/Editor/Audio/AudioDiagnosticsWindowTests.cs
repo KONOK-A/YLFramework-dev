@@ -79,6 +79,9 @@ namespace YLFramework.Tests.Audio
                 Assert.That(requests.Count, Is.EqualTo(2));
                 var markers = root.Query<Label>("audio-counter").ToList();
                 Assert.That(markers.Count, Is.EqualTo(2));
+                var caption = requests[0].Q<Label>(className: "unity-foldout__text");
+                Assert.That(markers[0].parent, Is.SameAs(caption.parent));
+                Assert.That(caption.parent.IndexOf(markers[0]), Is.EqualTo(caption.parent.IndexOf(caption) + 1));
                 string first = markers[0].text;
                 string second = markers[1].text;
                 Assert.That(first, Does.StartWith("#"));

@@ -18,6 +18,8 @@ namespace YLFramework.Editor.DataAssets
         private Button _create;
         private Button _sortId;
         private Button _sortName;
+        private YLEditorIcon _idArrow;
+        private YLEditorIcon _nameArrow;
         private Label _createIssue;
         private ListView _list;
         private Label _listPrompt;
@@ -39,7 +41,8 @@ namespace YLFramework.Editor.DataAssets
                     UpdateSelection();
                 }
             });
-            _create = AddButton(tools, "data-create", "新建条目 ▾", () => ShowEntryMenu(_create));
+            _create = AddButton(tools, "data-create", "新建条目", () => ShowEntryMenu(_create));
+            YLEditorIcon.Dropdown(_create);
             _create.AddToClassList("yl-primary");
             YLEditorMenu.BindTrigger(_create);
             _createIssue = new Label { name = "data-create-issue" };
@@ -50,6 +53,8 @@ namespace YLFramework.Editor.DataAssets
             header.Add(new Label("图标"));
             _sortId = AddButton(header, "data-sort-id", "ID", () => Sort(DataAssetSort.Id));
             _sortName = AddButton(header, "data-sort-name", "名称", () => Sort(DataAssetSort.Name));
+            _idArrow = YLEditorIcon.Trailing(_sortId, "arrow-up");
+            _nameArrow = YLEditorIcon.Trailing(_sortName, "arrow-up");
             _list = new ListView
             {
                 name = "data-entries",
@@ -158,9 +163,14 @@ namespace YLFramework.Editor.DataAssets
                     current.configs?.Count > 1 ? "按此列重排整张表，包含筛选外的条目。可撤销。" : "至少需要两个条目才能排序。";
             }
             ClearStaleSort();
-            string arrow = _ascending ? " ↑" : " ↓";
-            _sortId.text = _lastSort == DataAssetSort.Id ? "ID" + arrow : "ID";
-            _sortName.text = _lastSort == DataAssetSort.Name ? "名称" + arrow : "名称";
+            UpdateSortArrow(_idArrow, DataAssetSort.Id);
+            UpdateSortArrow(_nameArrow, DataAssetSort.Name);
+        }
+
+        private void UpdateSortArrow(YLEditorIcon arrow, DataAssetSort field)
+        {
+            arrow.style.display = _lastSort == field ? DisplayStyle.Flex : DisplayStyle.None;
+            arrow.style.rotate = new Rotate(Angle.Degrees(_ascending ? 0 : 180));
         }
 
         private bool MatchesSearch(ScriptableObjectData data)
@@ -380,12 +390,16 @@ namespace YLFramework.Editor.DataAssets
             {
                 Binding++;
                 Slot = slot;
-                var icon = data ? IconInfoDrawer.GetPreview(data.icon?.projectName, data.icon?.iconName) : null;
-                _icon.image = icon?.image;
-                _icon.tooltip = icon?.tooltip;
-                _icon.style.display = _icon.image ? DisplayStyle.Flex : DisplayStyle.None;
-                _empty.style.display = _icon.image ? DisplayStyle.None : DisplayStyle.Flex;
-                _empty.tooltip = icon?.tooltip ?? (data ? "未设置图标" : "条目引用缺失");
+                var icon = data ? EditorAssetTool.GetIconPreview(data.icon?.projectName, data.icon?.iconName) : default;
+                YLEditorIcon.BindPreview(_icon, icon);
+                _icon.style.display = icon.IsEmpty ? DisplayStyle.None : DisplayStyle.Flex;
+                _empty.style.display = icon.IsEmpty ? DisplayStyle.Flex : DisplayStyle.None;
+                _empty.tooltip = data ? icon.Hint : "条目引用缺失";
+                if (!icon.IsEmpty && data)
+                {
+                    string address = $"{data.icon.projectName}/{data.icon.iconName}";
+                    _icon.tooltip = icon.Hint == null ? address : address + "\n" + icon.Hint;
+                }
                 _id.text = data ? data.id.ToString() : "—";
                 _title.text = data ? EntryName(data) : "（引用缺失）";
                 tooltip = data ? $"{_title.text} · ID {data.id}\n{data.description}".TrimEnd() :
@@ -395,8 +409,9 @@ namespace YLFramework.Editor.DataAssets
             internal void ClearRow()
             {
                 Slot = -1;
-                _icon.image = null;
+                YLEditorIcon.BindPreview(_icon, default);
                 _icon.tooltip = _empty.tooltip = null;
+                _icon.style.display = _empty.style.display = DisplayStyle.None;
                 _id.text = string.Empty;
                 _title.text = string.Empty;
                 tooltip = null;

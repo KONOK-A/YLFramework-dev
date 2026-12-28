@@ -1,7 +1,9 @@
+using System;
 using UnityEditor;
 using UnityEngine;
 using YLFramework.DataAssets;
 using YLFramework.Editor.Common;
+using YLFramework.Editor.Resource;
 
 namespace YLFramework.Editor.DataAssets
 {
@@ -16,7 +18,7 @@ namespace YLFramework.Editor.DataAssets
         public override float GetPropertyHeight(SerializedProperty property, GUIContent label) =>
             property.isExpanded ? EditorGUIUtility.singleLineHeight * 3 + 6 : EditorGUIUtility.singleLineHeight;
 
-        /// <summary>在序列化属性作用域内编辑资源定位字段，点击有效预览可定位资产。</summary>
+        /// <summary>编辑项目和图标路径。单选时也可从 Addressables 选择，点击有效预览可定位资产。</summary>
         /// <param name="position">属性在 Inspector 内的绘制区域。</param>
         /// <param name="property">保存项目标识与项目内路径的 IconInfo 属性。</param>
         /// <param name="label">折叠栏标题。</param>
@@ -38,7 +40,12 @@ namespace YLFramework.Editor.DataAssets
                 {
                     hint = mixed ? new GUIContent("—", "选中了不同的图标") : new GUIContent("未设置");
                     hintWidth = EditorStyles.miniLabel.CalcSize(hint).x;
-                    if (available < EditorStyles.foldout.CalcSize(label).x + hintWidth + 8)
+                    const float HintGap = 8f;
+                    if (available >= EditorStyles.foldout.padding.horizontal + hintWidth + HintGap)
+                    {
+                        available -= hintWidth + HintGap;
+                    }
+                    else
                     {
                         content = new GUIContent(label);
                         string detail = mixed ? hint.tooltip : hint.text;
@@ -75,18 +82,18 @@ namespace YLFramework.Editor.DataAssets
                 }
 
                 var width = Mathf.Max(0, position.width - 48);
-                EditorGUI.PropertyField(new Rect(position.x, position.y + line + 2, width, line), project,
-                    new GUIContent("Project ID", project.tooltip));
-                EditorGUI.PropertyField(new Rect(position.x, position.y + line * 2 + 4, width, line), address,
-                    new GUIContent("项目内路径", address.tooltip));
-                var preview = mixed ? new GUIContent("—", "选中了不同的图标") :
-                    GetPreview(project.stringValue, address.stringValue);
+                ResourceAddressField.Draw(new Rect(position.x, position.y + line + 2, width, line), project,
+                    new GUIContent("Project ID", project.tooltip), CaptureAddress);
+                ResourceAddressField.Draw(new Rect(position.x, position.y + line * 2 + 4, width, line), address,
+                    new GUIContent("项目内路径", address.tooltip), CaptureAddress, project, typeof(UnityEngine.Object));
+                var icon = mixed ? default : EditorAssetTool.GetIconPreview(project.stringValue, address.stringValue);
+                var preview = mixed ? new GUIContent("—", "选中了不同的图标") : icon.ToGUIContent();
                 var previewRect = new Rect(position.xMax - 40, position.y + line + 2, 38, line * 2 + 2);
-                if (preview.image && AssetDatabase.Contains(preview.image))
+                if (icon.Asset && AssetDatabase.Contains(icon.Asset))
                 {
                     if (GUI.Button(previewRect, preview))
                     {
-                        EditorGUIUtility.PingObject(preview.image);
+                        EditorGUIUtility.PingObject(icon.Asset);
                     }
                 }
                 else
@@ -96,18 +103,13 @@ namespace YLFramework.Editor.DataAssets
             }
         }
 
-        internal static GUIContent GetPreview(string project, string path)
+        private static Action<string> CaptureAddress(SerializedProperty property, SerializedProperty project)
         {
-            if (string.IsNullOrEmpty(project) && string.IsNullOrEmpty(path))
-            {
-                return new GUIContent("—", "未设置图标");
-            }
-            if (string.IsNullOrEmpty(project) || string.IsNullOrEmpty(path))
-            {
-                return new GUIContent(EditorGUIUtility.IconContent("console.warnicon.sml").image,
-                    "请补全图标的 Project ID 和项目内路径。");
-            }
-            return EditorAssetTool.GetTextureGuiContent(project, path);
+            var data = property.serializedObject.targetObject as ScriptableObjectData;
+            var owner = data ? data.parent : null;
+            return ResourceAddressField.Capture(property, project,
+                () => !data || ScriptableObjectConfigsController.CanEditEntry(owner, data),
+                owner ? owner.ClearCache : null);
         }
     }
 }

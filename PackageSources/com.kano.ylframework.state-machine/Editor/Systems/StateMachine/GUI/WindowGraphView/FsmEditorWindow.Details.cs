@@ -69,7 +69,7 @@ namespace YLFramework.Editor.StateMachine
                 }
             });
             _detailHeader = new VisualElement { name = "fsm-detail-header" };
-            _backToNode = IconButton(_detailHeader, "fsm-return-node", FsmGlyph.Back,
+            _backToNode = IconButton(_detailHeader, "fsm-return-node", "arrow-left",
                 "返回上次选择的节点  Esc", () => _graphGui.ReturnFromTransition());
             _stateIcon = new FsmGraphIcon(FsmGlyph.State, 21) { name = "fsm-detail-icon" };
             _detailHeader.Add(_stateIcon);
@@ -77,7 +77,7 @@ namespace YLFramework.Editor.StateMachine
             _detailHeader.Add(_identity);
             _detailTitle = new Label { name = "fsm-detail-title", enableRichText = false };
             YLEditorInteraction.ShowClippedText(_detailTitle, _detailTitle);
-            _enterLayer = AddButton(_detailHeader, "fsm-enter-layer", "进入  ›", () =>
+            _enterLayer = AddButton(_detailHeader, "fsm-enter-layer", "进入", () =>
             {
                 if (_selectedState != null && _graphGui.GetNode(_selectedState.name) is { } node &&
                     node.Data == _selectedState)
@@ -86,8 +86,9 @@ namespace YLFramework.Editor.StateMachine
                     ShowCanvas();
                 }
             });
+            YLEditorIcon.Trailing(_enterLayer, "chevron-right");
             _enterLayer.tooltip = "进入子状态机";
-            _inspect = IconButton(_detailHeader, "fsm-inspector", FsmGlyph.Inspect,
+            _inspect = IconButton(_detailHeader, "fsm-inspector", "external-link",
                 "在 Inspector 打开当前选择", OpenInInspector);
             _details.Add(_detailHeader);
             _detailHint = new Label { name = "fsm-detail-hint" };

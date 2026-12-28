@@ -390,7 +390,13 @@ namespace YLFramework.Tests.Extensions.Data
                     submit.target = filter;
                     filter.SendEvent(submit);
                 }
-                controls.Q<ToolbarSearchField>("preview-search").value = "1";
+                var search = controls.Q<ToolbarSearchField>("preview-search");
+                var status = controls.Q<Label>("preview-status");
+                search.value = "missing";
+                Assert.That(status.text, Does.Contain("整批 3 项").And.Contain("删除 1 项").And.Contain("显示 0 项"));
+                Assert.That(controls.Q<Button>("preview-apply").enabledInHierarchy, Is.True);
+                search.value = "1";
+                Assert.That(status.text, Does.Contain("整批 3 项").And.Contain("删除 1 项").And.Contain("显示 1 项"));
                 Assert.That(controls.Q<ListView>("preview-list").itemsSource.Count, Is.EqualTo(1));
                 Assert.That(controls.Q<Label>("preview-summary").text, Does.Contain("删除 1"));
                 Assert.That(controls.Q<Label>("preview-before").text, Does.Contain("old"));
@@ -473,6 +479,8 @@ namespace YLFramework.Tests.Extensions.Data
                 }
 
                 Find(" HERB ", "herb");
+                Assert.That(root.Q<Label>("preview-status").text, Is.EqualTo("当前计划无法应用"));
+                Assert.That(root.Q<Button>("preview-apply").enabledInHierarchy, Is.False);
                 search.value = "银月";
                 Assert.That(list.itemsSource.Count, Is.EqualTo(2));
                 Assert.That(root.Q<Label>("preview-before").text, Is.EqualTo(before["herb"]));

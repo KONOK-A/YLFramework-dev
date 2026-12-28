@@ -172,7 +172,7 @@ namespace YLFramework.Editor.Resource
         private sealed partial class DeliveryView : IDisposable
         {
 
-            private const string ShowCode = "查看代码 ▾";
+            private const string ShowCode = "查看代码";
             private static readonly CustomStyleProperty<Color> _selectionColor = new("--unity-selection-color");
             private readonly ResourceWorkbenchWindow _window;
             private readonly AddressableAssetSettings _settings;
@@ -312,7 +312,9 @@ namespace YLFramework.Editor.Resource
 
                 var constantsCard = Styled(new VisualElement { name = "workbench-delivery-constants" }, "yl-card", "yl-settings-card");
                 var constants = new VisualElement { name = "workbench-reference-settings" };
-                var constantsToggle = AddAction(constantsCard, "workbench-reference-section-toggle", "", null, "yl-delivery-disclosure");
+                var constantsToggle = AddAction(constantsCard, "workbench-reference-section-toggle",
+                    "C# 常量生成", null, "yl-delivery-disclosure");
+                var arrow = YLEditorIcon.Leading(constantsToggle, "chevron-right");
                 YLEditorFeedback.AddSectionHelp(constantsCard, constantsToggle, "workbench-help-code",
                     "从 Catalog 的条目地址和标签生成 ResourceNames 类，归入同目录的独立程序集 YLFramework.Generated.ResourceNames（.asmdef）。" +
                     "请在 Assets 下使用独立输出目录。未知或手写文件可能属于项目，工作台会保留这些文件及其程序集归属。" +
@@ -325,7 +327,7 @@ namespace YLFramework.Editor.Resource
                 void SetConstantsOpen(bool isOpen)
                 {
                     _session.IsConstantsSectionOpen = isOpen;
-                    constantsToggle.text = isOpen ? "▾ C# 常量生成" : "▸ C# 常量生成";
+                    arrow.EnableInClassList("yl-icon-down", isOpen);
                     constants.style.display = isOpen ? DisplayStyle.Flex : DisplayStyle.None;
                 }
 
@@ -353,6 +355,7 @@ namespace YLFramework.Editor.Resource
                 codeReview.Add(_codeSummary);
                 _toggleCode = AddAction(codeReview, "workbench-reference-toggle-code", ShowCode,
                     () => SetCodeExpanded(!_isCodeExpanded), "yl-delivery-code-toggle");
+                YLEditorIcon.Dropdown(_toggleCode);
                 _copyCode = AddCopyAction(codeReview, "workbench-reference-copy", "复制代码", "已复制代码到剪贴板",
                     () => EditorGUIUtility.systemCopyBuffer = _codeText);
                 var codeActions = Styled(new VisualElement(), "yl-delivery-code-actions");
