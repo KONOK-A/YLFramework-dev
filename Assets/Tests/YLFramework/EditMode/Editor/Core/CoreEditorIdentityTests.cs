@@ -273,7 +273,7 @@ namespace YLFramework.Core.Editor.Tests
             Assert.That(typeof(CreateModuleCommand).Assembly, Is.SameAs(help.Assembly));
             string editor = global::YLFramework.Testing.PackageTestPaths.Physical("Packages/com.kano.ylframework/Editor");
             Assert.That(Directory.GetDirectories(editor).Select(Path.GetFileName),
-                Is.EquivalentTo(new[] { "Foundation", "Core", "Systems", "Common", "Tools", "Help" }));
+                Is.EquivalentTo(new[] { "Foundation", "Core", "Systems", "Common", "Tools", "Help", "Licenses", "UI" }));
             Assert.That(File.Exists(Path.Combine(editor, "Distribution.meta")), Is.False);
         }
 
@@ -515,7 +515,14 @@ namespace YLFramework.Core.Editor.Tests
             Assert.That(license, Is.Not.Empty);
             Assert.That(license, Does.Contain("MIT License").And.Contain("Copyright (c) 2026 KONOK-A").And.Contain("BouncyCastle.Cryptography"));
             Assert.That(global::YLFramework.Testing.PackageTestPaths.LicenseNotices("com.kano.ylframework"),
-                Is.EquivalentTo(new[] { "LICENSE.md", "Runtime/Systems/Action/Integration/DOTween/LICENSE.md" }));
+                Is.EquivalentTo(new[]
+                {
+                    "LICENSE.md",
+                    "Editor/Licenses/Lucide-LICENSE.txt",
+                    "Runtime/Systems/Action/Integration/DOTween/LICENSE.md"
+                }));
+            string icons = global::YLFramework.Testing.PackageTestPaths.Physical("Packages/com.kano.ylframework/Editor/Licenses/Lucide-LICENSE.txt");
+            Assert.That(File.ReadAllText(icons), Does.Contain("ISC License").And.Contain("Lucide Icons and Contributors"));
         }
 
         internal static CoreEditorAssemblyDefinition ReadDefinition(string path)

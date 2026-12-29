@@ -961,7 +961,10 @@
         "Assets/Tests/YLFramework/EditMode/Utilities/UI",
         "Assets/Tests/YLFramework/EditMode/Editor/Utilities/TreeViews"
       ],
-      "playTests": ["Assets/Tests/YLFramework/PlayMode/Utilities/Extensions"],
+      "playTests": [
+        "Assets/Tests/YLFramework/PlayMode/Utilities/Extensions",
+        "Assets/Tests/YLFramework/PlayMode/Utilities/UI"
+      ],
       "assemblyMetadata": [
         "Assets/Tests/YLFramework/EditMode/YLFramework.Tests.EditMode.asmdef",
         "Assets/Tests/YLFramework/EditMode/Core/YLFramework.Core.Tests.EditMode.asmdef",
