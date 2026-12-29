@@ -1,0 +1,5 @@
+{
+  "name": "YLFramework.Dialog.Sample",
+  "rootNamespace": "YLFramework.Samples.Dialog",
+  "references": ["YLFramework.Runtime", "UnityEngine.UI"]
+}

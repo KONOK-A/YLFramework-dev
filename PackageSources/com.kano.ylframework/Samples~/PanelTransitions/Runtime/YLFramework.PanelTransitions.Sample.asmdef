@@ -1,0 +1,5 @@
+{
+  "name": "YLFramework.PanelTransitions.Sample",
+  "rootNamespace": "YLFramework.Samples.PanelTransitions",
+  "references": ["YLFramework.Runtime", "UnityEngine.UI"]
+}
