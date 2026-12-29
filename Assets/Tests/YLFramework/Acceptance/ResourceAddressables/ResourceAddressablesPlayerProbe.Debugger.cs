@@ -48,6 +48,7 @@ namespace YLFramework.Acceptance
                 Require(assembly.GetType("YLFramework.Diagnostics.DebuggerWindow") == null &&
                     assembly.GetType("YLFramework.Diagnostics.DebuggerInput") == null &&
                     assembly.GetType("YLFramework.Diagnostics.DebuggerSystemView") == null &&
+                    assembly.GetType("YLFramework.Diagnostics.DebuggerUIView") == null &&
                     assembly.GetType("YLFramework.Logging.LogHistory") == null, "Release retained development-only types.");
 #endif
                 Debug.Log(Marker);

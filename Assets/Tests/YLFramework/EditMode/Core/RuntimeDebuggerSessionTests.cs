@@ -43,6 +43,9 @@ namespace YLFramework.Core.Tests
                 session.LogFormat(LogType.Log, null, "session-{0}", i);
                 Assert.That(history.Read().Entries.Count, Is.EqualTo(1));
                 debugger.Show();
+                Assert.That(debugger.Window.UIView, Is.Null);
+                debugger.Window.CaptureUI();
+                Assert.That(debugger.Window.UIView, Is.Not.Null);
                 previous = debugger;
                 previousHistory = history;
                 yield return new ExitPlayMode();

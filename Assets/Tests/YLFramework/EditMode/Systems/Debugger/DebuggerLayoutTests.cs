@@ -7,6 +7,26 @@ namespace YLFramework.Tests.Diagnostics
 {
     public sealed class DebuggerLayoutTests
     {
+        [TestCase(440, 4)]
+        [TestCase(456, 4)]
+        [TestCase(1120, 4)]
+        [TestCase(440, 5)]
+        public void TabsKeepTheirHitAreasClearOfShareAndReturn(int width, int count)
+        {
+            float right = 0;
+            for (int i = 0; i < count; i++)
+            {
+                var tab = DebuggerLayout.PageTab(width, i, count);
+                Assert.That(tab.xMin, Is.GreaterThan(right));
+                Assert.That(tab.width, Is.GreaterThanOrEqualTo(56));
+                right = tab.xMax;
+            }
+
+            var share = DebuggerLayout.ShareButton(width);
+            Assert.That(share.xMin, Is.GreaterThan(right));
+            Assert.That(share.xMax, Is.LessThan(width));
+        }
+
         [TestCase(1088, true)]
         [TestCase(744, false)]
         [TestCase(408, false)]
@@ -27,6 +47,7 @@ namespace YLFramework.Tests.Diagnostics
         [TestCase(1280, 720, 0, 0, 0)]
         [TestCase(800, 600, 0, 0, 0)]
         [TestCase(480, 480, 0, 0, 0)]
+        [TestCase(464, 444, 0, 0, 0)]
         [TestCase(1080, 2400, 0, 128, 84)]
         [TestCase(2400, 1080, 130, 30, 22)]
         public void DragAndRotationKeepWindowInsideTheScreen(int width, int height, int left, int top, int bottom)

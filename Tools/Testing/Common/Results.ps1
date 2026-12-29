@@ -738,9 +738,10 @@ function Assert-YLDebuggerWindowEvidence {
     $required = @{
         '1280x720' = @('no-logger','log-list','log-options','log-selected','log-return','text-selection','log-wheel','paused','resumed','no-matches','search','share-menu','share-original','confirm',
             'export-error','log-dragged','eviction','resources-middle','resources-middle-return')
-        '1920x1080' = @('resources-off','resources-pending','resources-ready','resources-busy','resources-row','resources-stats','resources-closed','system','system-expanded','log-detail')
+        '1920x1080' = @('resources-off','resources-pending','resources-ready','resources-busy','resources-row','resources-stats','resources-closed','system','system-expanded','log-detail','ui-panels')
         '800x600' = @('empty','long-text','compact-list','log-stack','restore')
         '480x480' = @('small-square','resources-compact','resources-middle-compact')
+        '464x444' = @('ui-compact')
         '1080x2400' = @('phone-portrait')
         '2400x1080' = @('phone-landscape')
     }

@@ -607,7 +607,7 @@ function Get-DiagnosticTypeNames($Profile) {
 $releaseTypes = @(Get-DiagnosticTypeNames $playerOptions)
 $developmentTypes = @(Get-DiagnosticTypeNames $development)
 Check ($releaseTypes.Count -eq 1 -and $releaseTypes[0] -ceq 'RuntimeDebugger') 'The Release Player must retain only the debugger API.'
-foreach ($type in @('RuntimeDebugger', 'DebuggerWindow', 'DebuggerInput', 'DebuggerSystemView', 'LogHistory')) {
+foreach ($type in @('RuntimeDebugger', 'DebuggerWindow', 'DebuggerInput', 'DebuggerSystemView', 'DebuggerUIView', 'LogHistory')) {
     Check ($type -cin $developmentTypes) "The Development Player lost the expected type: $type"
 }
 $definition = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../ResourceAddressablesPlayer.Acceptance.asmdef')) | ConvertFrom-Json -AsHashtable

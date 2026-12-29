@@ -2559,6 +2559,13 @@ if ($mode -eq 'failed') { exit 17 }
             $log = @($window.checks | ForEach-Object { "UI34 DEBUGGER_${_}_PASS" }) + 'UI34 DEBUGGER_WINDOW_PASS','UI34 PLAYER_READY_FOR_QUIT'
             Assert-Rejected { Assert-YLDebuggerWindowEvidence $dir $player ($log + $log[0]) } 'marker'
             Assert-Rejected { Assert-YLDebuggerWindowEvidence $dir $player $log } 'capture'
+            foreach ($uiShot in @(
+                @{ name = 'ui-panels'; width = 1920; height = 1080; frame = 2L }
+                @{ name = 'ui-compact'; width = 464; height = 444; frame = 3L }
+            )) {
+                Assert-Rejected { Assert-YLDebuggerWindowCapture $dir $uiShot $uiShot.width $uiShot.height } 'Missing Debugger capture'
+                Assert-Rejected { Assert-YLDebuggerWindowCapture $dir $uiShot 480 480 } 'Invalid Debugger capture metadata'
+            }
             $shot = @{ name = 'share-original'; width = 64; height = 64; frame = 1L }
             Assert-Rejected { Assert-YLDebuggerWindowCapture $dir $shot 64 64 } 'Missing Debugger capture'
             $file = Join-Path $dir 'share-original.png'
