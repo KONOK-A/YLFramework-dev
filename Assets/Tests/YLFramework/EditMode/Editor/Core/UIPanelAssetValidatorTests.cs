@@ -2,9 +2,11 @@ using System;
 using System.IO;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.Events;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+using YLFramework.Core.Tests;
 using YLFramework.Editor.Core;
 using YLFramework.UI;
 
@@ -143,6 +145,150 @@ namespace YLFramework.Core.Editor.Tests
             Assert.That(ValidateWithoutChangingAssets(path), Has.Some.StartsWith($"{path} / {prefab.name}/{hierarchy} [m_Script]"));
         }
 
+        [Test]
+        public void GeneralCheckKeepsOptionalReferencesEmptyAndAcceptsOverloadedPersistentMethods()
+        {
+            var root = new GameObject("Item", typeof(RectTransform));
+            try
+            {
+                var item = root.AddComponent<UIBindingTarget>();
+                UnityEventTools.AddPersistentListener(item.clicked, item.Select);
+                UnityEventTools.AddPersistentListener<int>(item.changed, item.Select);
+                var button = UIBindingTests.Child(root, "Buy").AddComponent<Button>();
+                UnityEventTools.AddPersistentListener(button.onClick, item.Select);
+                string path = _folder + "/Item.prefab";
+                var asset = PrefabUtility.SaveAsPrefabAsset(root, path);
+                Assert.That(UIPanelAssetValidator.ValidateSelection(asset), Has.Some.Contains("[PanelBase / UIRootContext]"));
+                Assert.That(ValidateWithoutChangingAssets(path, general: true), Is.Empty);
+
+                EditPrefab(path, contents =>
+                {
+                    using var data = new SerializedObject(contents.GetComponent<UIBindingTarget>());
+                    data.FindProperty("changed.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName").stringValue = "Removed";
+                    data.FindProperty("clicked.m_PersistentCalls.m_Calls.Array.data[0].m_Target").objectReferenceValue = null;
+                    data.ApplyModifiedPropertiesWithoutUndo();
+                });
+                string[] issues = ValidateWithoutChangingAssets(path, general: true);
+                Assert.That(issues, Has.Some.Contains("[UIBindingTarget.changed[0]]").And.Contains("Removed"));
+                Assert.That(issues, Has.Some.Contains("[UIBindingTarget.clicked[0]]"));
+                var reopened = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<UIBindingTarget>();
+                Assert.That(reopened.changed.GetPersistentMethodName(0), Is.EqualTo("Removed"));
+                Assert.That(reopened.GetComponentInChildren<Button>().onClick.GetPersistentTarget(0), Is.SameAs(reopened));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void ChecksDerivedPersistentEventOnceInCyclicManagedReference()
+        {
+            var root = new GameObject("Action");
+            try
+            {
+                var item = root.AddComponent<UIBindingTarget>();
+                var action = new UIBindingTarget.ClickAction();
+                item.action = action;
+                action.next = action;
+                UnityEventTools.AddPersistentListener(action.clicked, item.Select);
+                string path = _folder + "/Action.prefab";
+                Assert.That(PrefabUtility.SaveAsPrefabAsset(root, path), Is.Not.Null);
+                Assert.That(ValidateWithoutChangingAssets(path, general: true), Is.Empty);
+
+                EditPrefab(path, contents =>
+                {
+                    using var data = new SerializedObject(contents.GetComponent<UIBindingTarget>());
+                    var method = data.FindProperty("action.clicked.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName");
+                    method.stringValue = "Removed";
+                    data.ApplyModifiedPropertiesWithoutUndo();
+                });
+                var reopened = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<UIBindingTarget>();
+                var saved = (UIBindingTarget.ClickAction)reopened.action;
+                Assert.That(saved.next, Is.SameAs(saved));
+                Assert.That(saved.clicked.GetPersistentMethodName(0), Is.EqualTo("Removed"));
+                var issues = ValidateWithoutChangingAssets(path, general: true);
+                Assert.That(issues, Has.Length.EqualTo(1));
+                Assert.That(issues[0], Does.Contain("[UIBindingTarget.action.clicked[0]]").And.Contain("Removed"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(nameof(UIBindingTarget.SelectBoxed))]
+        [TestCase(nameof(UIBindingTarget.SelectGeneric))]
+        public void RejectsUnusableIntegerListenersButKeepsStaticAndOverloadedMethods(string method)
+        {
+            var root = new GameObject("Listener");
+            try
+            {
+                var item = root.AddComponent<UIBindingTarget>();
+                UnityEventTools.AddPersistentListener(item.clicked, Canvas.ForceUpdateCanvases);
+                UnityEventTools.AddPersistentListener<int>(item.changed, item.Select);
+                string path = _folder + "/Listener.prefab";
+                Assert.That(PrefabUtility.SaveAsPrefabAsset(root, path), Is.Not.Null);
+                Assert.That(ValidateWithoutChangingAssets(path, general: true), Is.Empty);
+
+                EditPrefab(path, contents =>
+                {
+                    using var data = new SerializedObject(contents.GetComponent<UIBindingTarget>());
+                    data.FindProperty("changed.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName").stringValue = method;
+                    data.ApplyModifiedPropertiesWithoutUndo();
+                });
+                var issues = ValidateWithoutChangingAssets(path, general: true);
+                Assert.That(issues, Has.Length.EqualTo(1));
+                Assert.That(issues[0], Does.Contain("[UIBindingTarget.changed[0]]").And.Contain(method));
+                var reopened = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<UIBindingTarget>();
+                Assert.That(reopened.changed.GetPersistentMethodName(0), Is.EqualTo(method));
+                Assert.That(reopened.clicked.GetPersistentMethodName(0), Is.EqualTo(nameof(Canvas.ForceUpdateCanvases)));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void MissingSceneReferenceIsReportedWithoutRewritingTheFieldOrDirtyingTheScene()
+        {
+            var root = new GameObject("Item");
+            try
+            {
+                var item = root.AddComponent<UIBindingTarget>();
+                item.content = UIBindingTests.Child(root, "Content");
+                UnityEngine.Object.DestroyImmediate(item.content);
+                using var data = new SerializedObject(item);
+                int missingId = data.FindProperty("content").objectReferenceInstanceIDValue;
+                Assert.That(missingId, Is.Not.Zero);
+                bool dirty = root.scene.isDirty;
+                Assert.That(UIPanelAssetValidator.ValidateReferences(root), Has.Some.Contains("UIBindingTarget.content"));
+                data.Update();
+                Assert.That(data.FindProperty("content").objectReferenceInstanceIDValue, Is.EqualTo(missingId));
+                Assert.That(root.scene.isDirty, Is.EqualTo(dirty));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void OptionalCursorsCanBeClearedButWindowStillNeedsItsSelector()
+        {
+            string path = CopyPrefab(UIPanelAssetValidator.ColorPath);
+            EditPrefab(path, contents =>
+            {
+                var selector = contents.GetComponentInChildren<ColorSelector>(true);
+                ClearBinding(selector, "innerCursor");
+                ClearBinding(selector, "outerCursor");
+            });
+            Assert.That(ValidateWithoutChangingAssets(path, general: true), Is.Empty);
+            EditPrefab(path, contents => ClearBinding(contents.GetComponent<ColorSelectorWindow>(), "selector"));
+            Assert.That(ValidateWithoutChangingAssets(path, general: true), Has.Exactly(1).Contains("[selector]"));
+        }
+
         private string CopyPrefab(string source)
         {
             string path = _folder + "/" + Path.GetFileName(source);
@@ -171,7 +317,7 @@ namespace YLFramework.Core.Editor.Tests
             data.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        private static string[] ValidateWithoutChangingAssets(string path)
+        private static string[] ValidateWithoutChangingAssets(string path, bool general = false)
         {
             byte[] asset = File.ReadAllBytes(path);
             byte[] meta = File.ReadAllBytes(path + ".meta");
@@ -180,7 +326,7 @@ namespace YLFramework.Core.Editor.Tests
             var target = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             bool wasAssetDirty = EditorUtility.IsDirty(target);
 
-            var errors = UIPanelAssetValidator.ValidateSelection(target);
+            var errors = general ? UIPanelAssetValidator.ValidateReferences(target) : UIPanelAssetValidator.ValidateSelection(target);
 
             Assert.That(File.ReadAllBytes(path), Is.EqualTo(asset));
             Assert.That(File.ReadAllBytes(path + ".meta"), Is.EqualTo(meta));

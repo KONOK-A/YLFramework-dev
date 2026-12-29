@@ -471,49 +471,64 @@ namespace YLFramework.Editor.Core
         private static string GetProjectNameIssue(string projectName) =>
             !string.IsNullOrEmpty(projectName) && string.IsNullOrWhiteSpace(projectName) ? "ProjectName 不能只包含空白。" : null;
 
-        private static string GetModuleNameIssue(string moduleName, bool isClass = true)
+        private static string GetModuleNameIssue(string moduleName)
         {
             if (string.IsNullOrEmpty(moduleName))
             {
                 return "请填写 Module 类名。";
             }
 
+            string issue = GetIdentifierIssue(moduleName, isClass: true);
+            if (issue != null)
+            {
+                return issue;
+            }
+            // C# 不允许类名与该类声明的普通成员同名。
+            return moduleName is ("ProjectName" or "IsBaseModule" or "DefaultStartUpScene" or "OnRegister" or "OnStart")
+                ? $"{moduleName} 与模板成员重名。请选择其他类名。"
+                : null;
+        }
+
+        internal static string GetIdentifierIssue(string name, bool isClass)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                return "名称不能为空。";
+            }
+
             // 类名也用作目录名，限制完整标识符可阻止路径分隔符混入输出路径。
-            if (!Regex.IsMatch(moduleName, @"\A[A-Za-z_][A-Za-z0-9_]*\z"))
+            if (!Regex.IsMatch(name, @"\A[A-Za-z_][A-Za-z0-9_]*\z"))
             {
                 return "使用 ASCII 字母或下划线开头，后续可包含数字。";
             }
 
             const string ReservedNames = @"\A(__arglist|__makeref|__reftype|__refvalue|abstract|as|base|bool|break|byte|case|catch|char|checked|class|const|continue|decimal|default|delegate|do|double|else|enum|event|explicit|extern|false|finally|fixed|float|for|foreach|goto|if|implicit|in|int|interface|internal|is|lock|long|namespace|new|null|object|operator|out|override|params|private|protected|public|readonly|ref|return|sbyte|sealed|short|sizeof|stackalloc|static|string|struct|switch|this|throw|true|try|typeof|uint|ulong|unchecked|unsafe|ushort|using|virtual|void|volatile|while)\z";
-            if (Regex.IsMatch(moduleName, ReservedNames))
+            if (Regex.IsMatch(name, ReservedNames))
             {
-                return $"{moduleName} 是 C# 保留的关键字。请选择其他类名。";
+                return $"{name} 是 C# 保留的关键字。请选择其他类名。";
             }
 
             if (isClass && Application.platform == RuntimePlatform.WindowsEditor)
             {
                 const string WindowsDeviceNames = @"\A(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\z";
-                if (Regex.IsMatch(moduleName, WindowsDeviceNames, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                if (Regex.IsMatch(name, WindowsDeviceNames, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                 {
                     return "此类名是 Windows 保留的设备名称。请选择其他类名。";
                 }
 
                 const int MaxFileNameLength = 255;
-                if (moduleName.Length > MaxFileNameLength - ".asmdef.meta".Length)
+                if (name.Length > MaxFileNameLength - ".asmdef.meta".Length)
                 {
                     return "类名过长，生成的 .asmdef.meta 文件名将超过 Windows 上限。";
                 }
             }
 
-            // C# 不允许类名与该类声明的普通成员同名。
-            return isClass && moduleName is ("ProjectName" or "IsBaseModule" or "DefaultStartUpScene" or "OnRegister" or "OnStart")
-                ? $"{moduleName} 与模板成员重名。请选择其他类名。"
-                : null;
+            return null;
         }
 
-        private static string GetNamespaceIssue(string namespaceName) =>
+        internal static string GetNamespaceIssue(string namespaceName) =>
             string.IsNullOrEmpty(namespaceName) ||
-                namespaceName.Split('.').Any(part => GetModuleNameIssue(part, isClass: false) != null)
+                namespaceName.Split('.').Any(part => GetIdentifierIssue(part, isClass: false) != null)
                 ? "命名空间须由点号分隔的有效 C# 标识符组成。"
                 : null;
 
@@ -523,7 +538,7 @@ namespace YLFramework.Editor.Core
         private static bool IsOutputOccupied(ModuleOutput output) =>
             IsOccupied(output.Independent ? output.Directory : output.Directory + "/" + output.SourceFile);
 
-        private static void ValidateDirectory(string directory)
+        internal static void ValidateDirectory(string directory)
         {
             if (string.IsNullOrEmpty(directory) || (directory != "Assets" && !directory.StartsWith("Assets/", StringComparison.Ordinal)) ||
                 directory.Split('/').Any(part => part.Length == 0 || part.StartsWith(".", StringComparison.Ordinal) ||
@@ -542,7 +557,7 @@ namespace YLFramework.Editor.Core
         }
 
         // 文件可能刚由调用方写入，还没有经过 AssetDatabase 导入。
-        private static JObject FindDefinition(string directory)
+        internal static JObject FindDefinition(string directory)
         {
             for (string parent = directory; !string.IsNullOrEmpty(parent); parent = Path.GetDirectoryName(parent))
             {
@@ -576,7 +591,7 @@ namespace YLFramework.Editor.Core
             return null;
         }
 
-        private static string ResolveDefinitionPath(string reference) =>
+        internal static string ResolveDefinitionPath(string reference) =>
             reference?.StartsWith("GUID:", StringComparison.Ordinal) == true
                 ? AssetDatabase.GUIDToAssetPath(reference.Substring(5))
                 : CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(reference);
