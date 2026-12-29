@@ -1,14 +1,61 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using UnityEditor;
 using UnityEngine;
 
 namespace YLFramework.Editor.Common
 {
-    /// <summary>在 IMGUI 的原文选区上按字符位置绘制 C# 词法颜色。</summary>
+    /// <summary>为 IMGUI 与 UI Toolkit 的只读代码预览提供 C# 词法着色。</summary>
     internal sealed class CSharpCodeRenderer
     {
+        // 供 UI Toolkit 在原文选区上叠加高亮，原文单独保留用于选择和复制。
+        internal static string ToRichText(string source, bool isDarkTheme)
+        {
+            var markup = new StringBuilder(source.Length);
+            var position = 0;
+            foreach (var token in CSharpSyntax.Tokenize(source))
+            {
+                AppendCodeLiteral(markup, source, position, token.Start);
+                var color = CSharpCodePalette.ColorFor(token.Kind, isDarkTheme);
+                markup.Append("<color=#").Append(ColorUtility.ToHtmlStringRGB(color)).Append('>');
+                position = token.Start + token.Length;
+                AppendCodeLiteral(markup, source, token.Start, position);
+                markup.Append("</color>");
+            }
+            AppendCodeLiteral(markup, source, position, source.Length);
+            return markup.ToString();
+        }
+
+        private static void AppendCodeLiteral(StringBuilder markup, string source, int start, int end)
+        {
+            if (start == end)
+            {
+                return;
+            }
+
+            markup.Append("<noparse>");
+            for (var index = start; index < end; index++)
+            {
+                if (source[index] == '\\')
+                {
+                    markup.Append(source, start, index - start).Append(@"\\");
+                }
+                else if (source[index] == '<')
+                {
+                    // 将左尖括号和后续原文字面片段隔开，避免 C# 字符串被当成富文本标签。
+                    markup.Append(source, start, index + 1 - start).Append("</noparse><noparse>");
+                }
+                else
+                {
+                    continue;
+                }
+                start = index + 1;
+            }
+            markup.Append(source, start, end - start).Append("</noparse>");
+        }
+
         internal readonly struct Run
         {
             internal readonly GUIContent Content;

@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Text;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -310,48 +309,7 @@ namespace YLFramework.Editor.Resource
             private void RefreshCodeHighlight()
             {
                 _isCodeHighlightDark = _window.rootVisualElement.ClassListContains("yl-dark");
-                var source = _codeText;
-                var markup = new StringBuilder(source.Length);
-                var position = 0;
-                foreach (var token in CSharpSyntax.Tokenize(source))
-                {
-                    AppendCodeLiteral(markup, source, position, token.Start);
-                    var color = CSharpCodePalette.ColorFor(token.Kind, _isCodeHighlightDark);
-                    markup.Append("<color=#").Append(ColorUtility.ToHtmlStringRGB(color)).Append('>');
-                    position = token.Start + token.Length;
-                    AppendCodeLiteral(markup, source, token.Start, position);
-                    markup.Append("</color>");
-                }
-                AppendCodeLiteral(markup, source, position, source.Length);
-                _codeHighlight.text = markup.ToString();
-            }
-
-            private static void AppendCodeLiteral(StringBuilder markup, string source, int start, int end)
-            {
-                if (start == end)
-                {
-                    return;
-                }
-
-                markup.Append("<noparse>");
-                for (var index = start; index < end; index++)
-                {
-                    if (source[index] == '\\')
-                    {
-                        markup.Append(source, start, index - start).Append(@"\\");
-                    }
-                    else if (source[index] == '<')
-                    {
-                        // 将左尖括号和后续原文字面片段隔开，避免 C# 字符串被当成富文本标签。
-                        markup.Append(source, start, index + 1 - start).Append("</noparse><noparse>");
-                    }
-                    else
-                    {
-                        continue;
-                    }
-                    start = index + 1;
-                }
-                markup.Append(source, start, end - start).Append("</noparse>");
+                _codeHighlight.text = CSharpCodeRenderer.ToRichText(_codeText, _isCodeHighlightDark);
             }
         }
     }
