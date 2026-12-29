@@ -345,6 +345,7 @@ class DataRows {
             $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
             $sources = Get-SelectedSources -Repository $root -Definition $profile -Suite Special -EditorProfile $config.editors[-1]
             foreach ($file in 'UIAcceptanceEntry.cs', 'DebuggerAcceptance.cs', 'DebuggerBenchmark.cs',
+                'UIListAcceptance.cs', 'UIAuthoredPanel.cs', 'UIAuthoredItem.cs', 'UIAuthoredPanel.prefab', 'UIAuthoredItem.prefab',
                 'UIInputAcceptance.cs', 'UIPanelReconcileBenchmark.cs', 'UIAcceptance.unity', 'YLFramework.UI.Acceptance.asmdef') {
                 Assert-That ("Assets/Tests/YLFramework/Acceptance/Core/$file" -cin $sources.inputs) "UI Player lost $file."
             }
@@ -2559,6 +2560,13 @@ if ($mode -eq 'failed') { exit 17 }
             $log = @($window.checks | ForEach-Object { "UI34 DEBUGGER_${_}_PASS" }) + 'UI34 DEBUGGER_WINDOW_PASS','UI34 PLAYER_READY_FOR_QUIT'
             Assert-Rejected { Assert-YLDebuggerWindowEvidence $dir $player ($log + $log[0]) } 'marker'
             Assert-Rejected { Assert-YLDebuggerWindowEvidence $dir $player $log } 'capture'
+            foreach ($uiShot in @(
+                @{ name = 'ui-panels'; width = 1920; height = 1080; frame = 2L }
+                @{ name = 'ui-compact'; width = 464; height = 444; frame = 3L }
+            )) {
+                Assert-Rejected { Assert-YLDebuggerWindowCapture $dir $uiShot $uiShot.width $uiShot.height } 'Missing Debugger capture'
+                Assert-Rejected { Assert-YLDebuggerWindowCapture $dir $uiShot 480 480 } 'Invalid Debugger capture metadata'
+            }
             $shot = @{ name = 'share-original'; width = 64; height = 64; frame = 1L }
             Assert-Rejected { Assert-YLDebuggerWindowCapture $dir $shot 64 64 } 'Missing Debugger capture'
             $file = Join-Path $dir 'share-original.png'
@@ -2582,7 +2590,7 @@ if ($mode -eq 'failed') { exit 17 }
                 target = 'StandaloneWindows64'; stripping = 'Medium'; exitCode = 0L }
             $player = @{ schemaVersion = 1L; resultId = $id; unityVersion = $version; pid = 321L; backend = 'IL2CPP'
                 status = 'PLAYER_PASS'; platform = 'WindowsPlayer'; development = $true; batchMode = $false; graphicsDevice = 'Direct3D11' }
-            $log = @('UI34 ROOT_HUD_MODAL_PASS', 'UI34 NESTED_PANEL_OWNERSHIP_PASS', 'UI34 OPEN_CLOSE_ORDER_PASS',
+            $log = @('UI34 LIST pass round=1', 'UI34 AUTHORED_CONTROLS_PASS', 'UI34 ROOT_HUD_MODAL_PASS', 'UI34 NESTED_PANEL_OWNERSHIP_PASS', 'UI34 OPEN_CLOSE_ORDER_PASS',
                 'UI34 INPUT_TEXT_FIELD_PASS InputField', 'UI34 INPUT_DROPDOWN_PASS InputSystemUIInputModule Dropdown',
                 'UI34 INPUT_TEXT_FIELD_PASS TMP_InputField', 'UI34 INPUT_DROPDOWN_PASS InputSystemUIInputModule TMP_Dropdown',
                 'UI34 TMP_HANDOFF_END_EDIT_PASS', 'UI34 INPUT_ROUTING_PASS', 'UI34 INPUT_HANDOFF_FOCUS_PASS',

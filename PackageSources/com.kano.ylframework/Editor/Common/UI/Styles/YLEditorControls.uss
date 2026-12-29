@@ -1360,6 +1360,94 @@
     margin: 0;
 }
 
+/* 左侧勾选独立生效，右侧标题和摘要共同控制详情。 */
+.yl-shell .yl-form-choice {
+    flex-direction: row;
+    align-items: flex-start;
+    flex-shrink: 0;
+    min-width: 0;
+    margin-top: 2px;
+}
+
+.yl-shell .yl-form-choice > .unity-toggle {
+    width: 21px;
+    height: 28px;
+    margin: 0;
+    padding: 0;
+    flex-shrink: 0;
+}
+
+.yl-shell .yl-form-disclosure {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    margin: 0;
+}
+
+.yl-shell .yl-form-disclosure > .unity-foldout__toggle {
+    height: 28px;
+    margin: 0;
+    padding-right: 5px;
+}
+
+.yl-shell .yl-form-disclosure > .unity-foldout__toggle .unity-foldout__input {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.yl-shell .yl-form-disclosure > .unity-foldout__toggle .unity-foldout__text,
+.yl-shell .yl-form-value {
+    min-width: 0;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.yl-shell .yl-form-value {
+    max-width: 47%;
+    margin: 0 0 0 8px;
+    padding: 0;
+    color: var(--yl-muted);
+    -unity-text-align: middle-right;
+}
+
+.yl-shell .yl-form-value.yl-warning { color: var(--yl-warning); }
+
+.yl-shell .yl-form-disclosure > .unity-foldout__content {
+    margin: 0 4px 6px 18px;
+    min-width: 0;
+}
+
+.yl-shell .yl-form-code {
+    max-height: 320px;
+    margin-top: 6px;
+    padding: 8px;
+    background-color: var(--yl-input);
+    border-width: 1px;
+    border-color: var(--yl-line);
+    border-radius: 5px;
+}
+
+.yl-shell .yl-form-code .yl-code-source,
+.yl-shell .yl-form-code .yl-code-highlight {
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+}
+
+.yl-shell .yl-form-code .yl-code-source { color: transparent; }
+.yl-shell .yl-form-code .yl-code-highlight {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    color: var(--yl-text);
+}
+
 /* 预览跨两行地址输入，错误在字段附近换行，不改变方槽比例。 */
 .yl-shell .yl-icon-field > .unity-foldout__content { margin-left: 0; }
 .yl-shell .yl-icon-field > .unity-foldout__toggle .unity-foldout__input,

@@ -337,6 +337,15 @@ public sealed class RecordDetailsPanel : Panel<int>
 - `GetTopPanel(root)` 可返回被更高模态阻挡但仍可见且参与 Top 的 Panel；`GetModalPanel` 包含不参与 Top 的模态。Focus 与 EventSystem 实际选择不等价。
 - CoversRoot 只停绘低于它的同根 Panel，不决定布局、实例模式或 Modal；不会影响另一根。`PanelManager.CullCoveredPanels` 默认 true，关闭时只停用这种覆盖停绘，不改变 Modal 阻挡或 View 会话。旧会话 Close 后的显示命令不能复活它，销毁对象的 IsTop/HasFocus 为 false。
 
+## 窗口过渡与可见性
+
+在 Package Manager 中导入 [Panel Transitions](../../Samples~/PanelTransitions/README.md)，打开 `PanelTransitions.unity`，点击 **Pause time → Replay**。通过 [Action](Action.md) 驱动内容节点的淡入、缩放和滑动，暂停游戏仍能入场。点击 **Fade out** 后立刻 **Replay**，旧动作结束时新展示仍在。
+
+- 在 `OnOpen` 设置本次入场。主动退场前捕获 `PanelHandle`，动作完成后只尝试关闭该展示。替换展示、同步关闭和模块退出时取消自己的动作并还原内容节点。
+- 在 `Visible()` 和 `Invisible()` 中启停窗口独占的预览。来回点击 **Cover → Return** 或 **Hide / Show**，星环应停下再继续。覆盖和隐藏都保留本次展示。需要在缓存前释放的绑定仍由 `OnRemove` 清理。
+
+同一套窗口也能使用 [UI List 样例](../../Samples~/UIList/README.md) 的背包网格和 [Dialog 样例](../../Samples~/Dialog/README.md) 的确认流程。按物品 ID 执行删除前先核对发起窗口的展示句柄和数据源，避免旧确认影响刚打开的背包。
+
 ## 根与资产
 
 请求根优先级：显式 root → `Module.PanelRoot` → `YLFrameworkRoot` 宿主默认根。接受时固定真实根；显式或绑定根销毁就失败，不回退或换根。Audio/Action/非 UI Module 不会因为访问普通宿主层级而创建 UI。
@@ -358,6 +367,9 @@ UPM 包内已保存下列正式资产，路径相对逻辑包根 `Packages/com.k
 | `Prefabs/UITips.prefab` | Layer0、Multiple、非 Modal、不覆盖、不参与 Top |
 | `Prefabs/UITipsOverlay.prefab` | UITips 的 Variant，仅覆盖 Layer4；完整模板的 Presenter 引用该 Variant |
 | `Prefabs/ColorSelector.prefab` | 显式保存 Panel 默认配置 |
+| `Prefabs/UIList.prefab`、`Prefabs/UIListItem.prefab` | [UIList](UIList.md) 的滚动容器和默认条目，可在独立 Canvas 使用 |
+| `Prefabs/Dialog.prefab` | [Dialog](Dialog.md) 的模态消息与确认模板，由所属 Module 打开 |
+| `Editor/Core/UI/Templates/` | [窗口布局](UIAuthoring.md)，复制后在业务根上挂载具体 Panel 才能打开 |
 
 包资产损坏时先核对安装来源并重新安装。自定义模板放在使用工程的自有目录，使用 Unity Prefab API 检查层映射、Tips 绑定和继承关系，不覆盖未知资产，不保存带 Missing Script 的场景。资产写入约定见 [Editor](Editor.md#资产编辑)。静态校验后仍需在目标环境验证显示和输入。
 
@@ -410,6 +422,8 @@ named/direct 解析到同一 Prefab 可共享 Single，但成功实例的租约�
 `UIPointer.CheckPositionOnUI/CheckMouseOnUI` 读取实际 EventSystem 的 UGUI 命中，包含真实模态遮罩；没有系统时返回 false，不创建宿主。
 
 ## 排错与限制
+
+引用失效时，在目标或脚本组件菜单中使用 **YLFramework → 检查 UI 引用**，按需要[只绑定缺失的本地字段](UIAuthoring.md#只补手写字段)。在开发构建中，若窗口已打开但看不到或不能点击，可用[运行时调试器](Debugger.md)的 UI 页手动采集当前根、显示顺序、模态和焦点。
 
 - 根、层或原生组件缺失时先修正自己的根/模板配置；不要依赖运行时补齐，也不要修改包缓存。
 - 请求完成先检查 `Status/Exception`，不要用 `Progress == 1` 或非空 Panel 引用推断会话仍存活。

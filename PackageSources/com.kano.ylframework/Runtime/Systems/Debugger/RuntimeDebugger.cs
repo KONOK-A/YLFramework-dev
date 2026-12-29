@@ -7,7 +7,8 @@ namespace YLFramework.Diagnostics
 {
     /// <summary>在播放时显式启用的运行时诊断窗口。通过 <see cref="TryEnable"/> 获取本次启用的控制权。</summary>
     /// <remarks>
-    /// 从 Unity 主线程使用。窗口跨场景，只借用现有日志和资源服务。启用者在不再需要时调用
+    /// 从 Unity 主线程使用。窗口跨场景，借用现有日志和资源服务。手动采集 UI 时只读已有场景根与窗口，
+    /// 不保留业务对象，也不将 UI 快照写入报告。启用者在不再需要时调用
     /// <see cref="Disable"/>。宿主停用、销毁或退出后旧实例失效，不会控制下次启用的窗口。
     /// 仅 Editor 播放模式与 Development Build 提供诊断功能。
     /// </remarks>
@@ -98,7 +99,7 @@ namespace YLFramework.Diagnostics
 #endif
         }
 
-        /// <summary>隐藏窗口并取消未确认的分享。继续观察日志，不主动采集资源。</summary>
+        /// <summary>隐藏窗口并取消未确认的分享。继续观察日志，保留已有资源和 UI 快照，不重新采集。</summary>
         public void Hide()
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD

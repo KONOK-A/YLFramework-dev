@@ -273,7 +273,7 @@ namespace YLFramework.Core.Editor.Tests
             Assert.That(typeof(CreateModuleCommand).Assembly, Is.SameAs(help.Assembly));
             string editor = global::YLFramework.Testing.PackageTestPaths.Physical("Packages/com.kano.ylframework/Editor");
             Assert.That(Directory.GetDirectories(editor).Select(Path.GetFileName),
-                Is.EquivalentTo(new[] { "Foundation", "Core", "Systems", "Common", "Tools", "Help" }));
+                Is.EquivalentTo(new[] { "Foundation", "Core", "Systems", "Common", "Tools", "Help", "Licenses", "UI" }));
             Assert.That(File.Exists(Path.Combine(editor, "Distribution.meta")), Is.False);
         }
 
@@ -421,6 +421,31 @@ namespace YLFramework.Core.Editor.Tests
                 Is.EquivalentTo(new[]
                 {
                     (CreateModuleCommand.MenuPath, false, typeof(CreateModuleCommand)),
+                    ("GameObject/YLFramework/自动绑定组件", false, typeof(UIBindingWindow)),
+                    ("GameObject/YLFramework/自动绑定组件", true, typeof(UIBindingWindow)),
+                    ("Assets/YLFramework/自动绑定组件", false, typeof(UIBindingWindow)),
+                    ("Assets/YLFramework/自动绑定组件", true, typeof(UIBindingWindow)),
+                    ("CONTEXT/MonoBehaviour/YLFramework/自动绑定组件", false, typeof(UIBindingWindow)),
+                    ("GameObject/YLFramework/检查 UI 引用", false, typeof(UIBindingWindow)),
+                    ("GameObject/YLFramework/检查 UI 引用", true, typeof(UIBindingWindow)),
+                    ("Assets/YLFramework/检查 UI 引用", false, typeof(UIBindingWindow)),
+                    ("Assets/YLFramework/检查 UI 引用", true, typeof(UIBindingWindow)),
+                    ("CONTEXT/MonoBehaviour/YLFramework/检查 UI 引用", false, typeof(UIBindingWindow)),
+                    ("GameObject/YLFramework/创建 UI 脚本", false, typeof(UICreationWindow)),
+                    ("GameObject/YLFramework/创建 UI 脚本", true, typeof(UICreationWindow)),
+                    ("Assets/YLFramework/创建 UI 脚本", false, typeof(UICreationWindow)),
+                    ("Assets/YLFramework/创建 UI 脚本", true, typeof(UICreationWindow)),
+                    ("Assets/Create/YLFramework/UI 布局/普通窗口…", false, typeof(UIWindowTemplates)),
+                    ("Assets/Create/YLFramework/UI 布局/全屏窗口…", false, typeof(UIWindowTemplates)),
+                    ("Assets/Create/YLFramework/UI 布局/模态窗口…", false, typeof(UIWindowTemplates)),
+                    ("Assets/Create/YLFramework/UI 布局/HUD…", false, typeof(UIWindowTemplates)),
+                    ("Assets/Create/YLFramework/UI 布局/滚动列表…", false, typeof(UIWindowTemplates)),
+                    ("Assets/Create/YLFramework/UI 布局/列表条目…", false, typeof(UIWindowTemplates)),
+                    ("Assets/Create/YLFramework/UI 布局/对话框…", false, typeof(UIWindowTemplates)),
+                    ("CONTEXT/PanelBase/YLFramework/显示预设/普通窗口", false, typeof(UIWindowTemplates)),
+                    ("CONTEXT/PanelBase/YLFramework/显示预设/全屏窗口", false, typeof(UIWindowTemplates)),
+                    ("CONTEXT/PanelBase/YLFramework/显示预设/模态窗口", false, typeof(UIWindowTemplates)),
+                    ("CONTEXT/PanelBase/YLFramework/显示预设/HUD", false, typeof(UIWindowTemplates)),
                     ("YLFramework/开发/补建缺失的默认资源", false, typeof(ListenerInitOnLoad)),
                     ("YLFramework/维护/校验框架 UI 资产", false, typeof(UIPanelAssetValidator)),
                     ("YLFramework/诊断/校验选中 UI 资产", false, typeof(UIPanelAssetValidator)),
@@ -515,7 +540,14 @@ namespace YLFramework.Core.Editor.Tests
             Assert.That(license, Is.Not.Empty);
             Assert.That(license, Does.Contain("MIT License").And.Contain("Copyright (c) 2026 KONOK-A").And.Contain("BouncyCastle.Cryptography"));
             Assert.That(global::YLFramework.Testing.PackageTestPaths.LicenseNotices("com.kano.ylframework"),
-                Is.EquivalentTo(new[] { "LICENSE.md", "Runtime/Systems/Action/Integration/DOTween/LICENSE.md" }));
+                Is.EquivalentTo(new[]
+                {
+                    "LICENSE.md",
+                    "Editor/Licenses/Lucide-LICENSE.txt",
+                    "Runtime/Systems/Action/Integration/DOTween/LICENSE.md"
+                }));
+            string icons = global::YLFramework.Testing.PackageTestPaths.Physical("Packages/com.kano.ylframework/Editor/Licenses/Lucide-LICENSE.txt");
+            Assert.That(File.ReadAllText(icons), Does.Contain("ISC License").And.Contain("Lucide Icons and Contributors"));
         }
 
         internal static CoreEditorAssemblyDefinition ReadDefinition(string path)

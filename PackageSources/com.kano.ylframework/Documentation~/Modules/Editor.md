@@ -98,6 +98,12 @@ Resource 生成器有独立的专属目录与输出保护，见[地址常量生�
 
 Core 设置根为 `ProjectSettings/YLFramework/Core`；各工具按自己的当前类型和设置身份访问，不扫描或接管外部设置。Gameplay 的 Buff 设置见源码当前 [Gameplay 手册](https://github.com/KONOK-A/YLFramework-dev/blob/main/PackageSources/com.kano.ylframework.gameplay/Documentation~/README.md)。
 
+## 绑定和创建 UI
+
+在 Hierarchy 或 Project 中选定一个 UI 根，右键进入 **YLFramework**。有脚本时选 **自动绑定组件**，勾选本地引用后应用。只想定位问题时选 **检查 UI 引用**。两项都可从 Inspector 的脚本组件菜单进入。要新增脚本时选 **创建 UI 脚本**，预览文件、字段和可选监听，编译后按需挂载。若输出程序集缺少生成事件需要的 uGUI 引用，工具会在写入前提示。生成的普通 C# 文件由项目自行维护。
+
+从 **Assets → Create → YLFramework → UI 布局** 可将窗口布局、列表、列表条目或对话框另存到业务目录。窗口布局没有占位 Panel。具体步骤、可撤销操作与失败处理见[绑定和制作窗口](UIAuthoring.md)。
+
 ## 模板与输出所有权
 
 正式 Prefab 与默认 Resources 已随包保存，不在 Editor 启动时重新生成。`UIPanelAssetValidator.ValidateAssets()` 只读核验模板，见 [UI 资产准备](UI.md#资产准备)。自定义模板存放于使用工程自有目录，不修改 PackageCache。

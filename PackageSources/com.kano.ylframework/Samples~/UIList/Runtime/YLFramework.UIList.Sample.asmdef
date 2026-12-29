@@ -1,0 +1,5 @@
+{
+  "name": "YLFramework.UIList.Sample",
+  "rootNamespace": "YLFramework.Samples.UIList",
+  "references": ["YLFramework.Runtime", "UnityEngine.UI"]
+}

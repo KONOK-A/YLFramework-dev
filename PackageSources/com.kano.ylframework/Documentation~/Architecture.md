@@ -87,7 +87,7 @@ flowchart BT
 | Systems | Resource、Audio、Action、HTTP、Logging、Debugger 等明确系统，通过合同协作 |
 | Utilities | 数据结构、扩展、轻量 FSM 与控件；有明确需要时消费 Core，不升级为全局系统 |
 
-Foundation 的 Unity 挂载/销毁直接使用原生 API。ColorSelector 是消费 Core Panel 的 UI 控件，Core 不反向依赖取色实现。Runtime 内条件使用的编辑器 API 由 `#if UNITY_EDITOR` 隔离，Player 不引用 UnityEditor。
+Foundation 的 Unity 挂载/销毁直接使用原生 API。[UIList](Modules/UIList.md) 通过 Foundation 的集合与对象池管理自己的条目，无需 Module 或 UI 根。ColorSelector 与 [Dialog](Modules/Dialog.md) 作为 Utilities 控件消费 Core Panel，Core 不反向依赖控件实现。Runtime 内条件使用的编辑器 API 由 `#if UNITY_EDITOR` 隔离，Player 不引用 UnityEditor。
 
 ### Core 职责归口
 
@@ -104,7 +104,7 @@ Foundation 的 Unity 挂载/销毁直接使用原生 API。ColorSelector 是消�
 
 ### 跨系统协作
 
-- [Debugger](Modules/Debugger.md) 由应用在播放时显式启用。窗口借用 `LoggerManager.Current` 订阅日志，手动采集时读取 `ResourceSystem.Current`。关闭调试器只释放自己的订阅、历史与宿主。Logging 和 Resource 均不依赖窗口，运行时 IMGUI 也不依赖 Editor 工作台。
+- [Debugger](Modules/Debugger.md) 由应用在播放时显式启用。窗口借用 `LoggerManager.Current` 订阅日志，手动采集时读取 `ResourceSystem.Current` 或已有 UI 根与面板。UI 页只保留本次采集的诊断值。关闭调试器只释放自己的订阅、历史与宿主。Logging 和 Resource 均不依赖窗口，运行时 IMGUI 也不依赖 Editor 工作台。
 - Resource 为 Core 安装资源适配，Core 不直接依赖具体加载器。命名 View 与 Panel 默认使用模块自己的项目，备用项目由模块显式绑定，与基础模块关闭策略无关。
 - Resource → Audio 的装配在 `Systems/Resource/Integration/Audio`，命名 Provider 用独立资源租约保活；ResourceSystem 只结算自己取得的官方引用，Addressables 管底层共享内容和依赖。
 - `Systems/Audio/Actions/PlaySoundAction` 是同一 Runtime 内的 Action/Audio 协作；DOTween 则是有外部 SDK 前置的条件适配。
@@ -141,6 +141,8 @@ Foundation 的 Unity 挂载/销毁直接使用原生 API。ColorSelector 是消�
 Editor 按 Runtime 所有者组织。`YLFramework.Editor.Common` 提供中立资产、Inspector、Scene、Settings、TreeView 和 Window 支撑；领域作者策略归所属选装包，例如 Gameplay 的 `Editor/Shared` 与 Overlap 的 `Editor/OverlapDetectorInspector.cs`。
 
 共用主题和交互位于主包 `Editor/Common/UI`。复用内部实现的工具直接引用 `YLFramework.Editor`，由主包按程序集名声明 `InternalsVisibleTo`。友元能访问整个程序集的内部成员。主包无需安装这些工具，业务脚本也无需引用其内部 UI 实现。
+
+[UI 制作工具](Modules/UIAuthoring.md) 在 `Editor/Core/UI` 内复用 Unity 选区、Prefab 与序列化机制。生成后不接管脚本，运行时直接使用序列化引用。`Editor/UI/List` 提供 UIList 的 Inspector。两者都编入 `YLFramework.Editor`。
 
 Module 生成器在作者指定的可写业务目录生成脚本，默认复用所在程序集，显式选择时才生成独立 asmdef。SO 创建助手默认为 `Assets/YLFrameworkData/ScriptableObjects`。作者工具须尊重 Undo、Prefab、只读包输入、未知输出与脏场景，不自动覆盖项目内容。详见 [Editor](Modules/Editor.md)和[UI 资产准备](Modules/UI.md#资产准备)。
 

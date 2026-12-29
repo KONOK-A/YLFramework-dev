@@ -9,6 +9,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using YLFramework.Diagnostics;
@@ -709,6 +710,15 @@ namespace YLFramework.Core.Tests
             Require(unclaimed.Status == ResourceRequestStatus.Succeeded && system.GetDiagnosticsHistory().Count == 0,
                 "explicit capture only");
             yield return Capture("resources-pending");
+            yield return Tap(358, 61);
+            Require(Read<object>("_page").ToString() == "UI" && Value<object>(_window, "UIView") == null,
+                "opening the UI tab does not capture");
+            yield return Tap(64, 107);
+            var empty = Value<object>(_window, "UIView");
+            Require(empty != null && Value<int>(empty, "RootCount") == 0 && !EventSystem.current &&
+                !Object.FindFirstObjectByType<UIRootContext>(FindObjectsInactive.Include),
+                "empty UI capture does not create a root or input host");
+            yield return Tap(158, 61);
             Require(Value<ResourceDiagnosticsReport>(resources, "Selected") == null &&
                 system.GetDiagnosticsHistory().Count == 0, "ready service waits for manual capture");
             yield return Tap(61, 107);
@@ -807,6 +817,86 @@ namespace YLFramework.Core.Tests
             Require(!Read<bool>("_showApplication") && Read<bool>("_showDevice"), "independent groups");
             Verified("SYSTEM");
             yield return Tap(71, 70);
+        }
+
+        private sealed class DiagnosticModule : Module
+        {
+        }
+
+        private IEnumerator VerifyUI(Camera background)
+        {
+            var owner = new DiagnosticModule();
+            var entry = Object.FindFirstObjectByType<UIAcceptanceEntry>();
+            var rootObject = Object.Instantiate(entry.rootPrefab);
+            var template = new GameObject("UI snapshot source", typeof(RectTransform));
+            template.SetActive(false);
+            object snapshot;
+            try
+            {
+                var startup = ModuleManager.StartUpModule(owner);
+                yield return startup;
+                Require(startup.Exception == null && owner.State == ModuleState.Running, "UI snapshot owner started");
+                var root = rootObject.GetComponentInChildren<UIRootContext>();
+                var prefab = template.AddComponent<UIAcceptanceNestedPanel>();
+                var options = new PanelOverrides { InstanceMode = PanelInstanceMode.Multiple, CacheOnClose = false };
+                var top = owner.OpenPanel(prefab, 1, root, options);
+                var hidden = owner.OpenPanel(prefab, 2, root, options);
+                hidden.Hide();
+                options.Modal = true;
+                options.ParticipatesInTop = false;
+                options.Layer = 1;
+                var modal = owner.OpenPanel(prefab, 3, root, options);
+                var handle = modal.CaptureHandle();
+                yield return Tap(358, 61);
+                Require(Value<int>(Value<object>(_window, "UIView"), "RootCount") == 0, "UI waits for recapture");
+                yield return Tap(64, 107);
+                snapshot = Value<object>(_window, "UIView");
+                Require(Value<int>(snapshot, "RootCount") == 1 && Value<int>(snapshot, "PanelCount") == 3 &&
+                    PanelManager.GetTopPanel(root) == top && PanelManager.GetModalPanel(root) == modal &&
+                    PanelManager.GetFocusedPanel(root) == modal && handle.IsValid && top.IsInputBlocked &&
+                    !hidden.IsVisible && !modal.IsInputBlocked, "UI reads the live modal and hidden sessions");
+                yield return Capture("ui-panels");
+            }
+            finally
+            {
+                owner.Close();
+                Object.Destroy(template);
+                Object.Destroy(rootObject);
+            }
+
+            background.backgroundColor = new Color(0.67f, 0.74f, 0.83f);
+            yield return Resize(464, 444);
+            var compact = Read<Rect>("_window");
+            Require(!rootObject && !EventSystem.current && compact.width == 440 && compact.height == 420,
+                "minimum UI window");
+            yield return Tap(46, 61);
+            Require(Read<object>("_page").ToString() == "Logs", "compact logs tab");
+            yield return Tap(120, 61);
+            Require(Read<object>("_page").ToString() == "Resources", "compact resources tab");
+            yield return Tap(194, 61);
+            Require(Read<object>("_page").ToString() == "System", "compact system tab");
+            yield return Tap(267, 61);
+            Require(Read<object>("_page").ToString() == "UI" && ReferenceEquals(snapshot, Value<object>(_window, "UIView")),
+                "compact UI tab retains the detached snapshot");
+            yield return Capture("ui-compact");
+            yield return Tap(368, 61);
+            Require(Read<bool>("_sharing"), "compact UI share");
+            yield return Tap(368, 61);
+            Require(!Read<bool>("_sharing") && Read<object>("_page").ToString() == "UI", "return to compact UI");
+            yield return Tap(389, 21);
+            Require(!RuntimeDebugger.IsVisible, "hide from compact UI");
+            yield return PressF3();
+            Require(RuntimeDebugger.IsVisible && ReferenceEquals(snapshot, Value<object>(_window, "UIView")),
+                "restoring UI does not rescan");
+            // 标题栏两个按钮、四个页签、分享，再到采集按钮。
+            for (int i = 0; i < 8; i++)
+            {
+                yield return PressWindowKey(9);
+            }
+            yield return PressWindowKey(32);
+            Require(Value<int>(Value<object>(_window, "UIView"), "RootCount") == 0, "keyboard recaptures after exit");
+            yield return Tap(46, 61);
+            background.backgroundColor = new Color(0.06f, 0.07f, 0.09f);
         }
 
         private IEnumerator VerifyReading()
@@ -1016,6 +1106,7 @@ namespace YLFramework.Core.Tests
                 Verified("LOG");
                 background.backgroundColor = new Color(0.06f, 0.07f, 0.09f);
                 yield return VerifyResources();
+                yield return VerifyUI(background);
                 yield return VerifyReading();
                 yield return VerifyFrameIsolation();
                 yield return PressF3();

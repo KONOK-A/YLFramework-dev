@@ -10,7 +10,7 @@ using YLFramework.UI;
 namespace YLFramework.Editor.Core
 {
     /// <summary>只读核对随包 UI 模板。另有编辑器菜单可检查项目中选定的 UI 对象。</summary>
-    public static class UIPanelAssetValidator
+    public static partial class UIPanelAssetValidator
     {
         /// <summary>默认 UI 根资产路径。</summary>
         public const string BaseRootPath = "Packages/com.kano.ylframework/Runtime/Core/Resources/YLFramework/Core/Canvas.prefab";
@@ -53,6 +53,17 @@ namespace YLFramework.Editor.Core
             }
         }
 
+        internal static string[] ValidateReferences(GameObject target, bool log = false)
+        {
+            var issues = log ? new ConsoleIssues() : new List<string>();
+            CollectIssues(target, issues);
+            if (issues is ConsoleIssues report)
+            {
+                report.Log(target);
+            }
+            return issues.ToArray();
+        }
+
         internal static string[] ValidateSelection(GameObject target)
         {
             var issues = new List<string>();
@@ -66,7 +77,7 @@ namespace YLFramework.Editor.Core
             return issues.ToArray();
         }
 
-        /// <summary>检查随包的五个 UI 预制体，包括脚本、组件、层映射和提示预制体的来源。</summary>
+        /// <summary>检查随包 UI 根、窗口、短提示、列表和对话框预制体，包括序列化引用、持久事件和控件配置。</summary>
         /// <returns>通过时返回校验说明。此检查不运行场景，也不验证输入和 Player 行为。</returns>
         /// <exception cref="InvalidOperationException">缺少必要资产、组件或检测到无效绑定。</exception>
         public static string ValidateAssets()
@@ -77,6 +88,7 @@ namespace YLFramework.Editor.Core
             var variant = Required(TipsVariantPath);
             var color = Required(ColorPath);
             var issues = new List<string>();
+            ValidateControlAssets(issues);
             foreach (var prefab in new[] { basic, template, tips, variant, color })
             {
                 CollectIssues(prefab, issues);
@@ -116,10 +128,19 @@ namespace YLFramework.Editor.Core
         {
             foreach (var transform in target.GetComponentsInChildren<Transform>(true))
             {
+                foreach (var component in transform.GetComponents<MonoBehaviour>())
+                {
+                    if (component)
+                    {
+                        UIBindingDiagnostics.Check(component, (field, message) =>
+                            AddIssue(issues, transform.gameObject, $"{component.GetType().Name}.{field}", message));
+                    }
+                }
+
                 int missing = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(transform.gameObject);
                 if (missing > 0)
                 {
-                    AddIssue(issues, transform.gameObject, "m_Script", $"有 {missing} 个 Missing Script 组件。");
+                    AddIssue(issues, transform.gameObject, "m_Script", $"有 {missing} 个 Missing Script 组件，请恢复脚本或移除失效组件。");
                 }
             }
 
@@ -157,6 +178,7 @@ namespace YLFramework.Editor.Core
             {
                 CheckTipsPresenter(presenter, issues);
             }
+            CheckControls(target, issues);
         }
 
         private static void CheckRoot(UIRootContext context, List<string> issues)
@@ -284,8 +306,33 @@ namespace YLFramework.Editor.Core
                 (target.GetComponentInChildren<UIRootContext>(true) || target.GetComponentInChildren<UITipsPresenter>(true));
         }
 
-        private static void AddIssue(List<string> issues, GameObject target, string field, string message) =>
-            issues.Add($"{Location(target)} [{field}] {message}");
+        // 仅用户主动运行检查时逐条输出并保留具体节点，供 Console 点击定位。
+        private sealed class ConsoleIssues : List<string>
+        {
+            internal readonly List<GameObject> Nodes = new();
+
+            internal void Log(GameObject root)
+            {
+                if (Count == 0)
+                {
+                    Debug.Log($"UI 引用检查通过：{Location(root)}", root);
+                }
+                for (int i = 0; i < Count; i++)
+                {
+                    Debug.LogError(this[i], Nodes[i]);
+                }
+            }
+        }
+
+        private static void AddIssue(List<string> issues, GameObject target, string field, string message)
+        {
+            string issue = $"{Location(target)} [{field}] {message}";
+            issues.Add(issue);
+            if (issues is ConsoleIssues report)
+            {
+                report.Nodes.Add(target);
+            }
+        }
 
         private static string Location(GameObject target)
         {

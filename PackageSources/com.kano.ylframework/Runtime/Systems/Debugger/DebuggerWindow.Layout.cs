@@ -10,10 +10,11 @@ namespace YLFramework.Diagnostics
         {
             Logs,
             Resources,
-            System
+            System,
+            UI
         }
 
-        private static readonly string[] PageNames = { "日志", "资源", "系统" };
+        private static readonly string[] PageNames = { "日志", "资源", "系统", "UI" };
         private DebuggerTheme _theme;
         private Page _page;
         private Rect _window;
@@ -141,10 +142,9 @@ namespace YLFramework.Diagnostics
 
                 Fill(new Rect(1, 41, width - 2, 1), Line);
                 Fill(new Rect(1, 80, width - 2, 1), Line);
-                float tabWidth = Mathf.Min(100, (width - 146) / 3);
                 for (int i = 0; i < PageNames.Length; i++)
                 {
-                    var rect = new Rect(10 + i * tabWidth, 42, tabWidth - 2, 38);
+                    var rect = DebuggerLayout.PageTab(width, i, PageNames.Length);
                     if (_theme.Button(rect, PageNames[i], ButtonKind.Tab, selected: (int)_page == i) &&
                         (_sharing || _page != (Page)i))
                     {
@@ -155,7 +155,7 @@ namespace YLFramework.Diagnostics
                 }
 
                 var area = new Rect(16, 92, width - 32, height - 108);
-                if (_theme.Button(new Rect(width - 130, 46, 114, 30), _sharing ? "返回面板" : "分享与导出"))
+                if (_theme.Button(DebuggerLayout.ShareButton(width), _sharing ? "返回面板" : "分享与导出"))
                 {
                     bool open = !_sharing;
                     ResetInteraction();
@@ -177,6 +177,9 @@ namespace YLFramework.Diagnostics
                         break;
                     case Page.System:
                         DrawSystem(area);
+                        break;
+                    case Page.UI:
+                        DrawUI(area);
                         break;
                 }
             }

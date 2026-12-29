@@ -738,9 +738,10 @@ function Assert-YLDebuggerWindowEvidence {
     $required = @{
         '1280x720' = @('no-logger','log-list','log-options','log-selected','log-return','text-selection','log-wheel','paused','resumed','no-matches','search','share-menu','share-original','confirm',
             'export-error','log-dragged','eviction','resources-middle','resources-middle-return')
-        '1920x1080' = @('resources-off','resources-pending','resources-ready','resources-busy','resources-row','resources-stats','resources-closed','system','system-expanded','log-detail')
+        '1920x1080' = @('resources-off','resources-pending','resources-ready','resources-busy','resources-row','resources-stats','resources-closed','system','system-expanded','log-detail','ui-panels')
         '800x600' = @('empty','long-text','compact-list','log-stack','restore')
         '480x480' = @('small-square','resources-compact','resources-middle-compact')
+        '464x444' = @('ui-compact')
         '1080x2400' = @('phone-portrait')
         '2400x1080' = @('phone-landscape')
     }
@@ -828,7 +829,7 @@ function Assert-YLUIPlayerEvidence {
     if ($Log -cmatch '^(UI34 FAILED|Unhandled Exception|[\w.]*Exception:|Assertion failed)') {
         throw 'UI Player reported a failure.'
     }
-    $required = @('ROOT_HUD_MODAL_PASS', 'NESTED_PANEL_OWNERSHIP_PASS', 'OPEN_CLOSE_ORDER_PASS',
+    $required = @('LIST pass round=1', 'AUTHORED_CONTROLS_PASS', 'ROOT_HUD_MODAL_PASS', 'NESTED_PANEL_OWNERSHIP_PASS', 'OPEN_CLOSE_ORDER_PASS',
         'INPUT_TEXT_FIELD_PASS InputField', 'INPUT_DROPDOWN_PASS InputSystemUIInputModule Dropdown',
         'INPUT_HANDOFF_PASS', 'INPUT_HANDOFF_FOCUS_PASS', 'INPUT_ROUTING_PASS', 'INPUT_TEXT_PASS',
         'BUTTON_REPARENT_PASS', 'INPUT_REBOUND_PASS', 'INPUT_REENTRANT_GATE_PASS',

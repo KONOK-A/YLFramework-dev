@@ -28,6 +28,8 @@ namespace YLFramework.Core.Tests
     {
         public GameObject rootPrefab;
         public GameObject colorPrefab;
+        public GameObject authoredPrefab;
+        public GameObject dialogPrefab;
         public static int Round;
         public static string Result;
         private static GameObject _previousRoot;
@@ -161,6 +163,7 @@ namespace YLFramework.Core.Tests
             _previousDevices = _actions.devices;
             _actions.devices = new InputDevice[] { _mouse, _keyboard };
             yield return null;
+            yield return VerifyAuthoredControls();
             Canvas.ForceUpdateCanvases();
             var selector = _first.GetComponentInChildren<ColorSelector>();
             var wheel = selector.GetComponent<RectTransform>();
@@ -363,6 +366,129 @@ namespace YLFramework.Core.Tests
             Check(!_previousRoot && !_previousWindow && PanelManager.CanvasCreated == null, "real Play exit destroys own root and clears hook");
             Check(_wasExitAcquisitionRejected, "real Play exit rejects callback acquisition");
             return "EXIT_PASS round=" + Round;
+        }
+
+        private IEnumerator VerifyAuthoredControls()
+        {
+            var template = authoredPrefab.GetComponent<UIAuthoredPanel>();
+            var dialog = dialogPrefab.GetComponent<DialogPanel>();
+            var panel = _owner.OpenPanel(template, Round, _root);
+            yield return null;
+            Check(panel.Round == Round && panel.Normal && panel.Virtual && PanelManager.GetFocusedPanel(_root) == panel,
+                "typed panel and generated references are live");
+            yield return UIListAcceptance.Run(panel.Normal, panel.Virtual, QueueMouse, Round);
+
+            // 用列表内的真实 Button 和 ScrollRect 检查输入被模态窗口打断后的归属。
+            int clicks = 0;
+            int listeners = 0;
+            var records = new YLFramework.Binding.BindableList<int>();
+            for (int index = 0; index < 30; index++)
+            {
+                records.Add(index);
+            }
+            void Draw(UIListItem item, int value)
+            {
+                var row = item.View.GetComponent<UIAuthoredItem>();
+                row.Draw(value);
+                row.Clicked = () => clicks++;
+                listeners++;
+                item.OnUnbind(() =>
+                {
+                    row.Clicked = null;
+                    listeners--;
+                });
+            }
+            panel.Virtual.Bind(records, Draw);
+            Check(panel.Virtual.ScrollTo(0), "inventory can return to its first row");
+            panel.Hide();
+            records.Add(30);
+            panel.Show();
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            var scroll = panel.Virtual.GetComponent<ScrollRect>();
+            Check(listeners == panel.Virtual.ActiveCount && listeners > 1 && panel.Virtual.Count == records.Count,
+                "show restores current list data");
+            var position = Point(scroll.viewport, Vector2.zero);
+            QueueMouse(position, false);
+            yield return null;
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = position, scroll = Vector2.down * 120 });
+            yield return null;
+            Check(scroll.content.anchoredPosition.y > 0, "mouse wheel moves the virtual list");
+            Check(panel.Virtual.ScrollTo(0), "can return after mouse wheel input");
+            yield return null;
+            QueueMouse(position, true);
+            yield return null;
+            var drag = position + Vector2.up * 42;
+            QueueMouse(drag, true);
+            yield return null;
+            QueueMouse(drag + Vector2.up * 45, true);
+            yield return null;
+            Check(scroll.content.anchoredPosition.y > 0, "native drag moves the virtual list");
+            var answer = DialogPanel.Confirm(_owner, dialog, "Remove entry?", "Keep the list behind this dialog.", root: _root);
+            yield return null;
+            Check(answer.Handle.IsValid && panel.IsInputBlocked &&
+                PanelManager.GetModalPanel(_root) is DialogPanel, "modal owns input over a dragging list");
+            QueueMouse(drag, false);
+            yield return null;
+            Check(clicks == 0, "drag release cannot click an entry under the modal");
+            yield return Press(Key.Escape);
+            Check(answer.Result == DialogResult.Canceled && !panel.IsInputBlocked, "navigation cancellation restores inventory");
+
+            var focus = panel.transform.Find("Surface/Close").GetComponent<Button>();
+            EventSystem.current.SetSelectedGameObject(focus.gameObject);
+            var lower = DialogPanel.Confirm(_owner, dialog, "Remove entry?", "Waiting for your answer.", root: _root);
+            var upper = DialogPanel.Message(_owner, dialog, "Inventory", "Return to the previous question.", root: _root);
+            yield return null;
+            Check(PanelManager.GetFocusedPanel(_root) is DialogPanel &&
+                EventSystem.current.currentSelectedGameObject.name == "Confirm", "message focuses the visible button");
+            yield return Press(Key.Enter);
+            Check(upper.Result == DialogResult.Confirmed && !lower.IsDone &&
+                EventSystem.current.currentSelectedGameObject.name == "Cancel", "Submit only answers the message");
+            var modal = (DialogPanel)PanelManager.GetModalPanel(_root);
+            var confirm = (RectTransform)modal.transform.Find("Card/Actions/Confirm");
+            Vector2 point = Point(confirm, Vector2.zero);
+            QueueMouse(point, false);
+            yield return null;
+            QueueMouse(point, true);
+            yield return null;
+            QueueMouse(point, false);
+            yield return null;
+            Check(lower.Result == DialogResult.Confirmed && EventSystem.current.currentSelectedGameObject == focus.gameObject,
+                "mouse confirms the lower request and restores the panel's selection");
+            Check(panel.Virtual.ScrollTo(0), "reset position before closing during a press");
+            QueueMouse(position, false);
+            yield return null;
+            QueueMouse(position, true);
+            yield return null;
+            Check(EventSystem.current.currentSelectedGameObject &&
+                EventSystem.current.currentSelectedGameObject.GetComponent<UIAuthoredItem>(), "pressed a live inventory row");
+            Check(panel.CaptureHandle().TryClose(), "close inventory");
+            records.Clear();
+            Check(listeners == 0 && panel.Virtual.Count == 0, "cached panel left no item listeners");
+            var reopened = _owner.OpenPanel(template, Round + 1, _root);
+            Check(reopened == panel && reopened.Round == Round + 1, "cached panel receives fresh typed arguments");
+            reopened.Virtual.Refresh(new int[20], Draw);
+            yield return null;
+            QueueMouse(position, false);
+            yield return null;
+            Check(clicks == 0, "releasing a pre-close pointer must not click the new display");
+            QueueMouse(position, true);
+            yield return null;
+            QueueMouse(position, false);
+            yield return null;
+            Check(clicks == 1, "new display accepts a fresh click");
+            EventSystem.current.SetSelectedGameObject(focus.gameObject);
+            yield return Press(Key.Enter);
+            Check(!reopened.IsLoaded && listeners == 0, "generated close handler removes the reopened panel and listeners");
+            Debug.Log("UI34 AUTHORED_CONTROLS_PASS");
+        }
+
+        private IEnumerator Press(Key key)
+        {
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(key));
+            yield return null;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
+            yield return null;
         }
 
         private Vector2 Point(RectTransform wheel, Vector2 normalized)

@@ -26,6 +26,14 @@ namespace YLFramework.Diagnostics
 
         internal static bool UseSinglePane(float width) => width < 760;
 
+        internal static Rect ShareButton(float windowWidth) => new Rect(windowWidth - 130, 46, 114, 30);
+
+        internal static Rect PageTab(float windowWidth, int index, int count)
+        {
+            float step = Mathf.Min(100, (ShareButton(windowWidth).x - 16) / count);
+            return new Rect(10 + index * step, 42, step - 2, 38);
+        }
+
         internal static (Rect list, Rect detail) LogPanes(Rect bounds, bool showDetail)
         {
             if (!showDetail)

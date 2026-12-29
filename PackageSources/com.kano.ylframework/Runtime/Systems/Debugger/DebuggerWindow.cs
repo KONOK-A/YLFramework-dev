@@ -114,6 +114,7 @@ namespace YLFramework.Diagnostics
             History?.Dispose();
             History = null;
             IsVisible = false;
+            UIView = null;
             ResetLogView();
             _theme?.Dispose();
             _theme = null;

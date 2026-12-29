@@ -691,6 +691,11 @@
         "Assets/Tests/YLFramework/Fixtures/Core",
         "Assets/Editor/YLFrameworkDev",
         "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptanceEntry.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIListAcceptance.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAuthoredPanel.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAuthoredItem.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAuthoredPanel.prefab",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAuthoredItem.prefab",
         "Assets/Tests/YLFramework/Acceptance/Core/DebuggerAcceptance.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/DebuggerBenchmark.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/UIInputAcceptance.cs",
@@ -961,7 +966,10 @@
         "Assets/Tests/YLFramework/EditMode/Utilities/UI",
         "Assets/Tests/YLFramework/EditMode/Editor/Utilities/TreeViews"
       ],
-      "playTests": ["Assets/Tests/YLFramework/PlayMode/Utilities/Extensions"],
+      "playTests": [
+        "Assets/Tests/YLFramework/PlayMode/Utilities/Extensions",
+        "Assets/Tests/YLFramework/PlayMode/Utilities/UI"
+      ],
       "assemblyMetadata": [
         "Assets/Tests/YLFramework/EditMode/YLFramework.Tests.EditMode.asmdef",
         "Assets/Tests/YLFramework/EditMode/Core/YLFramework.Core.Tests.EditMode.asmdef",
@@ -1988,6 +1996,11 @@
       "nativeSources": [
         "Assets/Editor/YLFrameworkDev",
         "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptanceEntry.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIListAcceptance.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAuthoredPanel.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAuthoredItem.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAuthoredPanel.prefab",
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAuthoredItem.prefab",
         "Assets/Tests/YLFramework/Acceptance/Core/DebuggerAcceptance.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/DebuggerBenchmark.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/UIInputAcceptance.cs",

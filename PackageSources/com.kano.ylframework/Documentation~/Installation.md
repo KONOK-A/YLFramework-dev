@@ -114,7 +114,7 @@ HybridCLR 的官方 SDK 还需独立来源。原生构建校验要求使用 Git 
 
 ## 样例与项目数据
 
-- 在 Package Manager 的 YLFramework → Samples 按需导入 Basic Panels 或 Resource Startup。HybridCLR 样例在其所属包。隐藏的 `Samples~` 在显式导入前不参与使用工程编译。
+- 在 Package Manager 的 YLFramework → Samples 按需导入 [Basic Panels](../Samples~/BasicPanels/README.md)、[UI List](../Samples~/UIList/README.md)、[Dialog](../Samples~/Dialog/README.md)、[Panel Transitions](../Samples~/PanelTransitions/README.md) 或 [Resource Startup](Modules/Resource.md)。这些样例可分别导入。HybridCLR 样例在其所属包。隐藏的 `Samples~` 在显式导入前不参与使用工程编译。
 - Canvas、EventSystem、ScreenTransition 与 UI Prefab 是正式运行资产，不需要靠导入样例才能获得。
 - 安装包是输入，配置、工作簿和生成代码由项目拥有。Module 默认在选定的可写业务脚本目录生成一个 C# 文件，SO 创建助手默认输出 `Assets/YLFrameworkData/ScriptableObjects`，见 [Editor](Modules/Editor.md#设置与生成)。
 - 移除包不负责清理项目数据、SDK、资源发布目录或冻结基座；先处理自己的业务引用和运行责任，再移除不需要的依赖。

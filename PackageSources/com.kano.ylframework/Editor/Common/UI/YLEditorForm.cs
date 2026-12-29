@@ -87,6 +87,25 @@ namespace YLFramework.Editor.Common
             parent.Add(field);
         }
 
+        // 勾选与展开互不影响。摘要和标题共用 Foldout 的点击区及键盘焦点。
+        internal static Label AddChoice(VisualElement parent, Toggle include, Foldout details)
+        {
+            var row = new VisualElement();
+            row.AddToClassList("yl-form-choice");
+            parent.Add(row);
+            row.Add(include);
+            details.AddToClassList("yl-form-disclosure");
+            row.Add(details);
+            var header = details.Q<Toggle>();
+            var caption = header.Q<Label>(className: "unity-foldout__text");
+            caption.enableRichText = false;
+            YLEditorInteraction.ShowClippedText(header, caption);
+            var summary = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
+            summary.AddToClassList("yl-form-value");
+            header.Add(summary);
+            return summary;
+        }
+
         // 两行地址控件由调用者按各自的绑定和提交规则填充。这里只显示借用的预览，不持有解析器。
         internal sealed class IconField : Foldout
         {
