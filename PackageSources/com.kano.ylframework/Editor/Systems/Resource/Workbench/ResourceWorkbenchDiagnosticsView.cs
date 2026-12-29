@@ -52,7 +52,8 @@ namespace YLFramework.Editor.Resource
             header.AddToClassList("yl-diagnostics-heading");
             header.Add(segments);
             YLEditorFeedback.AddSectionHelp(header, segments, "workbench-help-diagnostics",
-                "预约只对下次运行有效。退出运行时清空请求事件和淘汰计数。快照需手动采集，分享前请脱敏。");
+                "预约仅下次有效。退出运行时清空请求事件和淘汰计数。手动采集后点行看详情，分享前请脱敏。" +
+                "关闭受阻请重采并勾选“仅看停止阻塞”。");
             Root.Add(header);
             _body = new VisualElement();
             _body.AddToClassList("yl-diagnostics-body");

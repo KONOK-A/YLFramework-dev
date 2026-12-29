@@ -6,6 +6,37 @@ Set-StrictMode -Version 3.0
 . (Join-Path $PSScriptRoot 'Results.ps1')
 . (Join-Path $PSScriptRoot 'Packages.ps1')
 
+function Assert-YLResourceDebuggerEvidence {
+    param([Collections.IDictionary] $Report, [Collections.IDictionary] $Build)
+    $ids = $Report['debuggerBlockerIds']
+    if ($ids -isnot [array] -or $ids.Count -ne 2 -or $ids[0] -eq $ids[1]) {
+        throw 'Two distinct independent lease IDs are required.'
+    }
+    foreach ($id in $ids + @($Report['debuggerRemainingId'])) {
+        if (($id -isnot [int] -and $id -isnot [long]) -or $id -le 0) { throw 'Invalid shutdown blocker ID.' }
+    }
+    $after = $Report['debuggerAfterReturn']
+    if ($Report.debuggerRemainingId -notin $ids -or ($after -isnot [int] -and $after -isnot [long]) -or $after -ne 0) {
+        throw 'Shutdown blocker evidence does not cover two, one and zero leases.'
+    }
+    $name = $Report['debuggerSummaryName']
+    if ($Build.buildFlavor -ceq 'Release') {
+        if (![string]::IsNullOrEmpty($name)) { throw 'Release cannot create a debugger summary.' }
+        return
+    }
+    if ($name -isnot [string] -or $name -cnotmatch '\Adiagnostic_[0-9]{8}_[0-9]{6}_[0-9a-f]{32}\.txt\z') {
+        throw 'Invalid Development debugger summary filename.'
+    }
+    $path = Get-YLTestPath (Join-Path $Build.playerRoot "debugger-$($Report.round)/$name")
+    if (![IO.File]::Exists($path)) { throw 'Missing Development debugger summary.' }
+    $text = [Text.UTF8Encoding]::new($false, $true).GetString([IO.File]::ReadAllBytes($path))
+    if (!$text.StartsWith('YLFramework 诊断摘要', [StringComparison]::Ordinal) -or
+        $text -cnotmatch '日志保留 [1-9][0-9]* ' -or $text -cnotmatch '服务状态 ShuttingDown' -or
+        $text -cnotmatch '(?m)停止阻塞 2\r?$' -or $text -match 'yl-dbg-private|acceptance/|player independent retained lease|://') {
+        throw 'Invalid or unredacted Development debugger summary.'
+    }
+}
+
 function Assert-YLResourceAddressablesPlayerReport {
     param(
         [Parameter(Mandatory)][Collections.IDictionary] $Report,
@@ -74,6 +105,10 @@ function Assert-YLResourceAddressablesPlayerReport {
         return
     }
     $required = @('ScopeReadOnce', 'ScopedFinalReleaseFailure', 'ProviderProgressReentrantCancel', 'IndependentLease', 'StopBusy', 'FreshVsRent', 'AdditiveSceneClosed', 'OfficialCache', 'FinalOwnershipZero')
+    if (-not $Build['scopeCloseBenchmark']) {
+        $required += 'DebuggerStopBlockers'
+        $required += if ($Build.buildFlavor -ceq 'Development') { 'DebuggerDevelopment' } else { 'DebuggerRelease' }
+    }
     if ($null -ne $publicationHash) { $required += 'PackedPublishedKeys' }
     if ($Build['catalogEncoding'] -ceq 'binary-v1') { $required += 'BuildSettingsSceneAliases' }
     $hasSprite = $Build.Contains('packedSpriteGuid') -or $Build.Contains('packedSpriteFixture')
@@ -87,6 +122,7 @@ function Assert-YLResourceAddressablesPlayerReport {
     if ($Report.checks -isnot [Array] -or $Report.checks.Count -ne $required.Count -or
         @($Report.checks | Select-Object -Unique).Count -ne $required.Count -or
         @($required | Where-Object { $_ -cnotin $Report.checks }).Count) { throw 'The Player did not execute every required assertion group.' }
+    if (-not $Build['scopeCloseBenchmark']) { Assert-YLResourceDebuggerEvidence $Report $Build }
     if ($hasSprite) { Assert-YLPackedSpriteEvidence -Report $Report -Build $Build }
     if ($Report.cacheBefore -ne ($Round -eq 2) -or -not $Report.cacheAfter -or
         ($Round -eq 1 -and $Report.downloadBytesBefore -le 0) -or ($Round -eq 2 -and $Report.downloadBytesBefore -ne 0) -or
@@ -523,6 +559,14 @@ function Invoke-YLResourceAddressablesPlayerRuns {
             Assert-YLTestProcessSucceeded $outcome
             $report = Read-YLPackageEvidenceJson $native; $quit = Read-YLPackageEvidenceJson $quitPath
             Assert-YLResourceAddressablesPlayerReport -Report $report -Build $build -Process $outcome -Quit $quit -Round $round
+            if ($round -le 2 -and !$build.scopeCloseBenchmark -and $build.buildFlavor -ceq 'Development') {
+                $file = Get-YLTestPath (Join-Path $build.playerRoot "debugger-$round/$($report.debuggerSummaryName)")
+                $archive = Get-YLTestPath (Join-Path $Result.path "player-$round-diagnostics.txt")
+                [IO.File]::Copy($file, $archive, $false)
+                if ((Get-FileHash -LiteralPath $archive).Hash -cne (Get-FileHash -LiteralPath $file).Hash) {
+                    throw 'The archived debugger summary does not match the original file.'
+                }
+            }
             if ($round -eq 1) { $first = $report }
             elseif ($round -eq 2) {
                 if ($first.cachedBundleName -cne $report.cachedBundleName -or $first.cachedBundleHash -cne $report.cachedBundleHash) {

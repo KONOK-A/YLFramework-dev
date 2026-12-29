@@ -344,7 +344,8 @@ class DataRows {
                 $profile.category -cne $core.specialCategory -and 'com.unity.inputsystem' -cin $profile.nativeUnityPackages) 'CoreUIPlayer leaked into ordinary Core or lost the graphical Input System.'
             $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
             $sources = Get-SelectedSources -Repository $root -Definition $profile -Suite Special -EditorProfile $config.editors[-1]
-            foreach ($file in 'UIAcceptanceEntry.cs', 'UIInputAcceptance.cs', 'UIPanelReconcileBenchmark.cs', 'UIAcceptance.unity', 'YLFramework.UI.Acceptance.asmdef') {
+            foreach ($file in 'UIAcceptanceEntry.cs', 'DebuggerAcceptance.cs', 'DebuggerBenchmark.cs',
+                'UIInputAcceptance.cs', 'UIPanelReconcileBenchmark.cs', 'UIAcceptance.unity', 'YLFramework.UI.Acceptance.asmdef') {
                 Assert-That ("Assets/Tests/YLFramework/Acceptance/Core/$file" -cin $sources.inputs) "UI Player lost $file."
             }
         }
@@ -1347,6 +1348,24 @@ class DataRows {
             foreach ($package in 'com.kano.ylframework.data-assets', 'com.kano.ylframework.localization', 'com.kano.ylframework.save') {
                 Assert-That ($package -cin $installed.id) "The combined Data host cannot exercise the author-to-Save path without $package."
             }
+        }
+        Test-Case 'Interactive Special editors include layout protection without enabling Window capture' {
+            $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+            $config = Get-Content (Join-Path $repoRoot 'Tools/Testing/TestSuites.json') -Raw | ConvertFrom-Json -DateKind String
+            $editor = @($config.editors | Where-Object version -CEQ '6000.3.27f1')[0]
+            $layout = 'Tools/Testing/Common/WindowLayout.ps1'
+            $capture = 'Tools/Testing/WindowCapture.cs'
+            foreach ($name in 'CoreClipboard', 'Behavior') {
+                $module = @($config.modules | Where-Object name -CEQ $name)[0]
+                $special = Get-SelectedSources $repoRoot $module Special $editor
+                Assert-That ($layout -cin $special.inputs -and $capture -cnotin $special.inputs) "Missing shared layout protection for Special/$name."
+            }
+            $behavior = @($config.modules | Where-Object name -CEQ 'Behavior')[0]
+            $batch = Get-SelectedSources $repoRoot $behavior Daily $editor
+            Assert-That ($layout -cnotin $batch.inputs -and $capture -cnotin $batch.inputs) 'Daily/Behavior is a batch Editor.'
+            $resource = @($config.modules | Where-Object name -CEQ 'ResourceAddressables')[0]
+            $window = Get-SelectedSources $repoRoot $resource Daily $editor -Window
+            Assert-That ($layout -cin $window.inputs -and $capture -cin $window.inputs) 'Window must keep both layout and capture inputs.'
         }
         Test-Case 'Behavior keeps Quick mathematics and authored combinations without repeating standalone native directories' {
             $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
@@ -2448,6 +2467,114 @@ if ($mode -eq 'failed') { exit 17 }
         Test-Case 'Special discovery rejects a missing required leaf before running the first mode' {
             Assert-Rejected { Invoke-NativePackageFixture -Fault 'missing-special-leaf' } 'Missing required Special/Fixture test category: YL.Contract.Fixture.Leaf'
         }
+        Test-Case 'Debugger benchmark validates the actual load and visibility of each scenario' {
+            $group = @{ name = 'log-visible'; enabled = $true; visible = $true; logCount = 10000L; evicted = 9488L
+                seedCount = 0L; retainedCount = 512L; textBytes = 21504L; snapshotCount = 0L; leaseCount = 0L }
+            Assert-YLDebuggerWorkload $group 50 1
+            foreach ($fault in @(@{ enabled = $false; visible = $false; evicted = 0L; retainedCount = 0L; textBytes = 0L },
+                @{ visible = $false }, @{ enabled = 'true' }, @{ logCount = 9999L }, @{ evicted = 0L },
+                @{ textBytes = 2097153L }, @{ retainedCount = 511L })) {
+                $bad = $group.Clone()
+                foreach ($key in $fault.Keys) { $bad[$key] = $fault[$key] }
+                Assert-Rejected { Assert-YLDebuggerWorkload $bad 50 1 } 'workload'
+            }
+            $snapshot = @{ name = 'snapshot-view'; enabled = $true; visible = $false; logCount = 0L; evicted = 0L
+                seedCount = 0L; retainedCount = 0L; textBytes = 0L; snapshotCount = 50L; leaseCount = 513L }
+            foreach ($scenario in 'snapshot-control','snapshot-view','snapshot-unclaimed') {
+                $snapshot.name = $scenario
+                $snapshot.enabled = $scenario -ceq 'snapshot-view'
+                $requests = if ($scenario -ceq 'snapshot-unclaimed') { 1L } else { 0L }
+                $snapshot.requestCount = $requests
+                Assert-YLDebuggerWorkload $snapshot 50 1
+                Assert-Rejected { Assert-YLDebuggerWorkload $snapshot 50 2 } 'workload'
+                $snapshot.Remove('requestCount')
+                Assert-Rejected { Assert-YLDebuggerWorkload $snapshot 50 1 } 'workload'
+                $snapshot.requestCount = 1L - $requests
+                Assert-Rejected { Assert-YLDebuggerWorkload $snapshot 50 1 } 'workload'
+                $snapshot.requestCount = [double]$requests
+                Assert-Rejected { Assert-YLDebuggerWorkload $snapshot 50 1 } 'workload'
+            }
+        }
+        Test-Case 'Debugger samples require the fixed profile and positive times but accept zero allocations' {
+            $time = @{ frames = @(82L) * 50; p50 = 82L; p95 = 82L }
+            $zero = @{ frames = @(0L) * 50; p50 = 0L; p95 = 0L }
+            $group = @{ name = 'snapshot-unclaimed'; enabled = $false; visible = $false; logCount = 0L
+                seedCount = 0L; retainedCount = 0L; textBytes = 0L; evicted = 0L; snapshotCount = 50L
+                leaseCount = 513L; requestCount = 1L; frameNanoseconds = $time; workNanoseconds = $time
+                gcAllocatedBytes = $zero }
+            $profile = @{ warmupFrames = 12L; sampleFrames = 50L; initialLeaseCount = 1L
+                scenarios = @(); unclaimedSnapshot = $group }
+            Assert-YLDebuggerBenchmarkSamples $profile
+            foreach ($key in 'warmupFrames','sampleFrames') {
+                $invalid = $profile.Clone()
+                $invalid[$key] = 1L
+                Assert-Rejected { Assert-YLDebuggerBenchmarkSamples $invalid } 'benchmark profile'
+            }
+            foreach ($field in 'frameNanoseconds','workNanoseconds') {
+                $group[$field] = $zero
+                Assert-Rejected { Assert-YLDebuggerBenchmarkSamples $profile } 'benchmark series'
+                $group[$field] = $time
+            }
+        }
+        Test-Case 'Debugger search checks the first visible frame of each action and its next frame' {
+            $steps = @('capture') + @('partial','empty','clear','previous','latest') * 5
+            $counts = @(514L) + @(128L,0L,514L,1L,514L) * 5
+            $rows = @(for ($i = 0; $i -lt $steps.Count; $i++) {
+                @{ step = $steps[$i]; matches = $counts[$i]; frames = 1L; microseconds = 4500L
+                    resultFrameBytes = 1320L; nextFrameBytes = 512L }
+            })
+            Assert-YLDebuggerResourceInputs $rows
+            $actions = @($rows[0].Clone(), $rows[0].Clone())
+            $actions[0].step = 'expand'
+            $actions[1].step = 'fold'
+            Assert-YLDebuggerResourceInputs $actions -Rows
+            Assert-Rejected { Assert-YLDebuggerResourceInputs $actions[1,0] -Rows } 'resource input'
+            Assert-Rejected { Assert-YLDebuggerResourceInputs @() -Rows } 'resource input'
+            Assert-Rejected { Assert-YLDebuggerResourceInputs $rows[0..24] } 'resource input'
+            foreach ($field in 'frames','step','microseconds','matches','resultFrameBytes','nextFrameBytes') {
+                $value = $rows[1][$field]
+                $rows[1][$field] = -1L
+                Assert-Rejected { Assert-YLDebuggerResourceInputs $rows } 'resource input'
+                $rows[1][$field] = $value
+            }
+        }
+        Test-Case 'Debugger window evidence rejects unmatched runs, incomplete actions and missing or corrupt images' {
+            $dir = (New-Item -ItemType Directory (Join-Path $sandbox 'DebuggerWindow')).FullName
+            $id = [Guid]::NewGuid().ToString('N')
+            $player = @{ pid = 125L; resultId = $id }
+            $window = @{ pid = 126L; resultId = $id; blockers = @(1L, 3L); checks = @()
+                shots = @(@{ name = 'no-logger'; width = 1280; height = 720; frame = 1 }) }
+            $receipt = Join-Path $dir 'window.json'
+            Write-YLTestJson $receipt $window
+            Write-YLTestJson (Join-Path $dir 'benchmark.json') $player
+            Assert-Rejected { Assert-YLDebuggerWindowEvidence $dir $player @() } 'identity'
+            $window.pid = $player.pid
+            Set-Content $receipt ($window | ConvertTo-Json -Depth 5)
+            Assert-Rejected { Assert-YLDebuggerWindowEvidence $dir $player @() } 'actions'
+            $window.checks = 'SHARE','REBIND','LOG','RESOURCE','SYSTEM','RECOVERY','SIZES','FRAME','MEASURED'
+            Set-Content $receipt ($window | ConvertTo-Json -Depth 5)
+            Assert-Rejected { Assert-YLDebuggerWindowEvidence $dir $player @() } 'actions'
+            $window.checks = @('FOLLOW') + $window.checks
+            Set-Content $receipt ($window | ConvertTo-Json -Depth 5)
+            $log = @($window.checks | ForEach-Object { "UI34 DEBUGGER_${_}_PASS" }) + 'UI34 DEBUGGER_WINDOW_PASS','UI34 PLAYER_READY_FOR_QUIT'
+            Assert-Rejected { Assert-YLDebuggerWindowEvidence $dir $player ($log + $log[0]) } 'marker'
+            Assert-Rejected { Assert-YLDebuggerWindowEvidence $dir $player $log } 'capture'
+            $shot = @{ name = 'share-original'; width = 64; height = 64; frame = 1L }
+            Assert-Rejected { Assert-YLDebuggerWindowCapture $dir $shot 64 64 } 'Missing Debugger capture'
+            $file = Join-Path $dir 'share-original.png'
+            [IO.File]::WriteAllBytes($file, [byte[]](137,80,78,71))
+            Assert-Rejected { Assert-YLDebuggerWindowCapture $dir $shot 64 64 } 'ending'
+            $bitmap = [Drawing.Bitmap]::new(64, 64)
+            try {
+                $bitmap.Save($file, [Drawing.Imaging.ImageFormat]::Png)
+                Assert-Rejected { Assert-YLDebuggerWindowCapture $dir $shot 64 64 } 'blank'
+                $bitmap.SetPixel(26, 26, [Drawing.Color]::Orange)
+                $bitmap.Save($file, [Drawing.Imaging.ImageFormat]::Png)
+                Assert-YLDebuggerWindowCapture $dir $shot 64 64
+                $shot.width = 65
+                Assert-Rejected { Assert-YLDebuggerWindowCapture $dir $shot 65 64 } 'dimensions'
+            } finally { $bitmap.Dispose() }
+        }
         Test-Case 'PlayerWithoutQuitEvidenceFails' {
             $id = [Guid]::NewGuid().ToString('N')
             $version = '6000.3.27f1'
@@ -2462,7 +2589,7 @@ if ($mode -eq 'failed') { exit 17 }
                 'UI34 BUTTON_REPARENT_PASS', 'UI34 INPUT_REBOUND_PASS', 'UI34 INPUT_REENTRANT_GATE_PASS', 'UI34 INPUT_TEXT_PASS',
                 'UI34 INPUT_DROPDOWN_PASS StandaloneInputModule Dropdown', 'UI34 INPUT_DROPDOWN_PASS StandaloneInputModule TMP_Dropdown',
                 'UI34 INPUT_LEGACY_PASS StandaloneInputModule', 'UI34 INPUT_LEGACY_PASS TouchInputModule', 'UI34 INPUT_HANDOFF_PASS',
-                'UI34 PLAYER_READY_FOR_QUIT', 'UI34 PLAYER_PASS', 'UI34 QUIT_PENDING_PASS')
+                'UI34 DEBUGGER_WINDOW_PASS', 'UI34 PLAYER_READY_FOR_QUIT', 'UI34 PLAYER_PASS', 'UI34 QUIT_PENDING_PASS')
             Assert-YLUIPlayerEvidence $editor $player $log $id $version
             foreach ($marker in $log) {
                 $missing = @($log | Where-Object { $_ -cne $marker })

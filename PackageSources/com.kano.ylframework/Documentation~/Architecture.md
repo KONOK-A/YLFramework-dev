@@ -84,7 +84,7 @@ flowchart BT
 | --- | --- |
 | Foundation | 异步、事件、池、计时、更新、注入、序列化及必要 Unity 适配，不反向消费 Core / Systems / Utilities |
 | Core | Module / MVC / View / Panel、UI 会话与窄资源合同，不绑定具体 Resource 实现 |
-| Systems | Resource、Audio、Action、HTTP、Logging 等明确系统，通过合同协作 |
+| Systems | Resource、Audio、Action、HTTP、Logging、Debugger 等明确系统，通过合同协作 |
 | Utilities | 数据结构、扩展、轻量 FSM 与控件；有明确需要时消费 Core，不升级为全局系统 |
 
 Foundation 的 Unity 挂载/销毁直接使用原生 API。ColorSelector 是消费 Core Panel 的 UI 控件，Core 不反向依赖取色实现。Runtime 内条件使用的编辑器 API 由 `#if UNITY_EDITOR` 隔离，Player 不引用 UnityEditor。
@@ -104,6 +104,7 @@ Foundation 的 Unity 挂载/销毁直接使用原生 API。ColorSelector 是消�
 
 ### 跨系统协作
 
+- [Debugger](Modules/Debugger.md) 由应用在播放时显式启用。窗口借用 `LoggerManager.Current` 订阅日志，手动采集时读取 `ResourceSystem.Current`。关闭调试器只释放自己的订阅、历史与宿主。Logging 和 Resource 均不依赖窗口，运行时 IMGUI 也不依赖 Editor 工作台。
 - Resource 为 Core 安装资源适配，Core 不直接依赖具体加载器。命名 View 与 Panel 默认使用模块自己的项目，备用项目由模块显式绑定，与基础模块关闭策略无关。
 - Resource → Audio 的装配在 `Systems/Resource/Integration/Audio`，命名 Provider 用独立资源租约保活；ResourceSystem 只结算自己取得的官方引用，Addressables 管底层共享内容和依赖。
 - `Systems/Audio/Actions/PlaySoundAction` 是同一 Runtime 内的 Action/Audio 协作；DOTween 则是有外部 SDK 前置的条件适配。

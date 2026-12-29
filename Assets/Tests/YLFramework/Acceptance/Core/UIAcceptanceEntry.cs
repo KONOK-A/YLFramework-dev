@@ -52,6 +52,15 @@ namespace YLFramework.Core.Tests
         private int _changes;
         private ColorSelectorWindow ColorPrefab => colorPrefab.GetComponent<ColorSelectorWindow>();
 
+#if YL_UI_ACCEPTANCE && UNITY_STANDALONE_WIN && DEVELOPMENT_BUILD
+        private void OnGUI()
+        {
+            GUI.depth = -10000;
+            DebuggerAcceptance.RouteWheel(Event.current);
+            DebuggerAcceptance.ObserveDraw?.Invoke(Event.current.type);
+        }
+#endif
+
         private IEnumerator Start()
         {
             Result = "RUNNING";
@@ -69,7 +78,20 @@ namespace YLFramework.Core.Tests
                 }
                 catch (Exception error)
                 {
-                    Result = "FAILED: " + error;
+                    Exception failure = error;
+                    // 子协程异常不会自动释放手工驱动的外层迭代器。
+                    while (routines.Count > 0)
+                    {
+                        try
+                        {
+                            (routines.Pop() as IDisposable)?.Dispose();
+                        }
+                        catch (Exception cleanup)
+                        {
+                            failure = new AggregateException(failure, cleanup);
+                        }
+                    }
+                    Result = "FAILED: " + failure;
                     Debug.LogError("UI34 " + Result);
                     ReleaseDevices();
                     if (!Application.isEditor)
@@ -243,6 +265,9 @@ namespace YLFramework.Core.Tests
                 yield return null;
                 yield return null;
                 Check(!_rootObject && !EventSystem.current, "last owned root releases input host in Player");
+#if YL_UI_ACCEPTANCE && UNITY_STANDALONE_WIN && DEVELOPMENT_BUILD
+                yield return new DebuggerAcceptance().Run();
+#endif
                 var lastStartup = ModuleManager.StartUpModule(_owner);
                 yield return lastStartup;
                 var quitting = _owner.OpenPanelAsync(ColorPrefab, new ColorSelectorArgs(Color.white), overrides: Multiple);

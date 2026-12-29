@@ -52,6 +52,28 @@ namespace YLFramework.Tests.Extensions.Domain
         }
 
         [Test]
+        public void HiddenHistoryRetainsTheLast512EventsAndLeavesTheSessionRunning()
+        {
+            using var session = new LoggerSession(new LaterHandler(), new LoggerOptions());
+            using (var history = new LogHistory(session))
+            {
+                for (int i = 1; i <= 513; i++)
+                {
+                    session.LogFormat(LogType.Log, null, "entry {0}", i);
+                }
+
+                var snapshot = history.Read();
+                Assert.That(snapshot.Entries.Count, Is.EqualTo(512));
+                Assert.That(snapshot.Entries[0].Message, Is.EqualTo("entry 2"));
+                Assert.That(snapshot.Entries[511].Sequence, Is.EqualTo(513));
+                Assert.That(snapshot.Evicted, Is.EqualTo(1));
+                Assert.That(history.Read(), Is.SameAs(snapshot));
+            }
+            Assert.That(session.IsDisposed, Is.False);
+            Assert.That(session.LastError, Is.Null);
+        }
+
+        [Test]
         public void DefaultIsPassiveAndLaterHandlerKeepsOwnershipOnClose()
         {
             var original = Debug.unityLogger.logHandler;

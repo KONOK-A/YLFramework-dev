@@ -122,6 +122,7 @@ $toolInputs = @($configurationPath, 'Tools/Testing/UnityHost.ps1', 'Tools/Testin
     'Tools/Testing/Common/ResourceAddressablesPlayer.ps1', 'Tools/Testing/ResourceAddressablesContentServer.cs',
     'Tools/Packaging/PackageCatalog.json', [IO.Path]::GetRelativePath($repository, $PSCommandPath).Replace('\', '/')) + $packageInputs
 $acceptance = 'Assets/Tests/YLFramework/Acceptance/ResourceAddressables'
+$projection["$acceptance/ResourceAddressablesPlayerProbe.Debugger.cs"] = 'Assets/Acceptance/Runtime/ResourceAddressablesPlayerProbe.Debugger.cs'
 $projection["$acceptance/ResourceAddressablesSizeProbe.cs"] = 'Assets/Acceptance/Runtime/ResourceAddressablesSizeProbe.cs'
 $projection['Tools/Testing/P0SizePackedBuilder.cs'] = 'Assets/Acceptance/Editor/P0SizePackedBuilder.cs'
 $projection["$acceptance/ResourceAddressablesHeldProbe.cs"] = 'Assets/Acceptance/Runtime/ResourceAddressablesHeldProbe.cs'

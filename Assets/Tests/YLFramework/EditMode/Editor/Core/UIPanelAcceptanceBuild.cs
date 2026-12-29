@@ -90,7 +90,14 @@ namespace YLFramework.Editor
             var directory = PlayerAcceptance.CreatePlayerDirectory(output, "ui-player-path.txt", id);
             var executable = Path.Combine(directory, "UIAcceptance.exe");
             var evidence = Build(executable, true);
-            var execution = PlayerAcceptance.Run(executable, output, "-ylUIResult " + id, "UIPlayer", 1,
+            string screenshots = Path.Combine(output, "Debugger");
+            if (Directory.Exists(screenshots) || File.Exists(screenshots))
+            {
+                throw new IOException("本轮调试窗口证据目录已存在。");
+            }
+            Directory.CreateDirectory(screenshots);
+            string arguments = $"-ylDebuggerOutput \"{screenshots}\" -ylUIResult {id}";
+            var execution = PlayerAcceptance.Run(executable, output, arguments, "UIPlayer", 1,
                 ScriptingImplementation.IL2CPP, graphics: true, windowed: true);
             evidence.resultId = id;
             evidence.pid = execution.ProcessId;

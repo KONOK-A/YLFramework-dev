@@ -56,7 +56,8 @@ namespace YLFramework.Editor.Help
                     Document("Timing 完整合同", "Modules/Timing.md")),
                 Guide("tools", "Tools 与 Editor 工具", "按需选用数据与 UI 便利工具，不增加统一工具宿主或配置中心。",
                     new[] { typeof(global::YLFramework.Utilities.StringTools), typeof(FSM.Fsm<>), typeof(Grids.NormalGrid<>),
-                        typeof(global::YLFramework.UI.ColorSelector), typeof(global::YLFramework.UI.ColorSelectorWindow) },
+                        typeof(global::YLFramework.UI.ColorSelector), typeof(global::YLFramework.UI.ColorSelectorWindow),
+                        typeof(global::YLFramework.Diagnostics.RuntimeDebugger) },
                     HelpBlock.Paragraph("选用工具", "StringTools/Extensions、FSM、Grid、Table 位于 YLFramework.Runtime；JSON 树直接使用既有 Json.NET 依赖的 JObject/JArray/JToken。FSM 由调用方驱动及回收，" +
                           "不替代 com.kano.ylframework.state-machine 的可视化状态机。ZipTool也归Runtime主体，源码仍BCL-only；Zip/GZip的reader以using管理寿命。" +
                          "这些工具不强制依赖 Core Module，也不把 Save/HTTP 改为另一套 JSON 内核。"),
@@ -68,13 +69,20 @@ namespace YLFramework.Editor.Help
                         "Action/Audio 保持各自帮助和成熟工具，不在此复制其 API 文档。"),
                     HelpBlock.Paragraph("资源工作台诊断与交付",
                         "在 Project 右键定位或添加资产。资源编排支持拖放、地址直编、标签复选与单步撤销。" +
-                        "在运行诊断中选择下次运行时录制，筛选并复制脱敏事件。显式采集后可搜索所有快照分区，分享详情前请脱敏。" +
+                        "在运行诊断中选择下次运行时录制，筛选并复制脱敏事件。显式采集后可搜索所有快照分区，展开一行查看原文，分享详情前请脱敏。" +
+                        "停止返回 Busy 时重新采集资源持有快照，勾选“仅看停止阻塞”，按租约编号找到持有者。顶部计数仍为所选快照的总量。" +
                         "构建与交付显示当前 Settings 的 Catalog 配置。已安装加密选装包时可核对保护组，正式制品由项目发布流程生成。"),
+                    HelpBlock.Paragraph("运行时调试",
+                        "在 Play 模式或 Development Build 中调用 RuntimeDebugger.TryEnable，按 F3 或三指长按后松开即可切换窗口。" +
+                        "要回看日志，请先启用 LoggerManager。点一行查看详情，展开筛选选项选择级别。清除只移除关键词，清空会移除调试器历史。" +
+                        "分享时优先使用脱敏摘要。展开含日志原文的操作后，复制或导出前请核对确认页中的条数和序号范围。" +
+                        "由启用者调用 Disable 结束观察，日志与资源服务由原创建者关闭。"),
                     HelpBlock.Notice("交付边界", "通过 UPM 安装框架。主包包含 Runtime、Editor、正式资产、许可、Documentation~ 与需显式导入的 Samples~。" +
                         "不含 Tests、独立选装包、外部SDK、开发工具、中间产物、游戏资源或 Assets/YLFrameworkData。" +
                          "框架仍需 UGUI、Newtonsoft 等既有依赖，主体不依赖外部资源框架。EventListener 使用原生 Inspector，Sirenix 插件已退出，宿主商业插件不分发。"),
                     Document("工具导航与 UPM 安装", "README.md"),
                     Document("资源工作台与制作", "Modules/Resource/Authoring.md"),
+                    Document("运行时调试与报告", "Modules/Debugger.md"),
                     Document("取色工具接入", "Modules/UI.md")),
                 Guide("attributes", "Attributes 与显示边界", "Foundation 展示元数据与 Core 编译器诊断是不同机制。",
                     new[] { typeof(DisableEdit), typeof(CustomClassNameGui), typeof(CustomPropertyGui) },

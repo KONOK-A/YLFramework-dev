@@ -42,6 +42,10 @@ function Test-YLOfflineSuite([object] $Definition, [string] $Suite) {
         $Definition.offlineRuntime.kind -ceq 'DotNet')
 }
 
+function Test-YLInteractiveSuite([object] $Definition, [string] $Suite) {
+    return $Suite -ceq 'Special' -and 'interactiveDesktop' -cin $Definition.PSObject.Properties.Name -and $Definition.interactiveDesktop
+}
+
 # Run、Discover、Check 共用同一套运行身份。这里不创建宿主、不解析外部 SDK。
 function Get-YLTestProfile {
     param([object] $Definition, [string] $Suite, [string] $Module, [object] $EditorProfile, [string] $Repository, [switch] $InputSystemOnly)
@@ -58,7 +62,7 @@ function Get-YLTestProfile {
     if ($packed) { $profile += $packed.keySuffix }
     if ('prepareSessionScene' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareSessionScene) { $profile += '-SessionScenes' }
     if ($InputSystemOnly) { $profile += '-InputSystemOnly' }
-    if ($Suite -ceq 'Special' -and 'interactiveDesktop' -cin $Definition.PSObject.Properties.Name -and $Definition.interactiveDesktop) { $profile += '-Desktop' }
+    if (Test-YLInteractiveSuite $Definition $Suite) { $profile += '-Desktop' }
     if ('nativeSdk' -cin $Definition.PSObject.Properties.Name) {
         if ($Definition.nativeSdk -ceq 'DOTween') { $profile += '-ApprovedDOTween-InitializeOnce' }
         if ($Definition.nativeSdk -ceq 'HybridCLR') { $profile += '-ApprovedHybridCLR-Git' }
@@ -222,6 +226,8 @@ function Get-SelectedSources {
         $null = $inputs.Add('Tools/Testing/UnityHost.ps1')
         if ($Window) {
             $null = $inputs.Add('Tools/Testing/WindowCapture.cs')
+        }
+        if ($Window -or (Test-YLInteractiveSuite $Definition $Suite)) {
             $null = $inputs.Add('Tools/Testing/Common/WindowLayout.ps1')
         }
         if ('sourceInputs' -cin $Definition.PSObject.Properties.Name) {
@@ -633,6 +639,169 @@ function Read-YLTestXml {
     }
 }
 
+function Assert-YLDebuggerWindowCapture {
+    param([string] $Directory, [object] $Shot, [int] $Width, [int] $Height)
+    if ($Shot.name -cnotmatch '^[a-z]+(-[a-z]+)*$' -or $Shot.width -ne $Width -or $Shot.height -ne $Height -or
+        $Shot.frame -isnot [long] -or $Shot.frame -le 0) { throw 'Invalid Debugger capture metadata.' }
+    $file = Get-YLTestPath (Join-Path $Directory ($Shot.name + '.png'))
+    if (![IO.File]::Exists($file)) { throw "Missing Debugger capture: $($Shot.name)" }
+    $bytes = [IO.File]::ReadAllBytes($file)
+    if ($bytes.Length -lt 12 -or [Convert]::ToHexString($bytes, $bytes.Length - 12, 12) -cne '0000000049454E44AE426082') {
+        throw 'Invalid Debugger PNG ending.'
+    }
+    $stream = [IO.MemoryStream]::new($bytes, $false)
+    $image = $null
+    try {
+        $image = [Drawing.Image]::FromStream($stream, $false, $true)
+        if ($image.RawFormat.Guid -ne [Drawing.Imaging.ImageFormat]::Png.Guid -or
+            $image.Width -ne $Width -or $image.Height -ne $Height) { throw 'Invalid Debugger PNG dimensions.' }
+        $first = $image.GetPixel(0, 0)
+        for ($y = 0; $y -lt $Height; $y += 13) {
+            for ($x = 0; $x -lt $Width; $x += 13) {
+                if ($image.GetPixel($x, $y).ToArgb() -ne $first.ToArgb()) { return }
+            }
+        }
+        throw 'The Debugger screenshot is blank.'
+    } finally {
+        if ($image) { $image.Dispose() }
+        $stream.Dispose()
+    }
+}
+
+function Assert-YLDebuggerWorkload {
+    param([Collections.IDictionary] $Group, [int] $SampleFrames, [int] $InitialLeaseCount)
+    $enabled = $Group.name -cin 'hidden','visible','log-hidden','log-visible','snapshot-view'
+    $visible = $Group.name -cin 'visible','log-visible'
+    $logs = $Group.name -clike 'log-*'
+    $snapshot = $Group.name -clike 'snapshot-*'
+    $messages = if ($logs) { 200 * $SampleFrames } else { 0 }
+    $seed = if ($snapshot -or $logs) { 0 } else { 512 }
+    $count = if ($enabled -and !$snapshot) { 512 } else { 0 }
+    $dropped = if ($logs -and $enabled) { $messages - $count } else { 0 }
+    $captures = if ($snapshot) { $SampleFrames } else { 0 }
+    $leases = if ($snapshot) { $InitialLeaseCount + 512 } else { 0 }
+    $requests = if ($Group.name -ceq 'snapshot-unclaimed') { 1 } else { 0 }
+    if ($Group.enabled -isnot [bool] -or $Group.visible -isnot [bool] -or
+        $Group.enabled -ne $enabled -or $Group.visible -ne $visible -or $Group.seedCount -ne $seed -or
+        $Group.logCount -ne $messages -or $Group.retainedCount -ne $count -or $Group.evicted -ne $dropped -or
+        $Group.textBytes -isnot [long] -or $Group.textBytes -lt 0 -or $Group.textBytes -gt 2097152 -or
+        ($Group.textBytes -gt 0) -ne ($count -gt 0) -or $Group.snapshotCount -ne $captures -or
+        $Group.leaseCount -ne $leases -or
+        ($snapshot -and ($Group['requestCount'] -isnot [long] -or $Group.requestCount -ne $requests))) {
+        throw "Debugger workload mismatch: $($Group.name)"
+    }
+}
+
+function Assert-YLDebuggerResourceInputs {
+    param([object[]] $Samples, [switch] $Rows)
+    $steps = @('capture') + @('partial','empty','clear','previous','latest') * 5
+    if ($Rows) { $steps = @('expand','fold') }
+    $matchesPerStep = @{ capture = 514; partial = 128; empty = 0; clear = 514; previous = 1; latest = 514; expand = 514; fold = 514 }
+    if ($Samples.Count -ne $steps.Count) { throw 'Missing Debugger resource input results.' }
+    for ($i = 0; $i -lt $steps.Count; $i++) {
+        $sample = $Samples[$i]
+        $step = $steps[$i]
+        if ($sample.step -cne $step -or $sample.matches -isnot [long] -or $sample.matches -ne $matchesPerStep[$step] -or
+            $sample.frames -isnot [long] -or $sample.frames -lt 1 -or $sample.frames -gt 20 -or
+            $sample.microseconds -isnot [long] -or $sample.microseconds -le 0 -or
+            $sample.resultFrameBytes -isnot [long] -or $sample.resultFrameBytes -lt 0 -or
+            $sample.nextFrameBytes -isnot [long] -or $sample.nextFrameBytes -lt 0) {
+            throw "Invalid Debugger resource input: $step"
+        }
+    }
+}
+
+function Assert-YLDebuggerWindowEvidence {
+    param([string] $Directory, [object] $Player, [string[]] $Log)
+    $directoryPath = Get-YLTestPath $Directory
+    $window = Read-YLPackageEvidenceJson (Join-Path $directoryPath 'window.json')
+    $benchmark = Read-YLPackageEvidenceJson (Join-Path $directoryPath 'benchmark.json')
+    foreach ($item in @($window, $benchmark)) {
+        if ($item.pid -isnot [long] -or $item.pid -ne $Player.pid -or $item.resultId -cne $Player.resultId) {
+            throw 'Debugger Player identity mismatch.'
+        }
+    }
+    if ($window.blockers.Count -ne 2 -or $window.blockers[0] -eq $window.blockers[1] -or
+        @($window.blockers | Where-Object { $_ -isnot [long] -or $_ -le 0 }).Count -ne 0) {
+        throw 'Invalid Debugger blocker evidence.'
+    }
+    $checks = @('FOLLOW','SHARE','REBIND','LOG','RESOURCE','SYSTEM','RECOVERY','SIZES','FRAME','MEASURED')
+    if (($window.checks -join ',') -cne ($checks -join ',')) { throw 'Incomplete Debugger window actions.' }
+    $last = -1
+    foreach ($name in $checks + 'WINDOW') {
+        $marker = "UI34 DEBUGGER_${name}_PASS"
+        $index = [Array]::IndexOf($Log, $marker)
+        if ($index -le $last -or [Array]::LastIndexOf($Log, $marker) -ne $index) { throw "Invalid Debugger marker: $name" }
+        $last = $index
+    }
+    if ($last -ge [Array]::IndexOf($Log, 'UI34 PLAYER_READY_FOR_QUIT')) { throw 'Late Debugger window evidence.' }
+    $required = @{
+        '1280x720' = @('no-logger','log-list','log-options','log-selected','log-return','text-selection','log-wheel','paused','resumed','no-matches','search','share-menu','share-original','confirm',
+            'export-error','log-dragged','eviction','resources-middle','resources-middle-return')
+        '1920x1080' = @('resources-off','resources-pending','resources-ready','resources-busy','resources-row','resources-stats','resources-closed','system','system-expanded','log-detail')
+        '800x600' = @('empty','long-text','compact-list','log-stack','restore')
+        '480x480' = @('small-square','resources-compact','resources-middle-compact')
+        '1080x2400' = @('phone-portrait')
+        '2400x1080' = @('phone-landscape')
+    }
+    $count = 0
+    foreach ($size in $required.Keys) {
+        $width, $height = $size -split 'x'
+        foreach ($name in $required[$size]) {
+            $shot = @($window.shots | Where-Object name -CEQ $name)
+            if ($shot.Count -ne 1) { throw "Missing or repeated Debugger capture: $name" }
+            Assert-YLDebuggerWindowCapture $directoryPath $shot[0] $width $height
+            $count++
+        }
+    }
+    if ($window.shots.Count -ne $count) { throw 'Unexpected Debugger captures.' }
+    Assert-YLDebuggerResourceInputs $window['resourceInputs']
+    Assert-YLDebuggerResourceInputs $window['rowInputs'] -Rows
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    foreach ($name in @('summary','filtered')) {
+        $file = Get-YLTestPath (Join-Path $directoryPath "$name.txt")
+        $body = $utf8.GetString([IO.File]::ReadAllBytes($file))
+        if (!$body.StartsWith('YLFramework 诊断摘要') -or $body.Contains('new-private') -or
+            ($name -eq 'filtered' -and (!$body.Contains('level-42') -or !$body.Contains('level private-late'))) -or
+            ($name -eq 'summary' -and $body -match 'private|level-42|ownership/')) {
+            throw "Invalid Debugger export: $name"
+        }
+    }
+    $groups = 'disabled','hidden','visible','log-control','log-hidden','log-visible','snapshot-control','snapshot-view'
+    if ($benchmark.schemaVersion -ne 1 -or $benchmark.unityVersion -cne $Player.unityVersion -or
+        $benchmark.width -ne 1280 -or $benchmark.height -ne 720 -or $benchmark.textBudgetBytes -ne 2097152 -or
+        $benchmark.initialLeaseCount -ne 1 -or $benchmark.initialLeaseCount -ne $benchmark.finalLeaseCount -or
+        ($benchmark.scenarios.name -join ',') -cne ($groups -join ',')) { throw 'Invalid Debugger benchmark profile.' }
+    if ($benchmark['unclaimedSnapshot'].name -cne 'snapshot-unclaimed') { throw 'Missing unclaimed request benchmark.' }
+    Assert-YLDebuggerBenchmarkSamples $benchmark
+    return $window
+}
+
+function Assert-YLDebuggerBenchmarkSamples {
+    param([Collections.IDictionary] $Benchmark)
+    # 与 DebuggerBenchmark 的固定对照一致，不能混用不同预热期或采样长度。
+    if ($benchmark.sampleFrames -isnot [long] -or $benchmark.sampleFrames -ne 50 -or
+        $benchmark.warmupFrames -isnot [long] -or $benchmark.warmupFrames -ne 12) {
+        throw 'Invalid Debugger benchmark profile.'
+    }
+    foreach ($group in $benchmark.scenarios + $benchmark.unclaimedSnapshot) {
+        Assert-YLDebuggerWorkload $group $benchmark.sampleFrames $benchmark.initialLeaseCount
+        $series = @('frameNanoseconds','gcAllocatedBytes')
+        if ($group.name -cmatch '^(log|snapshot)-') { $series += 'workNanoseconds' }
+        foreach ($field in $series) {
+            $sample = $group[$field]
+            $ordered = @($sample.frames | Sort-Object)
+            $minimum = if ($field -ceq 'gcAllocatedBytes') { 0 } else { 1 }
+            if ($ordered.Count -ne $benchmark.sampleFrames -or
+                @($ordered | Where-Object { $_ -isnot [long] -or $_ -lt $minimum }).Count -or
+                $sample.p50 -ne $ordered[[math]::Ceiling(0.5 * $ordered.Count) - 1] -or
+                $sample.p95 -ne $ordered[[math]::Ceiling(0.95 * $ordered.Count) - 1]) {
+                throw "Invalid Debugger benchmark series: $($group.name)/$field"
+            }
+        }
+    }
+}
+
 function Assert-YLUIPlayerEvidence {
     param([Collections.IDictionary] $Process, [Collections.IDictionary] $Report, [string[]] $Log,
         [string] $ResultId, [string] $UnityVersion)
@@ -664,7 +833,7 @@ function Assert-YLUIPlayerEvidence {
         'INPUT_HANDOFF_PASS', 'INPUT_HANDOFF_FOCUS_PASS', 'INPUT_ROUTING_PASS', 'INPUT_TEXT_PASS',
         'BUTTON_REPARENT_PASS', 'INPUT_REBOUND_PASS', 'INPUT_REENTRANT_GATE_PASS',
         'INPUT_DROPDOWN_PASS StandaloneInputModule Dropdown',
-        'INPUT_LEGACY_PASS StandaloneInputModule', 'INPUT_LEGACY_PASS TouchInputModule')
+        'INPUT_LEGACY_PASS StandaloneInputModule', 'INPUT_LEGACY_PASS TouchInputModule', 'DEBUGGER_WINDOW_PASS')
     if ($UnityVersion.StartsWith('6000.', [StringComparison]::Ordinal)) {
         $required += 'INPUT_TEXT_FIELD_PASS TMP_InputField', 'INPUT_DROPDOWN_PASS InputSystemUIInputModule TMP_Dropdown', 'TMP_HANDOFF_END_EDIT_PASS',
             'INPUT_DROPDOWN_PASS StandaloneInputModule TMP_Dropdown'

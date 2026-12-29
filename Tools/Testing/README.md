@@ -228,7 +228,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -
 
 - `-Window` 只支持 Windows 上的定向 `Daily` 图形 Framework 模块。只选在方法上明确标有 `[Category("YL.Window")]` 的 EditMode 用例。它们必须能用自有数据独立执行，无需导入样例、安装 SDK、切换输入、构建资源或操作用户状态。普通完整运行仍照常准备夹具。需要冷启动、跨 Play、重载或系统输入的场景按原专项执行。
 - 使用工具自有宿主，在独立桌面合并发现和执行。每项在 `finally` 或 `TearDown` 中收尾。工具核对窗口集合、选择、活动场景、已加载场景的脏标记与根对象数及 Play 状态。窗口之间有残留即失败。独立桌面无法隔离剪贴板和全局偏好，不能借此扩大操作权限。
-- `-Window` 启动前需要关闭其他 Unity Editor，且当前版本的默认布局文件可读。工具只在内存保存本版默认布局，退出后核对自有宿主与共享文件的内容和写入时间，确认归属后恢复并读回。并发、文件冲突或归属不清时拒绝覆盖。查看 `windowLayout`。
+- `-Window`、`Special/CoreClipboard` 和 `Special/Behavior` 启动前需要关闭其他 Unity Editor，且当前版本的默认布局文件可读。每次非批处理 Editor 启动前，工具只在内存保存本版默认布局，退出后核对自有宿主与共享文件的内容和写入时间，确认归属后恢复并读回。并发、文件冲突或归属不清时拒绝覆盖。`windowLayout` 记录最后一次启动的核对结果。
 - 默认只核对行为。需要实拍时加 `-Capture`。缩放、滚动或分栏切换后先确认数据、选中项和内容就绪，再用 `yield return YLFramework.Testing.Editor.YLTestEntry.CaptureSettledWindow(window, "selected-row", row)` 等待目标连续两次实际绘制边界一致。`row` 应是当前可见且属于该窗口的控件。已经确认窗口显示、布局稳定并完成绘制的用例可直接调用 `YLFramework.Testing.Editor.YLTestEntry.CaptureWindow(window, "selected-row")`。名称使用英文字母、数字、下划线或短横线，同一用例内唯一。只读当前用例新开的目标视图，独立弹窗需单独取图。未产出实拍、空帧、文件缺失、图片解码失败、尺寸或进程不符均失败。查看 `windowEvidence` 中的逐项记录、PNG 和布局 JSON，人工确认实际呈现。交互以断言和事件证据为准。
 
 ### UI 窗口与原生输入

@@ -593,11 +593,13 @@
         "Assets/Tests/YLFramework/EditMode/Utilities/ZipTool",
         "Assets/Tests/YLFramework/EditMode/Editor/Events",
         "Assets/Tests/YLFramework/EditMode/Editor/Foundation",
-        "Assets/Tests/YLFramework/EditMode/Systems/Logging"
+        "Assets/Tests/YLFramework/EditMode/Systems/Logging",
+        "Assets/Tests/YLFramework/EditMode/Systems/Debugger"
       ],
       "playTests": [
         "Assets/Tests/YLFramework/PlayMode/Foundation",
-        "Assets/Tests/YLFramework/PlayMode/Systems/Logging"
+        "Assets/Tests/YLFramework/PlayMode/Systems/Logging",
+        "Assets/Tests/YLFramework/PlayMode/Systems/Debugger"
       ],
       "assemblyMetadata": [
         "PackageSources/com.kano.ylframework/Runtime/YLFramework.Runtime.asmdef",
@@ -689,6 +691,8 @@
         "Assets/Tests/YLFramework/Fixtures/Core",
         "Assets/Editor/YLFrameworkDev",
         "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptanceEntry.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/DebuggerAcceptance.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/DebuggerBenchmark.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/UIInputAcceptance.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/UIPanelReconcileBenchmark.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptance.unity",
@@ -1976,6 +1980,7 @@
       "specialBackend": "PlayerNative",
       "specialModes": ["EditMode"],
       "specialCategory": "YL.Special.CoreUIPlayer",
+      "prepareAddressablesConsumerContent": true,
       "nativeUnityPackages": ["com.unity.inputsystem"],
       "prepareSceneTemplates": true,
       "prepareSessionScene": true,
@@ -1983,14 +1988,19 @@
       "nativeSources": [
         "Assets/Editor/YLFrameworkDev",
         "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptanceEntry.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/DebuggerAcceptance.cs",
+        "Assets/Tests/YLFramework/Acceptance/Core/DebuggerBenchmark.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/UIInputAcceptance.cs",
         "Assets/Tests/YLFramework/Acceptance/Core/UIPanelReconcileBenchmark.cs",
-        "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptance.unity"
+        "Assets/Tests/YLFramework/Acceptance/Core/UIAcceptance.unity",
+        "Assets/Tests/YLFramework/EditMode/Systems/Resource/ResourceAddressablesTestContent.cs"
       ],
       "editTests": ["Assets/Tests/YLFramework/EditMode/Editor/Core/UIPanelAcceptanceBuild.cs"],
       "playTests": [],
       "assemblyMetadata": [
         "Assets/Tests/YLFramework/EditMode/Editor/Core/YLFramework.Core.Editor.Tests.asmdef",
+        "Assets/Tests/YLFramework/EditMode/YLFramework.Tests.EditMode.asmdef",
+        "Assets/Tests/YLFramework/EditMode/Foundation/YLFramework.Foundation.Tests.EditMode.asmdef",
         "Assets/Tests/YLFramework/Acceptance/Core/YLFramework.UI.Acceptance.asmdef"
       ],
       "packageInputs": ["com.kano.ylframework"],

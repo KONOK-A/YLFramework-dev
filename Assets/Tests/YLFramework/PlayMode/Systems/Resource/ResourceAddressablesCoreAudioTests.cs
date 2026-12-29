@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
@@ -93,7 +94,13 @@ namespace YLFramework.Tests.Resource
             using var request = _core.AcquirePrefabAsync(_project, "view");
             yield return Wait(() => request.Status != CoreResourceStatus.Pending, "cold async prefab");
             Assert.That(request.Status, Is.EqualTo(CoreResourceStatus.Succeeded), request.Error?.ToString());
+            var held = _resources.GetDiagnostics().Leases.Single();
+            Assert.That(held.IsRequestHeld, Is.True, "Core 还未领取底层租约。");
             var first = Hold(request.TakeResult());
+            var claimed = _resources.GetDiagnostics().Leases.Single();
+            Assert.That(claimed.Id, Is.EqualTo(held.Id));
+            Assert.That(claimed.IsRequestHeld, Is.False);
+            Assert.That(held.IsRequestHeld, Is.True, "领取不能改写已采集的快照。");
             request.Dispose();
             var second = Hold(_core.AcquirePrefab(_project, "view"));
             Assert.That(first.Prefab, Is.SameAs(prefab));
@@ -138,6 +145,21 @@ namespace YLFramework.Tests.Resource
 
             AssertNotLoaded<GameObject>(_project + "/unclaimed");
             yield return Wait(() => _provider.Releases == 1, "unclaimed Core result release");
+        }
+
+        [UnityTest]
+        public IEnumerator UnclaimedCorePrefabDoesNotBlockShutdown()
+        {
+            AddPrefab("stopping");
+            using var request = _core.AcquirePrefabAsync(_project, "stopping");
+            yield return Wait(() => request.Status != CoreResourceStatus.Pending, "unclaimed Core prefab");
+            Assert.That(request.Status, Is.EqualTo(CoreResourceStatus.Succeeded));
+            Assert.That(_resources.GetDiagnostics().Leases.Single().IsRequestHeld, Is.True);
+            using var stop = _startup.StopAsync();
+            yield return Wait(() => stop.IsDone, "shutdown with unclaimed Core prefab");
+            Assert.That(stop.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), stop.Error?.ToString());
+            Assert.That(stop.TakeResult(), Is.True);
+            Assert.That(_provider.Releases, Is.EqualTo(1));
         }
 
         [UnityTest]

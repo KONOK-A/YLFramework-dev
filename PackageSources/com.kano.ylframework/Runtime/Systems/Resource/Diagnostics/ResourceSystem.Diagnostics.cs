@@ -12,18 +12,40 @@ namespace YLFramework.Resource
         public ResourceDiagnosticsReport GetDiagnostics()
         {
             CheckThread();
-            var report = new ResourceDiagnosticsReport(State, _work.Count,
-                _leases.Select(lease =>
+            bool assessed = State == ResourceSystemState.ShuttingDown && _shutdownRequestsFrozen;
+            HashSet<IResourceLease> unclaimed = null;
+            foreach (var request in _requests)
+            {
+                if (request.UnclaimedLease is IResourceLease lease)
                 {
-                    _leaseInfo.TryGetValue(lease, out var info);
-                    return new ResourceLeaseDiagnostics(info.Id, lease.GetType().Name, info.Key,
-                        lease.Scope?.OwnerLabel ?? info.Owner, _internalLeases.Contains(lease), lease.IsDisposed, lease.IsSettled);
-                }),
-                _scopes.Select(scope => new ResourceScopeDiagnostics(scope.OwnerLabel, scope.IsDisposed,
-                     _leases.Count(lease => ReferenceEquals(lease.Scope, scope)), scope.CloseError?.ToString())),
-                _cleanupErrors.Select(error => error.ToString()), _requests.Select(request => request.CaptureDiagnostics()),
-                _instanceCaches.Select(cache => cache.CaptureDiagnostics()), _sceneLeases.Select(scene => scene.CaptureDiagnostics()),
-                _drains.Select(drain => drain.Details));
+                    unclaimed ??= new HashSet<IResourceLease>();
+                    unclaimed.Add(lease);
+                }
+            }
+
+            ResourceLeaseDiagnostics DescribeLease(IResourceLease lease)
+            {
+                _leaseInfo.TryGetValue(lease, out var info);
+                return new ResourceLeaseDiagnostics(info.Id, lease.GetType().Name, info.Key,
+                    lease.Scope?.OwnerLabel ?? info.Owner,
+                    internalPin: _internalLeases.Contains(lease),
+                    disposed: lease.IsDisposed,
+                    settled: lease.IsSettled,
+                    hasScope: lease.Scope != null,
+                    requestHeld: unclaimed?.Contains(lease) == true,
+                    blocksShutdown: assessed && BlocksShutdown(lease));
+            }
+
+            var report = new ResourceDiagnosticsReport(State, _work.Count,
+                leases: _leases.Select(DescribeLease),
+                scopes: _scopes.Select(scope => new ResourceScopeDiagnostics(scope.OwnerLabel, scope.IsDisposed,
+                    _leases.Count(lease => ReferenceEquals(lease.Scope, scope)), scope.CloseError?.ToString())),
+                errors: _cleanupErrors.Select(error => error.ToString()),
+                requests: _requests.Select(request => request.CaptureDiagnostics()),
+                pools: _instanceCaches.Select(cache => cache.CaptureDiagnostics()),
+                scenes: _sceneLeases.Select(scene => scene.CaptureDiagnostics()),
+                drains: _drains.Select(drain => drain.Details),
+                hasShutdownAssessment: assessed);
             if (Configuration.DiagnosticHistoryCapacity > 0)
             {
                 _diagnosticHistory ??= new Queue<ResourceDiagnosticsReport>();
