@@ -33,6 +33,7 @@
   "samples": [
     { "displayName": "Resource Startup", "description": "Explicit resource and application startup examples.", "path": "Samples~/ResourceStartup" },
     { "displayName": "Basic Panels", "description": "Open directly referenced UI panels and safely reuse a window with typed data.", "path": "Samples~/BasicPanels" },
+    { "displayName": "UI List", "description": "Scroll through a virtual quest list on a standalone Canvas or manage a backpack grid with a confirmation dialog.", "path": "Samples~/UIList" },
     { "displayName": "Dialog", "description": "Show messages, wait for choices and use a custom dialog prefab.", "path": "Samples~/Dialog" },
     { "displayName": "Panel Transitions", "description": "Animate windows in unscaled time and suspend an effect while its window is covered.", "path": "Samples~/PanelTransitions" }
   ]
