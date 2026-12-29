@@ -20,6 +20,15 @@ namespace YLFramework.Resource
         Invalidated
     }
 
+    // 适配后的请求结果借出底层租约身份供诊断比对，不授予领取或归还权。
+    internal interface IResourceLeaseResult
+    {
+        IResourceLease Lease
+        {
+            get;
+        }
+    }
+
     /// <summary>供资源会话批量冻结请求、释放未交付责任并通知观察者的内部协议。</summary>
     internal interface IResourceRequest : IDisposable
     {
@@ -29,6 +38,10 @@ namespace YLFramework.Resource
             get;
         }
         ResourceRequestDiagnostics CaptureDiagnostics();
+        IResourceLease UnclaimedLease
+        {
+            get;
+        }
         /// <summary>冻结待完成请求的失效终态，并暂存解绑及通知责任。</summary>
         void PrepareInvalidation();
         /// <summary>解除本请求的等待，归还未领取结果并结束请求持有责任。</summary>
@@ -84,6 +97,19 @@ namespace YLFramework.Resource
         }
 
         ResourceRequestDiagnostics IResourceRequest.CaptureDiagnostics() => new(DiagnosticId, DiagnosticIdentity, Status, Error?.ToString());
+
+        // 预约 await 不等于领取。只观察本请求仍负有归还责任的结果，借用值没有释放委托。
+        IResourceLease IResourceRequest.UnclaimedLease
+        {
+            get
+            {
+                if (Status != ResourceRequestStatus.Succeeded || _isClaimed || _releaseResult == null)
+                {
+                    return null;
+                }
+                return _result is IResourceLeaseResult wrapper ? wrapper.Lease : _result as IResourceLease;
+            }
+        }
 
         /// <summary>本次等待的状态。成功后再释放请求，状态仍保持成功。</summary>
         public ResourceRequestStatus Status

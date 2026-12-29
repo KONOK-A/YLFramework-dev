@@ -298,11 +298,14 @@ namespace YLFramework.Tests.Resource
             yield return loaded;
             loaded.TakeResult();
             var earlier = resources.GetDiagnostics();
-            resources.GetDiagnostics();
+            Assert.That(earlier.Leases.Single().HasScope, Is.True);
+            Assert.That(earlier.Leases.Single().IsRequestHeld, Is.False);
+            var middle = resources.GetDiagnostics();
             var latest = resources.GetDiagnostics();
             Assert.That(latest.LeaseCount, Is.EqualTo(1));
             Assert.That(latest.Leases[0].Owner, Is.EqualTo("diagnostic-owner"));
-            Assert.That(resources.GetDiagnosticsHistory().Count, Is.EqualTo(2));
+            var history = resources.GetDiagnosticsHistory();
+            Assert.That(history, Is.EqualTo(new[] { middle, latest }));
             using var close = scope.CloseAsync();
             yield return close;
             close.TakeResult();
@@ -310,9 +313,62 @@ namespace YLFramework.Tests.Resource
             Assert.That(earlier.LeaseCount, Is.EqualTo(1));
             resources.ClearDiagnosticsHistory();
             Assert.That(resources.GetDiagnosticsHistory(), Is.Empty);
+            Assert.That(history, Is.EqualTo(new[] { middle, latest }));
+            Assert.That(history.All(record => record.Leases.Single().HasScope), Is.True);
             using var stop = startup.StopAsync();
             yield return stop;
             stop.TakeResult();
+        }
+
+        [UnityTest]
+        public IEnumerator DiscardedInstanceDrainsWithoutBlockingStopAndPastOwnershipDoesNotChange()
+        {
+            using var startup = new ResourceStartup(bindCoreResourceProvider: false);
+            using var start = startup.StartAsync();
+            yield return start;
+            var system = start.TakeResult().Resources;
+            using var request = system.AcquireAssetAsync<GameObject>("ownership/prefab");
+            yield return request;
+            using var prefab = request.TakeResult();
+            int prefabId = system.GetDiagnostics().Leases.Single().Id;
+            using var cache = system.GetOrCreateInstanceCache(prefab);
+            using var instance = cache.Rent();
+            using var scope = system.CreateScope("same-owner");
+            using var transferred = prefab.Retain(scope.OwnerLabel);
+            var before = system.GetDiagnostics();
+            var owned = before.Leases.Single(lease => lease.Owner == scope.OwnerLabel);
+            Assert.That(owned.HasScope, Is.False);
+            Assert.That(scope.Own(transferred), Is.SameAs(transferred));
+            var adopted = system.GetDiagnostics();
+            Assert.That(adopted.Leases.Single(lease => lease.Id == owned.Id).HasScope, Is.True);
+            Assert.That(adopted.Leases.Single(lease => lease.IsInternal).Key, Is.EqualTo("ownership/prefab"));
+
+            // Discard 已将归还责任交给服务，Unity 在帧末才销毁对象。
+            instance.Discard();
+            using var busy = startup.StopAsync();
+            Assert.That(busy.Error?.Kind, Is.EqualTo(ResourceError.Busy));
+            var blocked = system.GetDiagnostics();
+            Assert.That(blocked.HasShutdownAssessment, Is.True);
+            var returning = blocked.Leases.Single(lease => lease.Kind == nameof(InstanceLease));
+            Assert.That(returning.IsDisposed && !returning.IsSettled && returning.IsInternal, Is.True);
+            Assert.That(returning.BlocksShutdown, Is.False);
+            var independent = blocked.Leases.Single(lease => lease.BlocksShutdown);
+            Assert.That(independent.Id, Is.EqualTo(prefabId));
+            Assert.That(busy.Error.Message, Does.Contain($"#{independent.Id} ").And.Not.Contain($"#{returning.Id} "));
+
+            prefab.Dispose();
+            using var stop = startup.StopAsync();
+            Assert.That(stop.IsDone, Is.False);
+            var draining = system.GetDiagnostics();
+            Assert.That(draining.HasShutdownAssessment, Is.True);
+            Assert.That(draining.ShutdownBlockerCount, Is.Zero);
+            Assert.That(draining.Leases.Any(lease => lease.Id == returning.Id), Is.True);
+            yield return stop;
+            Assert.That(stop.TakeResult(), Is.True);
+            Assert.That(system.GetDiagnostics().Leases, Is.Empty);
+            Assert.That(blocked.ShutdownBlockerCount, Is.EqualTo(1));
+            Assert.That(before.Leases.Single(lease => lease.Id == owned.Id).HasScope, Is.False);
+            Assert.That(system.GetDiagnosticsHistory(), Is.Empty);
         }
 
         [UnityTest]

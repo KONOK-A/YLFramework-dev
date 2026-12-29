@@ -575,7 +575,7 @@ function Invoke-YLUnitySuite {
     $sources = Get-SelectedSources -Repository $Repository -Definition $Definition -Suite $Suite -EditorProfile $EditorProfile -Window:$Window
     $sessionScene = 'prepareSessionScene' -cin $Definition.PSObject.Properties.Name -and $Definition.prepareSessionScene
     $disableDomainReload = $Suite -ceq 'Special' -and 'disableDomainReload' -cin $Definition.PSObject.Properties.Name -and $Definition.disableDomainReload
-    $desktop = $Window -or ($Suite -ceq 'Special' -and 'interactiveDesktop' -cin $Definition.PSObject.Properties.Name -and $Definition.interactiveDesktop)
+    $desktop = $Window -or (Test-YLInteractiveSuite $Definition $Suite)
     $nativeSdk = if ('nativeSdk' -cin $Definition.PSObject.Properties.Name) { $Definition.nativeSdk } else { '' }
     if ($nativeSdk -isnot [string] -or $nativeSdk -cnotin @('', 'DOTween', 'HybridCLR')) { throw 'Unsupported native SDK; only explicit DOTween and HybridCLR profiles are accepted.' }
     $dotween = $nativeSdk -ceq 'DOTween'
@@ -594,8 +594,8 @@ function Invoke-YLUnitySuite {
         $hybridSdk = Get-YLIntegrationHybridSdk -Repository $Repository
     }
     $profile = Get-YLTestProfile $Definition $Suite $Module $EditorProfile $Repository -InputSystemOnly:$InputSystemOnly
+    if ($desktop) { . (Join-Path $PSScriptRoot 'Common/WindowLayout.ps1') }
     if ($Window) {
-        . (Join-Path $PSScriptRoot 'Common/WindowLayout.ps1')
         $profile += '-Window'
         if ($Capture) { $profile += '-Capture' }
     }
@@ -908,11 +908,16 @@ function Invoke-YLUnitySuite {
                 }
                 $arguments += @('-projectPath', $hostRecord.path, '-executeMethod', 'YLFramework.Testing.Editor.YLTestEntry.Execute',
                     '-ylTestRequest', $requestPath, '-logFile', $unityLog)
-                if ($Window) { $layout = Get-YLWindowLayoutSnapshot -Project $hostRecord.path -Version $EditorProfile.version }
+                # 每次非批处理启动都可能写回共享布局，包括独立执行的发现与原生输入专项。
+                if ($desktop) {
+                    # 本次快照或恢复失败时，不能沿用上一次的成功标记。
+                    $null = $Summary.Remove('windowLayout')
+                    $layout = Get-YLWindowLayoutSnapshot -Project $hostRecord.path -Version $EditorProfile.version
+                }
                 try {
                     $fact = Invoke-TestingProcess -Exe $Unity -Arguments $arguments -CleanupOwnedUnityHub:$desktop -OnPoll $onPoll
                 } finally {
-                    if ($Window) { $Summary['windowLayout'] = Restore-YLWindowLayout -Snapshot $layout }
+                    if ($desktop) { $Summary['windowLayout'] = Restore-YLWindowLayout -Snapshot $layout }
                     if ($FirstMode -and $handoff.error) { throw $handoff.error }
                 }
                 $verified = $null
@@ -1007,7 +1012,10 @@ function Invoke-YLUnitySuite {
                     $log = Get-YLTestPath (Join-Path $execution.output 'UIPlayer-1.log')
                     Assert-YLUIPlayerEvidence -Process $observation -Report $player -Log ([IO.File]::ReadAllLines($log)) `
                         -ResultId $run.id -UnityVersion $EditorProfile.version
-                    $Summary['uiPlayer'] = [ordered]@{ process = $observation; report = $player; log = $log }
+                    if ($execution.process.isolatedDesktop -ne $true) { throw 'Debugger UI requires an isolated host.' }
+                    $debugger = Assert-YLDebuggerWindowEvidence -Directory (Join-Path $execution.output 'Debugger') `
+                        -Player $player -Log ([IO.File]::ReadAllLines($log))
+                    $Summary['uiPlayer'] = [ordered]@{ process = $observation; report = $player; log = $log; debugger = $debugger }
                 }
                 if ($packed) { $Summary.packedCatalog.evidence = Read-YLPackedCatalogEncoding -Log $execution.log -Packed $packed -AddressablesVersion $addressablesVersion }
                 $result

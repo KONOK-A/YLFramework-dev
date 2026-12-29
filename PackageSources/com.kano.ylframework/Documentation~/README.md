@@ -61,6 +61,7 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 | 插值、组合动作、Observable 与 DOTween 适配 | [Action](Modules/Action.md) |
 | HTTP 请求、取消与响应 | [HTTP](Modules/Http.md) |
 | 日志输出与会话 | [Logging](Modules/Logging.md) |
+| 在开发版查看运行日志、定位资源停止阻塞、导出诊断报告 | [运行时调试](Modules/Debugger.md) |
 
 ### 通用工具与 Editor
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Diagnostics;
+using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -61,7 +62,7 @@ namespace YLFramework.Tests.Resource
         public IEnumerator EventAndSnapshotSearchControlsShareTheWorkbenchTheme()
         {
             var history = new ResourceWorkbenchSnapshotView.State();
-            var report = new ResourceDiagnosticsReport(ResourceSystemState.Ready, 1, null, null, null, null, null, null, null);
+            var report = new ResourceDiagnosticsReport(ResourceSystemState.Ready, work: 1);
             history.Record(report, Array.Empty<ResourceDiagnosticsReport>());
             var window = ScriptableObject.CreateInstance<DiagnosticsWindow>();
             window.Show();
@@ -105,12 +106,23 @@ namespace YLFramework.Tests.Resource
                     if (id == "workbench-snapshot-filter")
                     {
                         var locate = root.Q<Button>("workbench-snapshot-locate");
+                        var blockers = root.Q<Toggle>("workbench-snapshot-blockers");
+                        Assert.That(blockers.text, Is.EqualTo("仅看停止阻塞"));
+                        Assert.That(blockers.value, Is.False);
+                        Assert.That(blockers.worldBound.Overlaps(search.worldBound), Is.False);
+                        Assert.That(blockers.worldBound.Overlaps(locate.worldBound), Is.False);
                         var metrics = root.Query(className: "yl-snapshot-metric").ToList();
-                        Assert.That(metrics.Count, Is.EqualTo(6));
+                        var stats = root.Q<Foldout>("workbench-snapshot-stats");
+                        Assert.That(stats.value, Is.False);
+                        Assert.That(metrics.Count, Is.EqualTo(9));
+                        Assert.That(metrics.Count(metric => !stats.Contains(metric)), Is.EqualTo(3));
+                        stats.value = true;
+                        yield return WaitFor(() => metrics.All(metric => metric.layout.width > 0));
                         Assert.That(locate.worldBound.center.y, Is.EqualTo(search.worldBound.center.y).Within(1));
                         foreach (var metric in metrics)
                         {
-                            Assert.That(metric.layout.width, Is.EqualTo(metrics[0].layout.width).Within(1));
+                            Assert.That(metric.layout.width, Is.EqualTo(metrics[0].layout.width).Within(1),
+                                string.Join(", ", metrics.Select(item => item.layout.ToString())));
                         }
                     }
                     var clear = search.Q(className: "unity-search-field-base__cancel-button");

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text;
 
 namespace YLFramework.Resource
 {
@@ -66,15 +68,38 @@ namespace YLFramework.Resource
             get;
         }
 
+        // 即使没有租约，冻结中的零条记录也不能解释为已经检查过阻塞。
+        internal bool HasShutdownAssessment
+        {
+            get;
+        }
+        internal int ShutdownBlockerCount
+        {
+            get;
+        }
+
         internal ResourceDiagnosticsReport(ResourceSystemState state, int work,
-            IEnumerable<ResourceLeaseDiagnostics> leases, IEnumerable<ResourceScopeDiagnostics> scopes, IEnumerable<string> errors,
-            IEnumerable<ResourceRequestDiagnostics> requests, IEnumerable<ResourcePoolDiagnostics> pools,
-            IEnumerable<ResourceSceneDiagnostics> scenes, IEnumerable<ResourceDrainDiagnostics> drains)
+            IEnumerable<ResourceLeaseDiagnostics> leases = null, IEnumerable<ResourceScopeDiagnostics> scopes = null,
+            IEnumerable<string> errors = null, IEnumerable<ResourceRequestDiagnostics> requests = null,
+            IEnumerable<ResourcePoolDiagnostics> pools = null, IEnumerable<ResourceSceneDiagnostics> scenes = null,
+            IEnumerable<ResourceDrainDiagnostics> drains = null,
+            bool hasShutdownAssessment = false)
         {
             CapturedAtUtc = DateTime.UtcNow;
             State = state;
             PendingWorkCount = work;
             Leases = Copy(leases);
+            HasShutdownAssessment = hasShutdownAssessment;
+            if (HasShutdownAssessment)
+            {
+                foreach (var lease in Leases)
+                {
+                    if (lease.BlocksShutdown)
+                    {
+                        ShutdownBlockerCount++;
+                    }
+                }
+            }
             Scopes = Copy(scopes);
             Errors = Copy(errors);
             Requests = Copy(requests);
@@ -304,7 +329,27 @@ namespace YLFramework.Resource
         {
             get;
         }
-        internal ResourceLeaseDiagnostics(int id, string kind, string key, string owner, bool internalPin, bool disposed, bool settled)
+        /// <summary>采集时是否仍归属于一个资源作用域。与持有者标签是否为空无关。</summary>
+        public bool HasScope
+        {
+            get;
+        }
+
+        /// <summary>采集时服务已完成停止冻结，且本租约仍是阻塞关闭的外部独立租约。</summary>
+        /// <remarks>停止前或请求冻结期间始终为 false。此值不预测将来的停止结果，也不表示清理成功。</remarks>
+        public bool BlocksShutdown
+        {
+            get;
+        }
+
+        internal bool IsRequestHeld
+        {
+            get;
+        }
+
+        internal ResourceLeaseDiagnostics(int id, string kind, string key, string owner,
+            bool internalPin = false, bool disposed = false, bool settled = false,
+            bool hasScope = false, bool requestHeld = false, bool blocksShutdown = false)
         {
             Id = id;
             Kind = kind;
@@ -313,6 +358,9 @@ namespace YLFramework.Resource
             IsInternal = internalPin;
             IsDisposed = disposed;
             IsSettled = settled;
+            HasScope = hasScope;
+            IsRequestHeld = requestHeld;
+            BlocksShutdown = blocksShutdown;
         }
     }
 
@@ -347,4 +395,108 @@ namespace YLFramework.Resource
             Error = error;
         }
     }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    // 两个诊断窗口共用值快照的解释。明细可以包含原文，摘要只能逐项写入允许分享的字段。
+    internal static class ResourceDiagnosticsText
+    {
+        internal static string StateName(ResourceSystemState state) => state switch
+        {
+            ResourceSystemState.Initializing => "正在初始化",
+            ResourceSystemState.Ready => "可用",
+            ResourceSystemState.ShuttingDown => "正在关闭",
+            ResourceSystemState.Closed => "已关闭",
+            ResourceSystemState.Failed => "初始化失败",
+            ResourceSystemState.Invalidated => "会话已结束",
+            _ => state.ToString()
+        };
+
+        internal static string Stamp(ResourceDiagnosticsReport report) =>
+            report.CapturedAtUtc.ToString("yyyy-MM-dd HH:mm:ss.fff 'UTC'", CultureInfo.InvariantCulture);
+
+        internal static string Blockers(ResourceDiagnosticsReport report) =>
+            report.HasShutdownAssessment ? report.ShutdownBlockerCount.ToString(CultureInfo.InvariantCulture) : "尚未判定";
+
+        internal static string Summary(ResourceDiagnosticsReport report, bool localizedState)
+        {
+            if (report == null)
+            {
+                return "资源快照 未采集";
+            }
+            string state = localizedState ? StateName(report.State) : report.State.ToString();
+            return $"资源持有快照 {Stamp(report)}\n服务状态 {state}\n" +
+                $"请求 {report.RequestCount} · 作用域 {report.ScopeCount} · 租约 {report.LeaseCount} · 停止阻塞 {Blockers(report)}\n" +
+                $"待完成工作 {report.PendingWorkCount} · 待归还句柄 {report.DrainingHandleCount}\n" +
+                $"预制体池 {report.Pools.Count} · 场景操作 {report.Scenes.Count} · 清理错误 {report.Errors.Count}";
+        }
+
+        // 类型名会去掉泛型尾缀。仍可用原始 Kind 检索，错误字段也沿用相同的匹配方式。
+        internal static bool Matches(string filter, string text, string alternate = null) =>
+            filter.Length == 0 || text?.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0 ||
+            alternate?.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        internal static string OwnerName(string owner) => string.IsNullOrWhiteSpace(owner) ? "未标注" : owner;
+
+        // 每份快照用一个临时缓冲，避免逐行分配泛型短名和格式化参数。
+        internal static string LeaseLine(ResourceLeaseDiagnostics lease, StringBuilder line)
+        {
+            string kind = lease.Kind ?? string.Empty;
+            int arity = kind.IndexOf('`');
+            string progress = lease.IsSettled ? "已归还" : lease.IsDisposed ? "归还中" : "持有中";
+            line.Clear().Append('#').Append(lease.Id).Append(' ')
+                .Append(kind, 0, arity > 0 ? arity : kind.Length).Append("  |  ");
+            if (lease.BlocksShutdown)
+            {
+                line.Append("停止阻塞 · ");
+            }
+            return line.Append(Ownership(lease)).Append(" · ").Append(progress)
+                .Append("  |  ").Append(lease.Key).Append("  |  ").Append(OwnerName(lease.Owner)).ToString();
+        }
+
+        // 摘要只用于显示，筛选和展开始终使用原值。长路径保留末段，避免切开代理对。
+        internal static string ShortValue(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return value;
+            }
+            if (value.Length > 24)
+            {
+                int start = value.Length - 22;
+                int slash = value.IndexOf('/', start);
+                if (slash >= 0 && slash < value.Length - 1)
+                {
+                    start = slash;
+                }
+                value = "…" + value.Substring(char.IsLowSurrogate(value[start]) ? start + 1 : start);
+            }
+            return value.Replace('\r', ' ').Replace('\n', ' ');
+        }
+
+        internal static string LeasePreview(ResourceLeaseDiagnostics lease, StringBuilder line)
+        {
+            string kind = lease.Kind ?? "";
+            int arity = kind.IndexOf('`');
+            string progress = lease.IsSettled ? " · 已归还" : lease.IsDisposed ? " · 归还中" : "";
+            string blocker = lease.BlocksShutdown ? "停止阻塞 · " : "";
+            return line.Clear().Append('#').Append(lease.Id).Append(' ').Append(ShortValue(lease.Key))
+                .Append("  ·  ").Append(blocker).Append(Ownership(lease)).Append(progress)
+                .Append("  ·  ").Append(ShortValue(OwnerName(lease.Owner))).Append("  ·  ")
+                .Append(kind, 0, arity > 0 ? arity : kind.Length).ToString();
+        }
+
+        private static string Ownership(ResourceLeaseDiagnostics lease)
+        {
+            if (lease.IsInternal)
+            {
+                return "内部持有";
+            }
+            if (lease.IsRequestHeld)
+            {
+                return "请求暂存";
+            }
+            return lease.HasScope ? "Scope 持有" : "独立持有";
+        }
+    }
+#endif
 }

@@ -11,6 +11,8 @@ using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
+using YLFramework.Editor.Resource;
 using YLFramework.Core;
 using YLFramework.Resource;
 
@@ -173,13 +175,44 @@ namespace YLFramework.Tests.Resource
             using var acquired = resources.AcquireAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
             yield return ResourceSessionTests.Wait(() => acquired.IsDone, "independent asset before Busy");
             Assert.That(acquired.Status, Is.EqualTo(ResourceRequestStatus.Succeeded), acquired.Error?.ToString());
+            var unclaimedSnapshot = resources.GetDiagnostics();
+            int originalId = unclaimedSnapshot.Leases.Single(lease => lease.Key == ResourceSessionTests.MessageKey).Id;
+            Assert.That(unclaimedSnapshot.Leases.Single(lease => lease.Id == originalId).IsRequestHeld, Is.True);
             _held = acquired.TakeResult();
+            var claimed = resources.GetDiagnostics().Leases.Single(lease => lease.Id == originalId);
+            Assert.That(claimed.IsRequestHeld || claimed.HasScope || claimed.IsInternal, Is.False);
+            Assert.That(unclaimedSnapshot.Leases.Single(lease => lease.Id == originalId).IsRequestHeld, Is.True);
             const string retainedOwner = "Busy snapshot retained consumer";
-            int originalId = resources.GetDiagnostics().Leases.Single(lease => lease.Key == ResourceSessionTests.MessageKey).Id;
             using var retained = _held.Retain(retainedOwner);
             int retainedId = resources.GetDiagnostics().Leases.Single(lease => lease.Owner == retainedOwner).Id;
+            // 相同的键和持有者标签不能替代真实租约身份。
+            using var scope = resources.CreateScope(retainedOwner);
+            scope.Own(_held.Retain(retainedOwner));
+            using var prefabRequest = resources.AcquireAssetAsync<GameObject>("ownership/prefab");
+            yield return prefabRequest;
+            using var prefab = prefabRequest.TakeResult();
+            using var cache = resources.GetOrCreateInstanceCache(prefab);
+            prefab.Dispose();
+
+            using var unclaimed = resources.AcquireAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
+            var reservation = unclaimed.GetAwaiter();
+            yield return ResourceSessionTests.Wait(() => reservation.IsCompleted, "reserved success before delivery");
+            Assert.That(unclaimed.Status, Is.EqualTo(ResourceRequestStatus.Succeeded));
+            var ready = resources.GetDiagnostics();
+            Assert.That(ready.State, Is.EqualTo(ResourceSystemState.Ready));
+            Assert.That(ready.HasShutdownAssessment, Is.False);
+            Assert.That(ready.LeaseCount, Is.EqualTo(5));
+            Assert.That(ready.Leases.Any(lease => lease.BlocksShutdown), Is.False);
+            Assert.That(ready.Leases.Single(lease => lease.HasScope).Owner, Is.EqualTo(retainedOwner));
+            Assert.That(ready.Leases.Single(lease => lease.IsInternal).Key, Is.EqualTo("ownership/prefab"));
+            var staged = ready.Leases.Single(lease => lease.IsRequestHeld);
+            Assert.That(staged.Key, Is.EqualTo(ResourceSessionTests.MessageKey));
+            Assert.That(staged.Id, Is.Not.EqualTo(originalId).And.Not.EqualTo(retainedId));
+
             using var pending = resources.AcquireAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
             Assert.That(pending.Status, Is.EqualTo(ResourceRequestStatus.Pending));
+            ResourceDiagnosticsReport freezing = null;
+            pending.Completed += _ => freezing = resources.GetDiagnostics();
             ResourceException originalBusy;
             using (var busy = _owner.StopAsync())
             {
@@ -189,6 +222,18 @@ namespace YLFramework.Tests.Resource
                 Assert.That(originalBusy.Message, Does.Contain($"#{originalId} ").And.Contain($"#{retainedId} ")
                     .And.Contain(ResourceSessionTests.MessageKey).And.Contain(retainedOwner));
             }
+            Assert.That(freezing, Is.Not.Null);
+            Assert.That(freezing.State, Is.EqualTo(ResourceSystemState.ShuttingDown));
+            Assert.That(freezing.HasShutdownAssessment, Is.False, "冻结通知内不应发布最终判定。");
+            Assert.That(freezing.Leases.Any(lease => lease.BlocksShutdown), Is.False);
+            Assert.That(freezing.Leases.Any(lease => lease.Id == staged.Id), Is.False);
+            Assert.That(Assert.Throws<ResourceException>(() => reservation.GetResult()).Kind,
+                Is.EqualTo(ResourceError.SessionUnavailable));
+            var blocked = resources.GetDiagnostics();
+            AssertBlockers(blocked, originalId, retainedId);
+            Assert.That(blocked.Leases.Any(lease => lease.IsRequestHeld), Is.False);
+            Assert.That(blocked.Leases.Count(lease => lease.HasScope), Is.EqualTo(1));
+            Assert.That(blocked.Leases.Count(lease => lease.IsInternal), Is.EqualTo(1));
             Assert.That(resources.IsAvailable, Is.False, "Busy does not reopen admission.");
             Assert.That(_owner.OwnsResourceSystem, Is.True);
             Assert.That(resources.IsSessionActive, Is.True);
@@ -208,6 +253,7 @@ namespace YLFramework.Tests.Resource
                 Assert.That(retry.Error.Message, Does.Contain($"#{originalId} ").And.Not.Contain($"#{retainedId} ").And.Not.Contain(retainedOwner));
                 Assert.That(originalBusy.Message, Does.Contain($"#{retainedId} ").And.Contain(retainedOwner));
             }
+            AssertBlockers(resources.GetDiagnostics(), originalId);
             using var rejected = resources.AcquireAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
             Assert.That(rejected.Status, Is.EqualTo(ResourceRequestStatus.Failed));
             Assert.That(rejected.Error.Kind, Is.EqualTo(ResourceError.SessionUnavailable));
@@ -215,8 +261,50 @@ namespace YLFramework.Tests.Resource
                 Is.EqualTo(ResourceError.SessionUnavailable));
             _held.Dispose();
             _held = null;
+            AssertBlockers(resources.GetDiagnostics());
             yield return ResourceSessionTests.Stop(_owner);
             Assert.That(CoreResourceAccess.Provider, Is.Null);
+            Assert.That(ready.Leases.Single(lease => lease.IsRequestHeld).Id, Is.EqualTo(staged.Id));
+            AssertBlockers(blocked, originalId, retainedId);
+            Assert.That(resources.GetDiagnosticsHistory(), Is.Empty);
+        }
+
+        private static void AssertBlockers(ResourceDiagnosticsReport snapshot, params int[] expected)
+        {
+            Assert.That(snapshot.State, Is.EqualTo(ResourceSystemState.ShuttingDown));
+            Assert.That(snapshot.HasShutdownAssessment, Is.True);
+            Assert.That(snapshot.ShutdownBlockerCount, Is.EqualTo(expected.Length));
+            Assert.That(snapshot.Leases.Where(lease => lease.BlocksShutdown).Select(lease => lease.Id),
+                Is.EquivalentTo(expected));
+        }
+
+        [UnityTest]
+        public IEnumerator UnclaimedSuccessfulAssetIsReturnedByStopWithoutBusyOrLogger()
+        {
+            yield return new EnterPlayMode();
+            yield return StopUnclaimedCase();
+            yield return new ExitPlayMode();
+        }
+
+        private IEnumerator StopUnclaimedCase()
+        {
+            Assert.That(global::YLFramework.Logging.LoggerManager.Current, Is.Null);
+            _owner = new ResourceStartup(bindCoreResourceProvider: false);
+            yield return ResourceSessionTests.Start(_owner);
+            var system = _owner.Resources;
+            using var request = system.AcquireAssetAsync<TextAsset>(ResourceSessionTests.MessageKey);
+            yield return ResourceSessionTests.Wait(() => request.IsDone, "unclaimed asset");
+            Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Succeeded));
+            var before = system.GetDiagnostics();
+            Assert.That(before.Leases.Single().IsRequestHeld, Is.True);
+            Assert.That(before.Leases.Single().BlocksShutdown, Is.False);
+            Assert.That(request.IsDisposed, Is.False);
+            yield return ResourceSessionTests.Stop(_owner);
+            Assert.That(request.IsDisposed, Is.True);
+            Assert.Throws<ObjectDisposedException>(() => request.TakeResult());
+            Assert.That(before.Leases.Single().IsRequestHeld, Is.True);
+            Assert.That(system.GetDiagnostics().HasShutdownAssessment, Is.False);
+            Assert.That(global::YLFramework.Logging.LoggerManager.Current, Is.Null);
         }
 
         [UnityTest]
@@ -256,8 +344,73 @@ namespace YLFramework.Tests.Resource
             Assert.That(((AggregateException)stop.Error.InnerException).Flatten().InnerExceptions, Does.Contain(probe.Fault));
             probe.AssertSettled(system);
             var report = system.GetDiagnostics();
+            AssertBlockers(report);
+            Assert.That(report.Errors.Any(error => error.Contains(probe.Fault.Message)), Is.True);
             Assert.That(report.LeaseCount + report.ScopeCount + report.RequestCount +
                 report.PendingWorkCount + report.DrainingHandleCount, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator WorkbenchDoesNotAttributeThePreviousSnapshotToAReplacementService()
+        {
+            yield return new EnterPlayMode();
+            yield return ReplaceSnapshotService();
+            yield return new ExitPlayMode();
+        }
+
+        private IEnumerator ReplaceSnapshotService()
+        {
+            _owner = new ResourceStartup(bindCoreResourceProvider: false);
+            yield return ResourceSessionTests.Start(_owner);
+            var state = new ResourceWorkbenchSnapshotView.State();
+            var report = _owner.Resources.GetDiagnostics();
+            state.Record(report, _owner.Resources.GetDiagnosticsHistory());
+            using var view = new ResourceWorkbenchSnapshotView(state);
+            var note = view.Root.Q<Label>("workbench-snapshot-availability");
+            Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.None));
+            yield return ResourceSessionTests.Stop(_owner);
+            _owner = new ResourceStartup(bindCoreResourceProvider: false);
+            yield return ResourceSessionTests.Start(_owner);
+            view.RefreshAvailability();
+            Assert.That(note.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(note.text, Does.Contain("上一服务"));
+            Assert.That(state.Selected, Is.SameAs(report));
+            Assert.That(_owner.Resources.GetDiagnosticsHistory(), Is.Empty);
+            yield return ResourceSessionTests.Stop(_owner);
+        }
+
+        [UnityTest]
+        public IEnumerator LateProviderDrainKeepsStopPendingWithoutAnIndependentBlocker()
+        {
+            yield return new EnterPlayMode();
+            yield return LateProviderDrainCase();
+            yield return new ExitPlayMode();
+        }
+
+        private IEnumerator LateProviderDrainCase()
+        {
+            _owner = new ResourceStartup(bindCoreResourceProvider: false);
+            yield return ResourceSessionTests.Start(_owner);
+            RegisterTone();
+            var system = _owner.Resources;
+            _provider.DeferCompletion = true;
+            using var request = system.AcquireAssetAsync<AudioClip>("startup-c05/tone");
+            yield return ResourceSessionTests.Wait(() => _provider.Provides == 1, "deferred tone delivery");
+            using var stop = _owner.StopAsync();
+            yield return ResourceSessionTests.Wait(() => system.GetDiagnostics().DrainingHandleCount == 1,
+                "late provider handle entered drain");
+            var draining = system.GetDiagnostics();
+            Assert.That(stop.IsDone, Is.False);
+            Assert.That(request.Status, Is.EqualTo(ResourceRequestStatus.Invalidated));
+            Assert.That(draining.DrainingHandles.Single().Key, Is.EqualTo("startup-c05/tone"));
+            AssertBlockers(draining);
+            _provider.CompletePending();
+            yield return ResourceSessionTests.Wait(() => stop.IsDone, "stop after late handle release");
+            Assert.That(stop.TakeResult(), Is.True);
+            Assert.That(_provider.Releases, Is.EqualTo(1));
+            Assert.That(system.GetDiagnostics().DrainingHandleCount, Is.Zero);
+            Assert.That(draining.DrainingHandleCount, Is.EqualTo(1));
+            RemoveTone();
         }
 
         [UnityTest]
@@ -643,6 +796,7 @@ namespace YLFramework.Tests.Resource
         {
             try
             {
+                _provider?.CompletePending();
                 _held?.Dispose();
                 _held = null;
                 if (_owner != null && Application.isPlaying)
@@ -662,14 +816,33 @@ namespace YLFramework.Tests.Resource
 
         private sealed class ToneProvider : ResourceProviderBase
         {
+            private ProvideHandle? _pending;
+            internal bool DeferCompletion;
             internal int Provides;
             internal int Releases;
             internal ToneProvider(string id) => m_ProviderId = id;
+
             public override void Provide(ProvideHandle handle)
             {
                 Provides++;
+                if (DeferCompletion)
+                {
+                    _pending = handle;
+                    return;
+                }
                 handle.Complete((AudioClip)handle.Location.Data, true, null);
             }
+
+            internal void CompletePending()
+            {
+                DeferCompletion = false;
+                if (_pending is ProvideHandle handle)
+                {
+                    _pending = null;
+                    handle.Complete((AudioClip)handle.Location.Data, true, null);
+                }
+            }
+
             public override void Release(IResourceLocation location, object asset) => Releases++;
         }
     }

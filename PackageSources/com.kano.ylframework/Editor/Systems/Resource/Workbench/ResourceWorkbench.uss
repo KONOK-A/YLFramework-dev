@@ -1302,7 +1302,6 @@
 .yl-shell .yl-policy-header { flex-direction: row; align-items: flex-start; min-width: 0; }
 .yl-shell .yl-policy-header .yl-policy-heading { flex-grow: 1; flex-shrink: 1; min-width: 0; }
 .yl-shell .yl-policy-header .yl-policy-rename { flex-shrink: 0; margin: 0 0 0 6px; }
-.yl-shell .yl-snapshot-results { margin: 3px 0 6px; }
 
 .yl-shell .yl-entry-edit-dialog {
     width: 94%;
@@ -1970,16 +1969,14 @@
     margin-bottom: 5px;
 }
 
-.yl-shell .yl-diagnostics-controls > .unity-button,
-.yl-shell .yl-snapshot-search-controls > .unity-button {
+.yl-shell .yl-diagnostics-controls > .unity-button {
     align-self: center;
     flex-shrink: 0;
     height: var(--yl-control-height);
     margin: 0 6px 4px 0;
 }
 
-.yl-shell .yl-diagnostics-controls .yl-diagnostics-search,
-.yl-shell .yl-snapshot-search-controls .yl-snapshot-search {
+.yl-shell .yl-diagnostics-controls .yl-diagnostics-search {
     flex-grow: 1;
     flex-basis: 160px;
     min-width: 140px;
@@ -2126,9 +2123,9 @@
 .yl-shell .yl-diagnostics .yl-page-body { padding: 0; }
 
 .yl-shell .yl-snapshot-metric {
-    flex-basis: 15%;
+    flex-basis: 30%;
     flex-grow: 1;
-    min-width: 96px;
+    min-width: 0;
     align-self: stretch;
     align-items: stretch;
     padding: 5px 8px;
@@ -2138,6 +2135,47 @@
     background-image: none;
     -unity-text-align: middle-left;
 }
+
+.yl-shell .yl-snapshot-search-controls {
+    flex-direction: row;
+    align-items: center;
+    flex-basis: 336px;
+    flex-grow: 1;
+    min-width: 0;
+    max-width: 568px;
+    margin-bottom: 6px;
+}
+
+.yl-shell .yl-snapshot-search-controls > .unity-button {
+    /* 绝对定位的前置图标不参与文字测量，保留六个汉字与左右内边距。 */
+    min-width: 116px;
+    flex-shrink: 0;
+    align-self: center;
+    margin: 0 10px 0 0;
+}
+
+.yl-shell .yl-snapshot-search-controls .yl-snapshot-search {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 160px;
+    min-width: 140px;
+    margin: 0 var(--yl-action-gap) 0 0;
+}
+
+.yl-shell .yl-snapshot-options {
+    flex-shrink: 1;
+    margin-bottom: 6px;
+    min-height: var(--yl-control-height);
+}
+
+.yl-shell #workbench-snapshot-blockers {
+    flex-shrink: 0;
+    margin: 0 12px 0 0;
+}
+
+.yl-shell .yl-snapshot-options .yl-snapshot-results { min-width: 0; margin: 0; }
+.yl-shell .yl-diagnostics-compact .yl-snapshot-search-controls { flex-basis: 100%; }
+.yl-shell .yl-diagnostics-compact #workbench-snapshot-locate { margin-right: 0; }
 
 .yl-shell .yl-snapshot-metric .yl-kpi-chevron {
     top: 4px;
@@ -2189,7 +2227,9 @@
 .yl-focus-keyboard .yl-snapshot-row-error:enabled:focus { border-color: var(--yl-focus-ring); }
 
 .yl-shell .yl-snapshot-row-error { color: var(--yl-danger); }
-.yl-shell .yl-snapshot-row-text { white-space: normal; }
+.yl-shell .yl-snapshot-row-text { white-space: normal; min-width: 0; flex-shrink: 1; }
+.yl-shell .yl-snapshot-row > .unity-foldout__toggle { min-height: var(--yl-control-height); height: auto; }
+.yl-shell .yl-snapshot-row > .unity-foldout__content { margin-left: 20px; }
 .yl-shell .yl-snapshot-meta { margin: 2px 0; color: var(--yl-muted); font-size: 12px; white-space: normal; }
 .yl-shell .yl-snapshot-meta.yl-error { color: var(--yl-danger); }
 

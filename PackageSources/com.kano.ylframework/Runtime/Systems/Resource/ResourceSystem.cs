@@ -83,6 +83,7 @@ namespace YLFramework.Resource
         private bool _isClosingScopes;
         private bool _isCheckingStop;
         private bool _isFreezingRequests;
+        private bool _shutdownRequestsFrozen;
         private CancellationTokenSource _contentStartupCancellation;
         private int _synchronousClosesThisTick;
         private long _synchronousCloseTicks;
@@ -931,10 +932,14 @@ namespace YLFramework.Resource
                 State = ResourceSystemState.ShuttingDown;
                 _contentStartupCancellation?.Cancel();
                 FreezeRequests();
+                _shutdownRequestsFrozen = true;
             }
             CheckStop();
             return request;
         }
+
+        private bool BlocksShutdown(IResourceLease lease) =>
+            !lease.IsSettled && lease.Scope == null && !_internalLeases.Contains(lease);
 
         private void CheckStop()
         {
@@ -947,7 +952,7 @@ namespace YLFramework.Resource
             try
             {
                 // 调用者仍在使用的独立租约不能代收。先报告阻塞项，保留关闭状态供原启动者重试。
-                var external = _leases.Where(lease => !lease.IsSettled && lease.Scope == null && !_internalLeases.Contains(lease)).ToArray();
+                var external = _leases.Where(BlocksShutdown).ToArray();
                 if (external.Length != 0)
                 {
                     var blockers = external.Select(lease => _leaseInfo[lease]).OrderBy(info => info.Id)

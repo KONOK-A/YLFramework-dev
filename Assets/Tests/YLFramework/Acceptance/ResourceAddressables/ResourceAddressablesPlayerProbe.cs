@@ -82,6 +82,11 @@ namespace YLFramework.Acceptance
             public long unionBytes;
             public bool shopRetainedSharedMesh;
             public bool sharedScopesDrained;
+            // Editor 和 Player 必须保持完全相同的序列化字段布局，仅执行逻辑受验收宏控制。
+            public int[] debuggerBlockerIds;
+            public int debuggerRemainingId;
+            public int debuggerAfterReturn = -1;
+            public string debuggerSummaryName = string.Empty;
             public bool isEditor, isBatchMode, cacheBefore, cacheAfter;
             public string buildFlavor;
             public string publishedSourceSha256;
@@ -474,6 +479,13 @@ namespace YLFramework.Acceptance
                 Require(closeScope.TakeResult() && retained.IsValid && !b.IsDisposed,
                     "Closing one Scope invalidated another owner's reference.");
                 _checks.Add("IndependentLease");
+#if YL_RESOURCE_ADDRESSABLES_ACCEPTANCE && !UNITY_EDITOR
+                using var debugger = _build.scopeCloseBenchmark ? null : new DebuggerRun(this);
+                if (debugger != null)
+                {
+                    yield return debugger.Prepare(retained);
+                }
+#endif
                 using var busy = _startup.StopAsync();
                 yield return Wait(busy);
                 Require(busy.Status == ResourceRequestStatus.Failed && busy.Error?.Kind == ResourceError.Busy &&
@@ -484,7 +496,16 @@ namespace YLFramework.Acceptance
                 Require(rejected.Status != ResourceRequestStatus.Succeeded && !_system.IsAvailable,
                     "A Busy stop must freeze new work.");
                 _checks.Add("StopBusy");
+#if YL_RESOURCE_ADDRESSABLES_ACCEPTANCE && !UNITY_EDITOR
+                if (debugger != null)
+                {
+                    yield return debugger.VerifyRetry(busy.Error);
+                }
+#endif
                 retained.Dispose();
+#if YL_RESOURCE_ADDRESSABLES_ACCEPTANCE && !UNITY_EDITOR
+                debugger?.VerifyReturned();
+#endif
                 using var stopping = _startup.StopAsync();
                 yield return Wait(stopping);
                 Require(stopping.TakeResult() && !_startup.OwnsResourceSystem && ResourceSystem.Current == null,
@@ -494,6 +515,9 @@ namespace YLFramework.Acceptance
                     _report.requestCount == 0 && _report.pendingWorkCount == 0 && _report.drainingHandleCount == 0 && _report.cleanupErrors.Length == 0,
                     "YL ownership did not actually drain to zero.");
                 _checks.Add("FinalOwnershipZero");
+#if YL_RESOURCE_ADDRESSABLES_ACCEPTANCE && !UNITY_EDITOR
+                debugger?.VerifyClosed();
+#endif
             }
             finally { Addressables.InternalIdTransformFunc = previousTransform; }
         }

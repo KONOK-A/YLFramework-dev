@@ -32,11 +32,14 @@ namespace YLFramework.Testing.Editor
             RequireCurrent();
         }
 
-        public void Write(Action copy)
+        public void Write(Action copy) => Write(copy, null);
+
+        /// <summary>复制命令自行读回时，登记前还要核对预期文本，避免认领期间其他应用的写入。</summary>
+        public void Write(Action copy, string expected)
         {
             RequireCurrent();
             copy();
-            RecordWrite();
+            RecordWrite(expected);
         }
 
         /// <summary>在延迟命令真正执行时写入一次。登记本次序号后，反馈回调中的新复制不再归夹具所有。</summary>

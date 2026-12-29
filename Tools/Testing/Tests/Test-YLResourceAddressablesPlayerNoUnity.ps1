@@ -57,6 +57,54 @@ $quit = @{
     inputHash = $manifest.inputHash; contentHash = $manifest.contentHash; round = 1; pid = $process.pid
     onApplicationQuit = $true; requestedExitCode = 0
 }
+# 普通功能回合要有构建匹配的日志、阻塞编号和退出证据。关闭基准前两轮保留原功能合同。
+$baseline = Clone $report
+Reject { Assert-YLResourceAddressablesPlayerReport $baseline $manifest $process $quit 1 } 'assertion group'
+$report.checks += 'DebuggerStopBlockers', 'DebuggerRelease'
+$report.debuggerBlockerIds = @(17, 19)
+$report.debuggerRemainingId = 17
+$report.debuggerAfterReturn = 0
+$report.debuggerSummaryName = ''
+$benchmark = Clone $manifest
+$benchmark.scopeCloseBenchmark = $true
+Assert-YLResourceAddressablesPlayerReport $baseline $benchmark $process $quit 1
+$checks++
+Reject { Assert-YLResourceAddressablesPlayerReport $report $benchmark $process $quit 1 } 'assertion group'
+foreach ($change in @(
+    { param($r) $r.checks = @($r.checks | Where-Object { $_ -cne 'DebuggerStopBlockers' }) },
+    { param($r) $r.checks[-1] = 'DebuggerStopBlockers' },
+    { param($r) $r.checks[-1] = 'DebuggerDevelopment' },
+    { param($r) $r.debuggerBlockerIds = @(17, 17) },
+    { param($r) $r.debuggerBlockerIds = @(17, '19') },
+    { param($r) $r.debuggerRemainingId = 21 },
+    { param($r) $r.debuggerAfterReturn = 1 },
+    { param($r) $r.debuggerSummaryName = 'unexpected.txt' }
+)) {
+    $bad = Clone $report
+    & $change $bad
+    Reject { Assert-YLResourceAddressablesPlayerReport $bad $manifest $process $quit 1 }
+}
+$devManifest = Clone $manifest
+$devManifest.buildFlavor = 'Development'
+$devReport = Clone $report
+$devReport.buildFlavor = 'Development'
+Reject { Assert-YLResourceAddressablesPlayerReport $devReport $devManifest $process $quit 1 } 'assertion group'
+$devReport.checks[-1] = 'DebuggerDevelopment'
+$devReport.debuggerSummaryName = 'diagnostic_20300102_030405_0123456789abcdef0123456789abcdef.txt'
+$summaryFolder = [IO.Directory]::CreateDirectory((Join-Path $sandbox 'debugger-1'))
+$summaryFile = Join-Path $summaryFolder.FullName $devReport.debuggerSummaryName
+Reject { Assert-YLResourceAddressablesPlayerReport $devReport $devManifest $process $quit 1 } 'summary'
+$summaryText = "YLFramework 诊断摘要`n日志保留 1  ·  淘汰 0`n服务状态 ShuttingDown`n请求 0 · 作用域 1 · 租约 3 · 停止阻塞 2"
+[IO.File]::WriteAllText($summaryFile, $summaryText)
+Assert-YLResourceAddressablesPlayerReport $devReport $devManifest $process $quit 1
+$checks++
+$bad = Clone $devReport; $bad.debuggerSummaryName = '../unexpected.txt'
+Reject { Assert-YLResourceAddressablesPlayerReport $bad $devManifest $process $quit 1 } 'summary'
+[IO.File]::AppendAllText($summaryFile, 'yl-dbg-private')
+Reject { Assert-YLResourceAddressablesPlayerReport $devReport $devManifest $process $quit 1 } 'summary'
+[IO.File]::WriteAllText($summaryFile, $summaryText.Replace('停止阻塞 2', '停止阻塞 1'))
+Reject { Assert-YLResourceAddressablesPlayerReport $devReport $devManifest $process $quit 1 } 'summary'
+
 $publicationBuild = Clone $manifest; $publicationBuild.publishedSourceSha256 = ('b' * 64)
 $publicationReport = Clone $report; $publicationReport.publishedSourceSha256 = $publicationBuild.publishedSourceSha256
 Reject { Assert-YLResourceAddressablesPlayerReport -Report $publicationReport -Build $publicationBuild -Process $process -Quit $quit -Round 1 }
@@ -187,7 +235,7 @@ Reject { Assert-YLResourceAddressablesPlayerReport -Report $second -Build $manif
 
 # Synthetic envelopes test the real report reader, not Unity timing or ownership.
 function New-MeasurementReport([int] $Round) {
-    $sample = Clone $report
+    $sample = Clone $baseline
     $sample.round = $Round; $sample.checks = @(); $sample.cacheBefore = $false; $sample.cacheAfter = $false
     $sample.downloadBytesBefore = 0; $sample.cachedBundleName = ''; $sample.cachedBundleHash = ''; $sample.cachePath = ''
     $bare = $Round -eq 3
@@ -234,6 +282,8 @@ foreach ($round in @(3, 4)) {
     $sampleQuit = Clone $quit; $sampleQuit.round = $round
     Assert-YLResourceAddressablesPlayerReport -Report $sample -Build $manifest -Process $process -Quit $sampleQuit -Round $round
     $checks++
+    $bad = Clone $sample; $bad.checks = @('DebuggerDevelopment')
+    Reject { Assert-YLResourceAddressablesPlayerReport -Report $bad -Build $manifest -Process $process -Quit $sampleQuit -Round $round }
     $bad = Clone $sample; $bad.performance.workloads[0].p95Ms = 2.25
     Reject { Assert-YLResourceAddressablesPlayerReport -Report $bad -Build $manifest -Process $process -Quit $sampleQuit -Round $round }
     $bad = Clone $sample; $bad.performance.workloads[0].ownersReleased = 0
@@ -294,7 +344,7 @@ function New-ScopeCloseSample([int] $Count, [int[]] $Releases, [long[]] $Release
     }
 }
 $scopeBuild = Clone $manifest; $scopeBuild.scopeCloseBenchmark = $true; $scopeBuild.graphics = $true
-$scopeReport = Clone $report
+$scopeReport = Clone $baseline
 $scopeReport.round = 5; $scopeReport.checks = @(); $scopeReport.finalState = 'Closed'; $scopeReport.graphicsDeviceType = 'Direct3D11'
 $scopeReport.cacheBefore = $false; $scopeReport.cacheAfter = $false; $scopeReport.downloadBytesBefore = 0
 $rent = New-ScopeCloseSample 100 @(32, 32, 32, 4) @(3000, 3000, 3000, 400)
@@ -500,19 +550,66 @@ Reject { Get-YLResourceAddressablesContentIdentity -Build $frozen }
 
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $runtimeSource = Join-Path $repository 'Assets/Tests/YLFramework/Acceptance/ResourceAddressables/ResourceAddressablesPlayerProbe.cs'
+$debuggerSource = Join-Path (Split-Path $runtimeSource) 'ResourceAddressablesPlayerProbe.Debugger.cs'
 $editorSource = Join-Path $PSScriptRoot '../ResourceAddressablesPlayerEntry.cs'
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp9)
 $editorOptions = $options.WithPreprocessorSymbols([string[]]@('UNITY_EDITOR'))
-foreach ($source in @($runtimeSource, $editorSource, $serverSource)) {
+foreach ($source in @($runtimeSource, $debuggerSource, $editorSource, $serverSource)) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($source), $editorOptions)
     $errors = @($tree.GetDiagnostics() | Where-Object { $_.Severity -eq [Microsoft.CodeAnalysis.DiagnosticSeverity]::Error })
     Check ($errors.Count -eq 0) ("C# syntax errors: " + ($errors -join '; '))
 }
 $playerOptions = $options.WithPreprocessorSymbols([string[]]@('YL_RESOURCE_ADDRESSABLES_ACCEPTANCE', 'ENABLE_IL2CPP', 'ENABLE_CACHING'))
-$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($runtimeSource), $playerOptions)
-Check (@($tree.GetDiagnostics() | Where-Object { $_.Severity -eq [Microsoft.CodeAnalysis.DiagnosticSeverity]::Error }).Count -eq 0) 'Player preprocessor syntax is invalid.'
-$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($runtimeSource), $options.WithPreprocessorSymbols([string[]]@()))
-Check ($tree.GetRoot().Members.Count -eq 0) 'Acceptance source entered an ordinary production Player without its explicit define.'
+$development = $playerOptions.WithPreprocessorSymbols([string[]]@($playerOptions.PreprocessorSymbolNames + 'DEVELOPMENT_BUILD'))
+# Unity 会比对 Editor 与 Player 看到的序列化字段，语法分别通过仍可能在构建时失败。
+function Get-ProbeReportFields($Profile) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($runtimeSource), $Profile)
+    $reportTypes = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'Report'
+    })
+    Check ($reportTypes.Count -eq 1) 'The Player probe must have one unambiguous report type.'
+    foreach ($field in $reportTypes[0].Members) {
+        if ($field -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { continue }
+        foreach ($item in $field.Declaration.Variables) {
+            $field.Declaration.Type.ToString() + ' ' + $item.Identifier.ValueText
+        }
+    }
+}
+$editorFields = @(Get-ProbeReportFields $editorOptions)
+foreach ($profile in @($playerOptions, $development)) {
+    $fields = @(Get-ProbeReportFields $profile)
+    Check ($editorFields.Count -gt 0 -and ($fields -join ',') -ceq ($editorFields -join ',')) 'Editor/Player probe Report field layout mismatch.'
+}
+foreach ($source in @($runtimeSource, $debuggerSource)) {
+    $code = [IO.File]::ReadAllText($source)
+    foreach ($profile in @($playerOptions, $development)) {
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code, $profile)
+        Check ($tree.GetRoot().Members.Count -gt 0 -and
+            @($tree.GetDiagnostics() | Where-Object { $_.Severity -eq [Microsoft.CodeAnalysis.DiagnosticSeverity]::Error }).Count -eq 0) 'Player preprocessor syntax is invalid.'
+    }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code, $options.WithPreprocessorSymbols([string[]]@()))
+    Check ($tree.GetRoot().Members.Count -eq 0) 'Acceptance source entered an ordinary production Player without its explicit define.'
+}
+
+# 单独核对预处理后的声明，避免仅凭 IL2CPP 裁剪后的类型缺失判定 Release 主动排除。
+$systems = Join-Path $repository 'PackageSources/com.kano.ylframework/Runtime/Systems'
+$debuggerFiles = @((Get-ChildItem (Join-Path $systems 'Debugger') -Filter '*.cs' -Recurse).FullName) +
+    @((Get-ChildItem (Join-Path $systems 'Logging/Diagnostics') -Filter '*.cs' -Recurse).FullName)
+function Get-DiagnosticTypeNames($Profile) {
+    foreach ($source in $debuggerFiles) {
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($source), $Profile)
+        Check (@($tree.GetDiagnostics() | Where-Object { $_.Severity -eq [Microsoft.CodeAnalysis.DiagnosticSeverity]::Error }).Count -eq 0) 'Diagnostics preprocessor syntax is invalid.'
+        foreach ($node in $tree.GetRoot().DescendantNodes()) {
+            if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax]) { $node.Identifier.ValueText }
+        }
+    }
+}
+$releaseTypes = @(Get-DiagnosticTypeNames $playerOptions)
+$developmentTypes = @(Get-DiagnosticTypeNames $development)
+Check ($releaseTypes.Count -eq 1 -and $releaseTypes[0] -ceq 'RuntimeDebugger') 'The Release Player must retain only the debugger API.'
+foreach ($type in @('RuntimeDebugger', 'DebuggerWindow', 'DebuggerInput', 'DebuggerSystemView', 'LogHistory')) {
+    Check ($type -cin $developmentTypes) "The Development Player lost the expected type: $type"
+}
 $definition = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../ResourceAddressablesPlayer.Acceptance.asmdef')) | ConvertFrom-Json -AsHashtable
 Check ($definition.name -ceq 'YLFramework.ResourceAddressables.Acceptance' -and
     @($definition.defineConstraints).Count -eq 1 -and $definition.defineConstraints[0] -ceq 'UNITY_EDITOR || YL_RESOURCE_ADDRESSABLES_ACCEPTANCE' -and
