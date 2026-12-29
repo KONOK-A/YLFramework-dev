@@ -150,6 +150,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   rootPrefab: {fileID: 742006972473433799, guid: 5cdd75c99ad87f642a43d6e65b7b8635, type: 3}
   colorPrefab: {fileID: 4360802472594295892, guid: a6a470d31ae453c49a0d9ae92d0510e4, type: 3}
+  authoredPrefab: {fileID: 8563225654664391639, guid: 785ac2b89dbf97342902ccc918a07ad3, type: 3}
+  dialogPrefab: {fileID: 8180438694593507493, guid: 7f858b8cf90a8b949b84ff0030840b06, type: 3}
 --- !u!4 &29328535
 Transform:
   m_ObjectHideFlags: 0

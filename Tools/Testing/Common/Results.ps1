@@ -829,7 +829,7 @@ function Assert-YLUIPlayerEvidence {
     if ($Log -cmatch '^(UI34 FAILED|Unhandled Exception|[\w.]*Exception:|Assertion failed)') {
         throw 'UI Player reported a failure.'
     }
-    $required = @('ROOT_HUD_MODAL_PASS', 'NESTED_PANEL_OWNERSHIP_PASS', 'OPEN_CLOSE_ORDER_PASS',
+    $required = @('LIST pass round=1', 'AUTHORED_CONTROLS_PASS', 'ROOT_HUD_MODAL_PASS', 'NESTED_PANEL_OWNERSHIP_PASS', 'OPEN_CLOSE_ORDER_PASS',
         'INPUT_TEXT_FIELD_PASS InputField', 'INPUT_DROPDOWN_PASS InputSystemUIInputModule Dropdown',
         'INPUT_HANDOFF_PASS', 'INPUT_HANDOFF_FOCUS_PASS', 'INPUT_ROUTING_PASS', 'INPUT_TEXT_PASS',
         'BUTTON_REPARENT_PASS', 'INPUT_REBOUND_PASS', 'INPUT_REENTRANT_GATE_PASS',

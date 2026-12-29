@@ -345,6 +345,7 @@ class DataRows {
             $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
             $sources = Get-SelectedSources -Repository $root -Definition $profile -Suite Special -EditorProfile $config.editors[-1]
             foreach ($file in 'UIAcceptanceEntry.cs', 'DebuggerAcceptance.cs', 'DebuggerBenchmark.cs',
+                'UIListAcceptance.cs', 'UIAuthoredPanel.cs', 'UIAuthoredItem.cs', 'UIAuthoredPanel.prefab', 'UIAuthoredItem.prefab',
                 'UIInputAcceptance.cs', 'UIPanelReconcileBenchmark.cs', 'UIAcceptance.unity', 'YLFramework.UI.Acceptance.asmdef') {
                 Assert-That ("Assets/Tests/YLFramework/Acceptance/Core/$file" -cin $sources.inputs) "UI Player lost $file."
             }
@@ -2589,7 +2590,7 @@ if ($mode -eq 'failed') { exit 17 }
                 target = 'StandaloneWindows64'; stripping = 'Medium'; exitCode = 0L }
             $player = @{ schemaVersion = 1L; resultId = $id; unityVersion = $version; pid = 321L; backend = 'IL2CPP'
                 status = 'PLAYER_PASS'; platform = 'WindowsPlayer'; development = $true; batchMode = $false; graphicsDevice = 'Direct3D11' }
-            $log = @('UI34 ROOT_HUD_MODAL_PASS', 'UI34 NESTED_PANEL_OWNERSHIP_PASS', 'UI34 OPEN_CLOSE_ORDER_PASS',
+            $log = @('UI34 LIST pass round=1', 'UI34 AUTHORED_CONTROLS_PASS', 'UI34 ROOT_HUD_MODAL_PASS', 'UI34 NESTED_PANEL_OWNERSHIP_PASS', 'UI34 OPEN_CLOSE_ORDER_PASS',
                 'UI34 INPUT_TEXT_FIELD_PASS InputField', 'UI34 INPUT_DROPDOWN_PASS InputSystemUIInputModule Dropdown',
                 'UI34 INPUT_TEXT_FIELD_PASS TMP_InputField', 'UI34 INPUT_DROPDOWN_PASS InputSystemUIInputModule TMP_Dropdown',
                 'UI34 TMP_HANDOFF_END_EDIT_PASS', 'UI34 INPUT_ROUTING_PASS', 'UI34 INPUT_HANDOFF_FOCUS_PASS',
