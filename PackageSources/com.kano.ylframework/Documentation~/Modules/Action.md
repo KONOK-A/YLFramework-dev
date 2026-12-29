@@ -269,6 +269,10 @@ public sealed class TweenActionExample : MonoBehaviour
 - 动作池按 LIFO 复用，缓存数量不限，模块外不可配置。同一动作不能同时交给两个执行器。归还后不要继续使用原动作或控制器引用。
 - [屏幕过渡 Prefab](../../Runtime/Systems/Action/Resources/ActionKit/ScreenTransitionCanvas.prefab) 随主包提供，Resources 键为 `ActionKit/ScreenTransitionCanvas`，无需导入样例或启动 ResourceSystem。自定义资源请放在自己的工程中。
 
+## 窗口内的动作
+
+[Panel Transitions 样例](../../Samples~/PanelTransitions/README.md) 在同一窗口内组合淡入、缩放和位移，暂停时仍可操作。主动退场使用本次展示句柄，窗口移除时取消自有动作并复位。覆盖与隐藏的处理见[窗口过渡与可见性](UI.md#窗口过渡与可见性)。
+
 ## 屏幕过渡
 
 `FadeInOut(onInFinish = null)` 顺序拥有默认一秒 `FadeIn`、同步中段回调和默认一秒 `FadeOut`。调用方选择 `Start(owner)`、场景或全局宿主；父序列统一等待、暂停、取消和释放子动作，回调异常沿所选执行器的普通序列错误路径处理。需要自定义颜色、时长或步骤时，显式组合独立 FadeIn/FadeOut。

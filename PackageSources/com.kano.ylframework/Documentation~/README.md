@@ -52,6 +52,8 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 | 能力 | 文档 |
 | --- | --- |
 | 业务模块、视图与窗口 | [Module 与 MVC](Modules/UI.md#module-与-mvc) · [View 与 Panel](Modules/UI.md#打开与配置) · [输入边界](Modules/UI.md#输入边界) |
+| 制作窗口和检查 Prefab | [按需绑定、创建与检查](Modules/UIAuthoring.md) · [过渡与可见性](Modules/UI.md#窗口过渡与可见性) |
+| 任务列表、背包网格、消息框与确认框 | [UIList](Modules/UIList.md) · [Dialog](Modules/Dialog.md) |
 | 资产、实例、场景与图片加载 | [Resource 接入](Modules/Resource.md) |
 | 配置、图集、工作台与代码生成 | [Resource 作者工具](Modules/Resource/Authoring.md) |
 | 官方内容交付、启动更新与可选的远端 Bundle 加密 | [Resource 交付](Modules/Resource/Delivery.md) |
@@ -61,7 +63,7 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 | 插值、组合动作、Observable 与 DOTween 适配 | [Action](Modules/Action.md) |
 | HTTP 请求、取消与响应 | [HTTP](Modules/Http.md) |
 | 日志输出与会话 | [Logging](Modules/Logging.md) |
-| 在开发版查看运行日志、定位资源停止阻塞、导出诊断报告 | [运行时调试](Modules/Debugger.md) |
+| 在开发版查看运行日志、定位资源阻塞、检查窗口与焦点、导出诊断报告 | [运行时调试](Modules/Debugger.md) |
 
 ### 通用工具与 Editor
 

@@ -58,9 +58,19 @@ namespace YLFramework.Editor.Core
                         "使用 Hide/Show/BringToFront/UpdateDisplay 五字段更新；OnOpen 中只读显示，不能 Close 当前 Panel/owner 或重入本 Module 的 Panel 打开。输入只门禁标准 UI，不关闭业务 ActionMap，不改写控件业务字段。"),
                     HelpBlock.Notice("资产核验", "使用 YLFramework/诊断/校验选中 UI 资产 检查项目自己的窗口或根 Prefab。" +
                         "使用 YLFramework/维护/校验框架 UI 资产 检查随包模板。诊断会指出需要核对的引用或层映射。"),
-                    Document("UI 接入、Tips 与 ColorSelector", "Modules/UI.md")),
+                    Document("UI 接入、Tips 与 ColorSelector", "Modules/UI.md"),
+                    Document("窗口过渡与可见性", "Modules/UI.md", "窗口过渡与可见性")),
+                Guide("ui-controls", "UIList 与 Dialog", "用同一个列表显示任务和背包，在所属 Module 中等待确认。",
+                    new[] { typeof(UIList), typeof(UIListItem), typeof(UIListMode), typeof(UIListLayout), typeof(UIListSelection),
+                        typeof(DialogPanel), typeof(DialogRequest), typeof(YLFramework.UI.DialogResult) },
+                    HelpBlock.Paragraph("独立列表", "复制滚动列表模板，在 Canvas 上用 Refresh 传入数据和绘制方法。Normal 展示所有行，Virtual 只保留视口和缓冲区。可变集合用 Bind，在窗口 OnRemove 时 Clear。"),
+                    HelpBlock.Paragraph("确认后处理", "直接引用 Dialog 模板调用 DialogPanel.Confirm。检查结果为 Confirmed、原窗口仍有效且数据源未更换，再按物品 ID 操作。"),
+                    Document("UIList 接入与回收", "Modules/UIList.md"),
+                    Document("Dialog 结果与关闭", "Modules/Dialog.md")),
                 Guide("authoring", "创建与生成入口", "创建操作留在所属工具，帮助只提供导航，不执行生成器。",
                     new[] { typeof(Module), typeof(PanelRule) },
+                    HelpBlock.Paragraph("UI 制作", "右键 UI 根使用 YLFramework 下的自动绑定组件、创建 UI 脚本或检查 UI 引用。勾选要写入的字段，展开一行查看路径和选项。创建时可展开「更多设置」和「预览源码」，在底部确认执行动作。脚本只创建一次，之后手写维护。为派生控件生成事件时，业务程序集也应直接引用 UnityEngine.UI。布局位于 Assets → Create → YLFramework → UI 布局。"),
+                    Document("UI 绑定与一次创建", "Modules/UIAuthoring.md"),
                     HelpBlock.Paragraph("Module 模板", "在 Project 窗口选中业务脚本目录，使用 " + CreateModuleCommand.MenuPath +
                         " 生成一个 Module 脚本。默认复用当前程序集，需要隔离时再选择独立 asmdef。不会覆盖已有文件。"),
                     HelpBlock.Paragraph("默认资源与资源常量", "主包提供默认 Canvas 和 EventSystem。" +

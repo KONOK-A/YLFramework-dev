@@ -14,9 +14,9 @@ function Get-YLManualPath([string]$Path) {
             $module=$Matches[1]
             $area=switch -Regex ($module.Split('/')[0].Split('.')[0]) {
                 '^UI$' { 'Core' }
-                '^(Audio|Resource|Action|Http|Logging)$' { 'Systems' }
-                '^(Extensions|FSM|Grid|Json|Table|ZipTool)$' { 'Utilities' }
-                '^(Help|Editor)$' { 'Editor' }
+                '^(Audio|Resource|Action|Http|Logging|Debugger)$' { 'Systems' }
+                '^(Extensions|FSM|Grid|Json|Table|ZipTool|UIList|Dialog)$' { 'Utilities' }
+                '^(Help|Editor|UIAuthoring)$' { 'Editor' }
                 '^(AssemblyTool|Async|Attributes|Binding|Events|IOC|Pool|Serialization|Singleton|Timing|Update)$' { 'Foundation' }
                 default { throw "Choose a guide section for $module" }
             }
@@ -41,6 +41,9 @@ function Add-YLProductFrontPages($Packages,$Pages,$TemplateRoot) {
         foreach ($sample in $p.manifest['samples']) {
             $purpose=switch ($sample.path) {
                 'Samples~/BasicPanels' { '[打开窗口与验证会话](../Manual/Core/UI.md#打开第一个窗口)' }
+                'Samples~/UIList' { '[滚动任务列表并体验背包删除确认](../Manual/Utilities/UIList.md#第一次运行)' }
+                'Samples~/Dialog' { '[等待确认与取消结果](../Manual/Utilities/Dialog.md#第一次运行)' }
+                'Samples~/PanelTransitions' { '[演示窗口过渡与可见性](../Manual/Core/UI.md#窗口过渡与可见性)' }
                 'Samples~/ResourceStartup' { '[初始化资源服务并加载资产](../Manual/Systems/Resource/Authoring.md#运行资源样例)' }
                 'Samples~/BasicUI' { '[切换语言和刷新 UI](../Manual/Extensions/localization/README.md#样例)' }
                 'Samples~/DataAssetsExcel' { '[从工作簿创建配置](../Manual/Extensions/localization/README.md#样例)' }
