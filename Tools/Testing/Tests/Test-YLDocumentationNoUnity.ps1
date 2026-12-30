@@ -124,10 +124,11 @@ function Resolve-YLDocumentationLink([string] $Source, [string] $Url) {
 
 function Get-YLDocumentationReport([string[]] $PackageIds, [string[]] $Paths, [scriptblock] $ReadText) {
     $mainId = 'com.kano.ylframework'
-    $mainDocs = "PackageSources/$mainId/Documentation~"
+    $mainRoot = "PackageSources/$mainId"
+    $mainDocs = "$mainRoot/Documentation~"
     $nav = "$mainDocs/README.md"
     $top = @(
-        'README.md', 'Tools/Testing/README.md', 'Tools/Packaging/README.md',
+        'README.md', 'Tools/README.md', 'Tools/EditorIcons/README.md', 'Tools/Testing/README.md', 'Tools/Packaging/README.md',
         'Tools/Documentation/README.md', 'Tools/Documentation/ManualTemplate.md', 'Tools/Documentation/ApiTemplate.md'
     )
     $files = [Collections.Generic.HashSet[string]]::new($Paths, [StringComparer]::Ordinal)
@@ -187,7 +188,31 @@ function Get-YLDocumentationReport([string[]] $PackageIds, [string[]] $Paths, [s
         $problems.Add("${location}: missing a clickable navigation link to '$To'.")
     }
 
+    function Require-SampleLinks([object] $Samples) {
+        if (-not $pages.ContainsKey($nav)) { return }
+        if ($Samples -isnot [array]) {
+            $problems.Add("$mainRoot/package.json: expected a samples array.")
+            return
+        }
+        foreach ($sample in $Samples) {
+            if ($sample -isnot [System.Collections.IDictionary] -or $sample['path'] -isnot [string] -or
+                $sample['path'] -cnotmatch '^Samples~/.+') {
+                $problems.Add("$mainRoot/package.json: expected a sample path under Samples~/.")
+                continue
+            }
+            # Some samples have a guide, others expose only scripts. Match a file within the exact sample directory.
+            $prefix = "$mainRoot/$($sample['path'])/"
+            if (-not $pages[$nav].links.Exists({
+                param($link)
+                $files.Contains($link.target) -and $link.target.StartsWith($prefix, [StringComparison]::Ordinal)
+            })) {
+                $problems.Add("${nav}: missing a clickable navigation link to a file under '$prefix'.")
+            }
+        }
+    }
+
     Require-Link 'README.md' $nav
+    Require-Link 'README.md' 'Tools/README.md'
     $modules = @($pages.Keys | Where-Object { $_.StartsWith("$mainDocs/Modules/", [StringComparison]::Ordinal) })
     if (-not $modules.Count) { $problems.Add("$mainDocs/Modules/: no main-package module guides found.") }
     foreach ($module in $modules) { Require-Link $nav $module }
@@ -210,6 +235,8 @@ function Get-YLDocumentationReport([string[]] $PackageIds, [string[]] $Paths, [s
             $json = ConvertFrom-Json -InputObject (& $ReadText $manifest) -AsHashtable -NoEnumerate
             if ($json -isnot [System.Collections.IDictionary] -or $json['name'] -isnot [string] -or $json['name'] -cne $id) {
                 $problems.Add("${manifest}: name must match catalog package ID '$id'.")
+            } elseif ($id -ceq $mainId) {
+                Require-SampleLinks $json['samples']
             }
         }
         if (-not $pages.ContainsKey($readme) -or -not $pages[$readme].code.Contains($id)) {
@@ -234,14 +261,18 @@ function Test-YLDocumentationFixtures {
     $readme = "$optional/README.md"
     $manifest = "$optional/package.json"
     $fixture = @{
-        'README.md' = "[Guide]($nav)"
+        'README.md' = "[Guide]($nav) [Tools](Tools/README.md)"
+        'Tools/README.md' = '[Icons](EditorIcons/README.md#icons)'
+        'Tools/EditorIcons/README.md' = '# Icons'
         'Tools/Testing/README.md' = '# Testing'
         'Tools/Packaging/README.md' = '# Packaging'
         'Tools/Documentation/README.md' = '[Manual](ManualTemplate.md) [API](ApiTemplate.md)'
         'Tools/Documentation/ManualTemplate.md' = '# Manual template'
         'Tools/Documentation/ApiTemplate.md' = '# API template'
         "$main/Documentation~/QuickStart.md" = '# Quick start'
-        "$main/package.json" = '{"name":"com.kano.ylframework"}'
+        "$main/package.json" = '{"name":"com.kano.ylframework","samples":[{"path":"Samples~/Demo"},{"path":"Samples~/DemoUI"}]}'
+        "$main/Samples~/Demo/Runtime/Example.cs" = ''
+        "$main/Samples~/DemoUI/README.md" = '# Demo UI'
         "$main/README.md" = '`com.kano.ylframework` [guide](Documentation~/README.md)'
         "$main/Runtime/Source.cs" = ''
         $manifest = '{"name":"com.kano.ylframework.example"}'
@@ -253,6 +284,8 @@ function Test-YLDocumentationFixtures {
 # Guide
 
 [Module][mod] and [repeat](#repeat-1)
+
+[Example](../Samples~/Demo/Runtime/Example.cs) and [UI](../Samples~/DemoUI/README.md)
 
 [mod]: <Modules/Example (A).md#explicit> "Referenced module"
 
@@ -285,6 +318,14 @@ function Test-YLDocumentationFixtures {
 
     $ids = @('com.kano.ylframework', 'com.kano.ylframework.example')
     $variants = @(
+        @{ name = 'missing tools navigation'; path = 'README.md'; replace = @('[Tools](Tools/README.md)', 'Tools'); want = 'Tools/README.md' },
+        @{ name = 'missing icon guide anchor'; path = 'Tools/README.md'; replace = @('#icons', '#absent'); want = '#absent' },
+        @{ name = 'broken icon guide link'; path = 'Tools/EditorIcons/README.md'; text = '[Bad](missing.svg)'; want = 'missing.svg' },
+        @{ name = 'sample prefix is not its own link'; path = $nav; replace = @('[Example](../Samples~/Demo/Runtime/Example.cs)', 'Example'); want = "$main/Samples~/Demo/" },
+        @{ name = 'sample directory is not a file'; path = $nav; replace = @('Demo/Runtime/Example.cs', 'Demo/Runtime/'); want = "$main/Samples~/Demo/" },
+        @{ name = 'image is not sample navigation'; path = $nav; replace = @('[UI](', '![UI]('); want = "$main/Samples~/DemoUI/" },
+        @{ name = 'missing samples array'; path = "$main/package.json"; replace = @('"samples":', '"other":'); want = 'expected a samples array' },
+        @{ name = 'sample points outside Samples'; path = "$main/package.json"; replace = @('Samples~/DemoUI', 'Runtime'); want = "$main/package.json" },
         @{ name = 'missing path'; path = $module; text = '[Bad](missing.md)'; want = 'missing.md' },
         @{ name = 'broken template link'; path = 'Tools/Documentation/ApiTemplate.md'; text = '[Bad](ManualTemplate.md#missing)'; want = '#missing' },
         @{ name = 'wrong path case'; path = $module; text = '[Bad](../../runtime/Source.cs)'; want = '../../runtime/Source.cs' },

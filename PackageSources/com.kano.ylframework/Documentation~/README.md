@@ -9,13 +9,27 @@ YLFramework 为 Unity C# 项目提供按需组合的基础机制、业务与表�
 | 目标 | 阅读路径 |
 | --- | --- |
 | 将框架接入自己的工程 | [安装指南](Installation.md) → [快速开始](QuickStart.md) |
-| 使用事件、池、计时等轻量工具 | 下方“基础机制”，无需先启动整个框架 |
+| 使用事件、池、计时等轻量工具 | [基础机制](#基础机制)，无需先启动整个框架 |
 | 组织业务，注册 Model 和 Controller | [Module 与 MVC](Modules/UI.md#module-与-mvc) · [Core 职责分工](Architecture.md#core-职责归口) |
-| 打开第一个窗口 | [UI 快速入门](Modules/UI.md#打开第一个窗口) · [Basic Panels 可运行样例](../Samples~/BasicPanels/README.md) |
+| 打开第一个窗口 | [UI 快速入门](Modules/UI.md#打开第一个窗口) · [随包样例](#随包样例) |
+| 用自己的 Prefab 制作窗口 | [创建 UI 脚本与绑定组件](Modules/UIAuthoring.md#第一次运行) |
 | 加载资源、场景及命名音频 | [Resource](Modules/Resource.md) → [Audio 资源](Modules/Audio/Resources.md) |
-| 选择独立能力包 | 下方“选装能力”，完整手册随所属包提供 |
+| 排查运行日志、资源持有和窗口焦点 | [在 Editor 或 Development Build 中启用调试器](Modules/Debugger.md#第一次运行) |
+| 选择独立能力包 | [选装能力](#选装能力)，完整手册随所属包提供 |
 | 查找编辑器窗口、右键命令和项目设置 | [编辑器入口](Modules/Editor.md#编辑器入口) |
 | 理解或扩展框架 | [架构](Architecture.md) · [代码规范](CodingStyle.md) · [Editor 扩展](Modules/Editor.md) |
+
+## 随包样例
+
+安装主包后，在 Package Manager 中选择 **YLFramework → Samples**，对所需样例点击 **Import**。各样例可单独导入。前四个 UI 样例可直接打开导入目录里的场景并进入 Play。**Resource Startup** 会在创建场景时向默认 Addressables 设置添加分组、标签和条目。
+
+| 样例与操作说明 | 场景 | 可以验证什么 |
+| --- | --- | --- |
+| [Basic Panels](../Samples~/BasicPanels/README.md) | `BasicPanels.unity` | 依次点击 **Open A**、**Present B** 和 **Run A callback**，A 的旧回调不会关闭正在显示 B 的窗口。 |
+| [UI List](../Samples~/UIList/README.md) | `UIList.unity` 或 `Backpack.unity` | 在任务列表中切换完成状态，滚动后检查状态保留。打开背包场景，试用物品删除确认。 |
+| [Dialog](../Samples~/Dialog/README.md) | `Dialog.unity` | 发送消息、等待确认或取消，观察返回值并切换自定义外观。 |
+| [Panel Transitions](../Samples~/PanelTransitions/README.md) | `PanelTransitions.unity` | 点击 **Pause time** 和 **Replay**，观察游戏暂停时的窗口过渡。 |
+| [Resource Startup](Modules/Resource/Authoring.md#运行资源样例) | 保存 Addressables Settings，用 **YLFramework → 样例 → 创建资源启动示例** 生成 `Bootstrap.unity` | 进入 Play，从 [ResourceStartupExample](../Samples~/ResourceStartup/Runtime/ResourceStartupExample.cs) 组件菜单启动资源示例，在 Inspector 查看运行结果。 |
 
 ## 如何使用示例
 

@@ -12,7 +12,7 @@
 | --- | --- |
 | Runtime / Editor | 正式框架实现与作者工具 |
 | Prefabs / Resources | 随包的默认模板与运行资产 |
-| `Documentation~` / `Samples~` | 随包手册与可导入样例 |
+| `Documentation~` / `Samples~` | 随包手册与[可单独导入的样例](README.md#随包样例) |
 | 选装包 | 见[选装能力与包 ID](README.md#选装能力)；程序集依赖见下表 |
 | `Plugins/BouncyCastle/SOURCE.txt` | 仅保留第三方来源记录，不包含运行时 DLL |
 | `Assets/YLFrameworkData` | 使用工程自己的配置与生成内容，不属于框架包输入 |
@@ -26,9 +26,11 @@
 ```text
 Packages/
   com.kano.ylframework/
-    Runtime/  Foundation/  Core/  Systems/  Utilities/
-    Editor/   Foundation/  Core/  Systems/  Common/  Tools/  Help/
-    Plugins/  Prefabs/  Documentation~/  Samples~/ResourceStartup/  Samples~/BasicPanels/
+    Runtime/
+      Foundation/  Core/  Systems/  Utilities/
+    Editor/
+      Foundation/  Core/  Systems/  UI/  Common/  Tools/  Help/  Licenses/
+    Plugins/  Prefabs/  Documentation~/  Samples~/
     package.json  README.md  LICENSE.md
   <选装包 ID>/
 ```

@@ -77,6 +77,7 @@ namespace YLFramework.Editor.Equipment
             BuildView();
         }
 
+        /// <summary>在双栏布局下按已保存的分栏比例同步列表宽度，拖动分隔条时保留当前预览。</summary>
         protected override void OnGUI() => _view?.Split.SyncRatio();
 
         private void HandlePlayMode(PlayModeStateChange change)

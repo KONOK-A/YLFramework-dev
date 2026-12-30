@@ -1,6 +1,6 @@
 # 测试工具说明
 
-[测试入口](Invoke-YLTests.ps1) · [模块清单](TestSuites.json) · [分级验证](#分级验证) · [结果复用](#结果复用) · [专项](#专项运行) · [结果](#结果解释) · [清理](#保留与清理)
+[开发工具](../README.md) · [测试入口](Invoke-YLTests.ps1) · [模块清单](TestSuites.json) · [分级验证](#分级验证) · [结果复用](#结果复用) · [专项](#专项运行) · [结果](#结果解释) · [清理](#保留与清理)
 
 ## 快速开始
 
@@ -59,6 +59,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -
 - `Daily/Help` 保留完整的引用路径过滤检查。`Special/DOTween` 排除 `YL.Help.ReferencePaths`，继续验证安装真实 SDK 后的程序集发现、帮助内容和 XML。
 
 ### 测试入口完整性
+
+新增用例时，先查[测试与夹具归属](../README.md#测试与夹具归属)和[容易混淆的入口](../README.md#容易混淆的入口)，确认需要同步的资产和负责运行的模块。
 
 ```powershell
 pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLTestInventory.ps1
@@ -178,6 +180,30 @@ $modes | ForEach-Object { $_.slowest } | Sort-Object durationMs -Descending | Se
 | 复跑或调试原构建 | `-KeepArtifacts` | 固定结果 | 保留 |
 
 常规 Player 位于复用宿主的 `P/<8位编号>`。只有本轮新建、位置记录有效、运行报告和日志与结果副本逐字节一致的构建才会回收。失败、中止、已有构建和固定宿主不自动清理。此步骤保留宿主与增量编译缓存。结果目录中的 `player-retention.json` 记录回收状态，`removed` 列出实际移除的目录。清理异常会另行提示，测试结论不变。
+
+### 空间盘点与缓存回收
+
+[Invoke-YLTestMaintenance.ps1](Invoke-YLTestMaintenance.ps1) 按工作根统计 `Cache`、`Hosts` 和 `Results` 的文件逻辑字节数，分别列出占用最大的五项。平时复用增量编译，阶段结束需要腾出空间时执行。请选择空闲时段，检查期间工具会短暂持有候选目录的租约。工具不启动 Unity，不创建工作根，不定时执行。
+
+```powershell
+$tool = 'Tools/Testing/Invoke-YLTestMaintenance.ps1'
+$options = @{ WorkspaceRoot = 'G:/Unity/Tests' }
+$plan = & $tool @options | ConvertFrom-Json
+$plan.areas
+$plan.candidates | Format-Table kind, status, bytes, path, reason -AutoSize
+```
+
+默认只筛选 `Cache/Offline-*`。核实所有权、租约、构建清单、逐文件哈希及引用后，`Eligible` 表示可回收，`Protected` 的保留原因见 `reason`。如需同时回收**一个指定宿主**的 `Library/Bee`，在预览前将最近一次通过的 `Run` 的 `summary.json` 绝对路径赋给 `$options.BeeReport`。工具还核对宿主、发现请求、选集、进程退出和 XML。已有固定构建、较新的回执、未知文件、Unity 占用等情况会阻止回收。下次使用该宿主会重新生成相应的编译缓存。
+
+先检查候选和 `eligibleBytes`，确认无需在其它工作根、外部脚本或未归档的复现流程中使用原路径。需要实际回收时使用同一组参数与本次预览编号。
+
+```powershell
+& $tool @options -Apply -PlanId $plan.planId
+```
+
+执行时重新盘点并比对候选身份和内容。候选变化会拒绝旧编号。按 `Removed` 和 `removedBytes` 核实本次回收，区域统计为操作前的值。中途遇到文件占用或权限错误时先重新预览，已经删除的缓存不会回滚。
+
+仅检查所选工作根的索引、根目录记录、`Results` 和本仓库 `LocalDocs` 中的文本回执及显式路径引用。盘点跳过嵌套工作根和目录链接，记录在 `skippedWorkspaces` 和 `skippedLinks`。候选内有链接或嵌套标记时拒绝回收。工具保留宿主、选集、日志、回执、包缓存、`ScriptAssemblies`、Player 和历史归档。轮换常规结果仍用下方 `Clean`。
 
 ### 常规结果轮换
 
@@ -316,13 +342,15 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/ResourceUpdates/Invo
 
 测试工具合同见 [Test-YLTesting.ps1](Tests/Test-YLTesting.ps1)，排版约定见[代码规范](../../PackageSources/com.kano.ylframework/Documentation~/CodingStyle.md)。[格式工具](../Packaging/README.md#格式工具)和[分析器重建](../Packaging/README.md#重建与验证)仅适用于开发仓库。
 
-只检查定向范围、回执和窗口清理可用 `-Group Results`。完整自检已包括入口清单、[只读核对](Tests/Test-YLCheck.ps1) 和 [布局恢复](Tests/Test-YLWindowLayout.ps1)。
+只检查定向范围、回执、缓存回收和窗口清理可用 `-Group Results`。完整自检已包括入口清单、[只读核对](Tests/Test-YLCheck.ps1)、[缓存回收](Tests/Test-YLTestMaintenance.ps1) 和[布局恢复](Tests/Test-YLWindowLayout.ps1)。
 
 ```powershell
 pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLTesting.ps1 -TemporaryRoot $workspace -Group All
 ```
 
 ### 离线文档检查
+
+仓库首页应链接[开发工具导航](../README.md)。主包手册首页按 `package.json` 的 `samples` 逐项链接样例目录下的实际文件。目录链接和图片不计为样例入口。
 
 编写手册和源码 XML 时遵循[文档编写规范](../Documentation/README.md)。[手册模板](../Documentation/ManualTemplate.md)中的完整示例参与下述检查。[API 模板](../Documentation/ApiTemplate.md)演示的 XML 注释需结合实际声明核对。
 

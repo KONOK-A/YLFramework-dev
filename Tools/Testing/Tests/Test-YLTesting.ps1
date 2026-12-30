@@ -416,6 +416,18 @@ class DataRows {
                 Assert-That ($guide -cin $full.inputs -and @($full.inputs | Where-Object { $_ -cmatch '/Samples~/' }).Count -gt 0) "$name must keep the full installed package identity."
             }
         }
+        Test-Case 'Shared fixtures are traversed once without folding child paths or changing declaration order' {
+            $shared = 'Assets/Tests/YLFramework/Fixtures/Shared'
+            $child = "$shared/PackageTestPaths.cs"
+            $module = [pscustomobject]@{
+                editTests = @('Edit'); playTests = @('Play'); runtimeSources = @(); assemblyMetadata = @()
+                nativeSources = @($shared, $child, $shared, 'Other')
+            }
+            $roots = Get-YLTestSourceRoots $module -Native
+            Assert-That (($roots.assets[0..2] -join '|') -ceq "$shared|$child|Other") 'The first asset root or an explicit child was lost.'
+            Assert-That (@($roots.assets | Where-Object { $_ -ceq $shared }).Count -eq 1) 'The implicit Shared root was repeated.'
+            Assert-That (($roots.tests -join '|') -ceq 'Edit|Play') 'Source discovery changed.'
+        }
         Test-Case 'Package projection preserves compiled inputs and only omits the unused clipboard fixture' {
             $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
             $config = Get-Content -LiteralPath (Join-Path $root 'Tools/Testing/TestSuites.json') -Raw | ConvertFrom-Json -DateKind String
@@ -3056,6 +3068,9 @@ if ($mode -eq 'failed') { exit 17 }
         }
         Test-Case 'Read-only checks distinguish full evidence, drift and unresolved failures' {
             $null = & (Join-Path $PSScriptRoot 'Test-YLCheck.ps1') -TemporaryRoot $sandbox
+        }
+        Test-Case 'Maintenance preserves referenced, fixed, busy and unknown outputs and refuses stale previews' {
+            $null = & (Join-Path $PSScriptRoot 'Test-YLTestMaintenance.ps1') -TemporaryRoot $sandbox
         }
         Test-Case 'Graphical host restores only its own default layout' {
             $null = & (Join-Path $PSScriptRoot 'Test-YLWindowLayout.ps1') -TemporaryRoot $sandbox

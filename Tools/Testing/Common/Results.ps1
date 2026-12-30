@@ -28,6 +28,9 @@ function Get-YLTestSourceRoots([object] $Definition, [switch] $Native) {
         $pathSupport = 'Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs'
         if ($pathSupport -cnotin $support) { $support += $pathSupport }
     }
+    # 显式声明与共享夹具可能指向同一目录。只合并完全相同的根，保留首次顺序和子路径的元数据检查。
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $assets = @(foreach ($path in $assets) { if ($seen.Add($path)) { $path } })
     return [pscustomobject]@{ tests = $tests; support = $support; assets = $assets }
 }
 
