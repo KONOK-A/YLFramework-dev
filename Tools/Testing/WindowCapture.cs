@@ -12,6 +12,7 @@ using UnityEngine.UIElements;
 
 namespace YLFramework.Testing.Editor
 {
+#if !YL_STANDALONE_PROBE
     // 仅随 -Window 投放到自有宿主。UTF 负责每项测试和 TearDown，跨用例残留会使本轮失败。
     public static partial class YLTestEntry
     {
@@ -67,6 +68,8 @@ namespace YLFramework.Testing.Editor
         private static (Scene, bool, int)[] SceneState() => Enumerable.Range(0, SceneManager.sceneCount)
             .Select(SceneManager.GetSceneAt).Select(scene => (scene, scene.isDirty, scene.rootCount)).ToArray();
     }
+
+#endif
 
     internal static class WindowCapture
     {

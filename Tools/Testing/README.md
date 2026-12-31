@@ -1,8 +1,16 @@
 # 测试工具说明
 
-[测试入口](Invoke-YLTests.ps1) · [模块清单](TestSuites.json) · [分级验证](#分级验证) · [结果复用](#结果复用) · [专项](#专项运行) · [结果](#结果解释) · [清理](#保留与清理)
+[开发工具](../README.md) · [测试入口](Invoke-YLTests.ps1) · [模块清单](TestSuites.json) · [分级验证](#分级验证) · [结果复用](#结果复用) · [专项](#专项运行) · [结果](#结果解释) · [清理](#保留与清理)
 
 ## 快速开始
+
+**Unity 编辑器实拍**　创建临时工程或写采集脚本前，先选宿主。沿用本轮的 `-WorkspaceRoot`，不要因切换窗口、主题、分辨率或修复轮次另建工程。`-Action List` 返回的 `hostGuide` 也列出了这些入口。
+
+| 任务 | 入口 |
+| --- | --- |
+| 已有 `YL.Window` 用例 | [合并窗口验收](#合并窗口验收)，用 `-Action Run -Suite Daily -Window -Capture` |
+| 需要独立驱动或改造前对照 | [独立实拍宿主](#独立实拍宿主)，用 `-Action Probe -Window -Capture` |
+| 探针中途结束或回收失败 | 先看 `retention.reason` 和 `retention.nextStep`，按[缓存回收说明](#空间盘点与缓存回收)预览。普通 `Clean` 只轮换结果 |
 
 在仓库根目录使用 Windows PowerShell Core `7.6+`。已知层级和模块时直接用 `Run`。将 `$unity` 设为实际的 `Unity.exe`。示例读取当前进程的 `YL_TEST_UNITY`。
 
@@ -59,6 +67,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -
 - `Daily/Help` 保留完整的引用路径过滤检查。`Special/DOTween` 排除 `YL.Help.ReferencePaths`，继续验证安装真实 SDK 后的程序集发现、帮助内容和 XML。
 
 ### 测试入口完整性
+
+新增用例时，先查[测试与夹具归属](../README.md#测试与夹具归属)和[容易混淆的入口](../README.md#容易混淆的入口)，确认需要同步的资产和负责运行的模块。
 
 ```powershell
 pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLTestInventory.ps1
@@ -179,6 +189,44 @@ $modes | ForEach-Object { $_.slowest } | Sort-Object durationMs -Descending | Se
 
 常规 Player 位于复用宿主的 `P/<8位编号>`。只有本轮新建、位置记录有效、运行报告和日志与结果副本逐字节一致的构建才会回收。失败、中止、已有构建和固定宿主不自动清理。此步骤保留宿主与增量编译缓存。结果目录中的 `player-retention.json` 记录回收状态，`removed` 列出实际移除的目录。清理异常会另行提示，测试结论不变。
 
+### 空间盘点与缓存回收
+
+[Invoke-YLTestMaintenance.ps1](Invoke-YLTestMaintenance.ps1) 按工作根统计 `Cache`、`Hosts` 和 `Results` 的文件逻辑字节数，分别列出占用最大的五项。平时复用增量编译，阶段结束需要腾出空间时执行。请选择空闲时段，检查期间工具会短暂持有候选目录的租约。工具不启动 Unity，不创建工作根，不定时执行。
+
+```powershell
+$tool = 'Tools/Testing/Invoke-YLTestMaintenance.ps1'
+$options = @{ WorkspaceRoot = 'G:/Unity/Tests' }
+$plan = & $tool @options | ConvertFrom-Json
+$plan.areas
+$plan.candidates | Format-Table kind, status, bytes, path, reason -AutoSize
+```
+
+默认只筛选 `Cache/Offline-*`。核实所有权、租约、构建清单、逐文件哈希及引用后，`Eligible` 表示可回收，`Protected` 的保留原因见 `reason`。如需同时回收**一个指定宿主**的 `Library/Bee`，在预览前将最近一次通过的 `Run` 的 `summary.json` 绝对路径赋给 `$options.BeeReport`。工具还核对宿主、发现请求、选集、进程退出和 XML。已有固定构建、较新的回执、未知文件、Unity 占用等情况会阻止回收。下次使用该宿主会重新生成相应的编译缓存。
+
+先检查候选和 `eligibleBytes`，确认无需在其它工作根、外部脚本或未归档的复现流程中使用原路径。需要实际回收时使用同一组参数与本次预览编号。
+
+```powershell
+& $tool @options -Apply -PlanId $plan.planId
+```
+
+执行时重新盘点并比对候选身份和内容。候选变化会拒绝旧编号。按 `Removed` 和 `removedBytes` 核实本次回收，区域统计为操作前的值。中途遇到文件占用或权限错误时先重新预览，已经删除的缓存不会回滚。
+
+仅检查所选工作根的索引、根目录记录、`Results` 和本仓库 `LocalDocs` 中的文本回执及显式路径引用。盘点跳过嵌套工作根和目录链接，记录在 `skippedWorkspaces` 和 `skippedLinks`。候选内有链接或嵌套标记时拒绝回收。工具保留宿主、选集、日志、回执、包缓存、`ScriptAssemblies`、Player 和历史归档。轮换常规结果仍用下方 `Clean`。
+
+**独立探针批末回收**
+
+如果中间轮次使用了 `-KeepWarm` 后决定不再复跑，或看到 `CleanupFailed`，在同一工作根单独预览。检查 `areas.Hosts.probes`、`eligibleCount`、`protectedCount` 和逐项原因。核实范围并取得清理授权后才执行第二条命令。
+
+```powershell
+$options = @{ WorkspaceRoot = 'G:/Unity/Tests'; ProbeCache = $true }
+$plan = & $tool @options | ConvertFrom-Json
+$plan.candidates | Format-Table status, bytes, path, reason -AutoSize
+# 确认后执行
+& $tool @options -Apply -PlanId $plan.planId
+```
+
+`-ProbeCache` 与 `-BeeReport` 互斥，不回收普通宿主、Offline 缓存、旧脚本自建工程或其它工作根。仅接纳有匹配成功记录的探针 Library。核对租约、进程、回执引用、固定标记以及目录清单（相对路径、大小和修改时间）。删除缓慢或异常时停止本批，保留未完成清单；重新预览只接受已核对文件的剩余子集。先核对 `removedCount`、`removedBytes` 和未处理项，不以用例通过代替回收成功。
+
 ### 常规结果轮换
 
 `Clean` 默认预览。核对候选后加 `-Apply`，仅处理当前工作根内所选模块与层级的 `Run` 和 `Discover` 结果。
@@ -226,16 +274,62 @@ pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Special
 pwsh -NoLogo -NoProfile -NonInteractive -File $runner -Action Run -Suite Daily -Module Gameplay -TestClass GameplayWindowTests -Window -Capture -Unity $unity -WorkspaceRoot $workspace
 ```
 
-- `-Window` 只支持 Windows 上的定向 `Daily` 图形 Framework 模块。只选在方法上明确标有 `[Category("YL.Window")]` 的 EditMode 用例。它们必须能用自有数据独立执行，无需导入样例、安装 SDK、切换输入、构建资源或操作用户状态。普通完整运行仍照常准备夹具。需要冷启动、跨 Play、重载或系统输入的场景按原专项执行。
+- 在 `-Action Run` 中，`-Window` 只支持 Windows 上的定向 `Daily` 图形 Framework 模块。只选在方法上明确标有 `[Category("YL.Window")]` 的 EditMode 用例。它们必须能用自有数据独立执行，无需导入样例、安装 SDK、切换输入、构建资源或操作用户状态。普通完整运行仍照常准备夹具。需要冷启动、跨 Play、重载或系统输入的场景按原专项执行。
 - 使用工具自有宿主，在独立桌面合并发现和执行。每项在 `finally` 或 `TearDown` 中收尾。工具核对窗口集合、选择、活动场景、已加载场景的脏标记与根对象数及 Play 状态。窗口之间有残留即失败。独立桌面无法隔离剪贴板和全局偏好，不能借此扩大操作权限。
 - `-Window`、`Special/CoreClipboard` 和 `Special/Behavior` 启动前需要关闭其他 Unity Editor，且当前版本的默认布局文件可读。每次非批处理 Editor 启动前，工具只在内存保存本版默认布局，退出后核对自有宿主与共享文件的内容和写入时间，确认归属后恢复并读回。并发、文件冲突或归属不清时拒绝覆盖。`windowLayout` 记录最后一次启动的核对结果。
 - 默认只核对行为。需要实拍时加 `-Capture`。缩放、滚动或分栏切换后先确认数据、选中项和内容就绪，再用 `yield return YLFramework.Testing.Editor.YLTestEntry.CaptureSettledWindow(window, "selected-row", row)` 等待目标连续两次实际绘制边界一致。`row` 应是当前可见且属于该窗口的控件。已经确认窗口显示、布局稳定并完成绘制的用例可直接调用 `YLFramework.Testing.Editor.YLTestEntry.CaptureWindow(window, "selected-row")`。名称使用英文字母、数字、下划线或短横线，同一用例内唯一。只读当前用例新开的目标视图，独立弹窗需单独取图。未产出实拍、空帧、文件缺失、图片解码失败、尺寸或进程不符均失败。查看 `windowEvidence` 中的逐项记录、PNG 和布局 JSON，人工确认实际呈现。交互以断言和事件证据为准。
+
+### 独立实拍宿主
+
+已有窗口用例优先用 `-Action Run -Suite Daily -Window -Capture`。只有需要自定义启动、特定版本源码或特殊夹具时才使用 `-Action Probe`。两者都通过受控进程在独立桌面运行。探针不能代替正式套件，`Check` 不把它计入通过用例。
+
+将实拍所需文件放进独立输入目录，示例使用 `G:/Unity/Tests/Inputs/Guard`。准备 `Packages/manifest.json`、`Assets/Editor` 下的入口脚本和必要的夹具。可将本地包放入 `PackageSources/<包 ID>`，清单用 `file:../PackageSources/<包 ID>`。只同步该清单、`Assets` 和可选的 `PackageSources`。不要使用已打开的工程或把待写入的成果放在输入目录里。
+
+```powershell
+$runner = 'Tools/Testing/Invoke-YLTests.ps1'
+$probe = @{
+    Action = 'Probe'
+    WorkspaceRoot = 'G:/Unity/Tests'
+    Unity = $unity
+    ProbeRoot = 'G:/Unity/Tests/Inputs/Guard'
+    ProbeMethod = 'GuardProbe.Run'
+    Window = $true
+    Capture = $true
+}
+# 同批中间轮次保留导入缓存。可在夹具中一次验证多个窗口状态。
+& $runner @probe -KeepWarm
+# 更新夹具或同步待验源码后，最后一轮只固定需要交付的报告。
+& $runner @probe -KeepReport
+```
+
+- 入口为无参数静态方法。从命令行参数 `-ylProbeOutput` 取得本次独立结果目录，所有回执、截图和日志留在这里。先核对目标和断言，写完证据后再退出。图形入口自行在更新回调中结束并调用 `EditorApplication.Exit`。省略 `-Window` 时使用 batchmode、无图形和 `-quit`，仅供同步探针。
+- `-Capture` 需要 `-Window`，工具把共用的 [WindowCapture](WindowCapture.cs) 投放到 `Assets/Editor/YLWindowCapture.cs`，该名称留给工具。默认 Editor 程序集中的驱动可调用 `YLFramework.Testing.Editor.WindowCapture.Save(window, output, "guard")`。目标窗口须已选中并绘制。工具核实本次目录中 PNG 和同名布局 JSON 的进程、版本、尺寸与解码，至少要有一对。
+- 将终态写为 `probe.json`，字段为 `status`（通过时为 `Passed`）、`pid`（当前 Editor 进程号）、`unityVersion`（`Application.unityVersion`）、`isBatchMode`（`Application.isBatchMode`）。进程成功退出、桌面隔离、布局恢复、输入未漂移以及驱动断言均须通过。不要把单独的截图或退出码作为验收结论。
+
+**方法片段**　放在驱动的成功路径，需引入 `System`、`System.Linq`、`System.IO`、`UnityEditor`、`UnityEngine` 和 `YLFramework.Testing.Editor`。图形模式下在 `EditorApplication.update` 回调里确认自己的 `window` 已绘制并通过断言，再执行以下操作。异常时关闭本次窗口，记录错误并以非零码退出。
+
+```csharp
+var args = Environment.GetCommandLineArgs();
+string output = args.SkipWhile(arg => arg != "-ylProbeOutput").Skip(1).First();
+WindowCapture.Save(window, output, "guard");
+window.Close();
+int pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+File.WriteAllText(Path.Combine(output, "probe.json"),
+    $"{{\"status\":\"Passed\",\"pid\":{pid},\"unityVersion\":\"{Application.unityVersion}\",\"isBatchMode\":false}}");
+EditorApplication.Exit(0);
+```
+
+**复用与收尾**
+
+同一工作根按 Editor 版本、改造前后和依赖清单分开。对照组加 `-Baseline`，当前组不加。更换方法、窗口、主题、尺寸、源码和阶段名称不创建新宿主。只有显式 `-KeepArtifacts` 才另建固定工程。普通结果按宿主轮换，跨轮对照需要 `-KeepReport`。运行失败后先看 `summary.json`、`unity.log`，确认可以替换失败现场再加 `-RetryProbe` 复验。复验成功后才允许回收。
+
+每轮查看 `host.created`、`host.libraryReused` 和 `host.beforeBytes`。结束时从 `summary.json` 的 `retentionFile` 打开回收记录，核对 `host.generatedBytes`（回收前的 Library 总量）、`removedBytes`、`retainedBytes` 和 `reason`。字节数为文件逻辑大小。默认通过后只清本宿主的 Library，保留工程输入和结果。用例通过但回收失败时，命令以非零码退出，测试结论与回收结果分开记录。缓存不能作为外部证据目录。复用和自动回收会检查历史索引、工作根文本、本组结果和宿主创建后写入的本机资料；其它工作根或手工调试仍要依赖原路径时，事先使用 `-KeepArtifacts`。常规 Run 和 Discover 的 `host.retention = Reusable` 表示保留增量缓存，供回执复核和离线测试使用。
 
 ### UI 窗口与原生输入
 
 Windows 自动化通过 [Invoke-YLTestProcess](Common/Process.ps1) 启动。`Unity.exe`、带 `-batchmode` 的程序和同目录有 `UnityPlayer.dll` 的 Player 默认使用独立的 Windows 桌面。保持原来的图形、批处理及原生输入模式，不切换用户桌面。启动失败或无法在隔离桌面完成的操作按实际结果报告，不会回退到前台。隔离范围是窗口和焦点，系统剪贴板等资源仍可能共享。
 
-临时实拍也用同一入口。在自有宿主构造 `ProcessStartInfo`，指定工作目录，关闭 `UseShellExecute`，用 `ArgumentList` 传参。额外的图形探针显式传 `-IsolateDesktop`。使用新的日志路径。`isolatedDesktop` 表示请求隔离，需结合实际 PID、进程终态和交互结果判定。只捕获目标窗口，纯色、遮挡或未完成帧不得算通过。需要登录或操作用户桌面时报告阻塞。
+[独立实拍宿主](#独立实拍宿主)和常规窗口测试复用以下进程入口。维护底层启动代码时，在自有宿主构造 `ProcessStartInfo`，指定工作目录，关闭 `UseShellExecute`，用 `ArgumentList` 传参。额外的图形探针显式传 `-IsolateDesktop`。使用新的日志路径。`isolatedDesktop` 表示请求隔离，需结合实际 PID、进程终态和交互结果判定。只捕获目标窗口，纯色、遮挡或未完成帧不得算通过。需要登录或操作用户桌面时报告阻塞。
 
 ```powershell
 . ./Tools/Testing/Common/Process.ps1
@@ -316,13 +410,15 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/ResourceUpdates/Invo
 
 测试工具合同见 [Test-YLTesting.ps1](Tests/Test-YLTesting.ps1)，排版约定见[代码规范](../../PackageSources/com.kano.ylframework/Documentation~/CodingStyle.md)。[格式工具](../Packaging/README.md#格式工具)和[分析器重建](../Packaging/README.md#重建与验证)仅适用于开发仓库。
 
-只检查定向范围、回执和窗口清理可用 `-Group Results`。完整自检已包括入口清单、[只读核对](Tests/Test-YLCheck.ps1) 和 [布局恢复](Tests/Test-YLWindowLayout.ps1)。
+只检查定向范围、回执、缓存回收和窗口清理可用 `-Group Results`。完整自检已包括入口清单、[只读核对](Tests/Test-YLCheck.ps1)、[缓存回收](Tests/Test-YLTestMaintenance.ps1) 和[布局恢复](Tests/Test-YLWindowLayout.ps1)。
 
 ```powershell
 pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Tests/Test-YLTesting.ps1 -TemporaryRoot $workspace -Group All
 ```
 
 ### 离线文档检查
+
+仓库首页应链接[开发工具导航](../README.md)。主包手册首页按 `package.json` 的 `samples` 逐项链接样例目录下的实际文件。目录链接和图片不计为样例入口。
 
 编写手册和源码 XML 时遵循[文档编写规范](../Documentation/README.md)。[手册模板](../Documentation/ManualTemplate.md)中的完整示例参与下述检查。[API 模板](../Documentation/ApiTemplate.md)演示的 XML 注释需结合实际声明核对。
 

@@ -28,6 +28,9 @@ function Get-YLTestSourceRoots([object] $Definition, [switch] $Native) {
         $pathSupport = 'Assets/Tests/YLFramework/Fixtures/Shared/PackageTestPaths.cs'
         if ($pathSupport -cnotin $support) { $support += $pathSupport }
     }
+    # 显式声明与共享夹具可能指向同一目录。只合并完全相同的根，保留首次顺序和子路径的元数据检查。
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $assets = @(foreach ($path in $assets) { if ($seen.Add($path)) { $path } })
     return [pscustomobject]@{ tests = $tests; support = $support; assets = $assets }
 }
 
@@ -959,7 +962,8 @@ function Get-YLTestRotation {
             if ($summary['schemaVersion'] -isnot [long] -or $summary['schemaVersion'] -ne 1 -or $summary['ownerId'] -cne $owner.id -or
                 -not [DateTimeOffset]::TryParseExact($summary['endUtc'], 'o', [Globalization.CultureInfo]::InvariantCulture,
                     [Globalization.DateTimeStyles]::None, [ref]$end)) { throw 'Summary identity or terminal timestamp is invalid.' }
-            $ordinary = $summary['status'] -ceq 'Passed' -and $summary['action'] -ceq 'Run'
+            $ordinary = $summary['status'] -ceq 'Passed' -and ($summary['action'] -ceq 'Run' -or
+                ($Key.StartsWith('Probe-', [StringComparison]::Ordinal) -and $summary['action'] -ceq 'Probe'))
             $completed = $summary['status'] -ceq 'Completed' -and $summary['action'] -cin @('Discover', 'Compile', 'Check')
             if (-not $ordinary -and -not $completed -and $summary['status'] -cnotin @('Failed', 'PrerequisiteNotMet', 'Accepted')) {
                 throw 'Unknown/inconsistent summary outcome is not automatically rotated.'
