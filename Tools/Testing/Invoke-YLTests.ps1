@@ -1,8 +1,18 @@
 #requires -Version 7.6
 #requires -PSEdition Core
+
+<#
+.SYNOPSIS
+运行 YL 测试。实拍前用 -Action List 查看 hostGuide，复用工作根和隔离宿主。
+.DESCRIPTION
+已有窗口用例选 -Action Run -Suite Daily -Window -Capture，独立驱动选 -Action Probe。
+同批探针仅中间轮用 -KeepWarm，收尾核对 retention。Clean 只轮换结果。
+.LINK
+Tools/Testing/README.md#独立实拍宿主
+#>
 [CmdletBinding()]
 param(
-    [ValidateSet('List', 'Discover', 'Run', 'Clean', 'Check')][string] $Action = 'List',
+    [ValidateSet('List', 'Discover', 'Run', 'Clean', 'Check', 'Probe')][string] $Action = 'List',
     [ValidateSet('Quick', 'Daily', 'Special')][string] $Suite = 'Quick',
     [string] $Module = 'Reddot',
     [string] $Unity,
@@ -21,7 +31,12 @@ param(
     [ValidateNotNullOrEmpty()][string[]] $TestClass = @(),
     [ValidateNotNullOrEmpty()][string[]] $TestName = @(),
     [switch] $Window,
-    [switch] $Capture
+    [switch] $Capture,
+    [string] $ProbeRoot,
+    [string] $ProbeMethod,
+    [switch] $Baseline,
+    [switch] $KeepWarm,
+    [switch] $RetryProbe
 )
 
 Set-StrictMode -Version 3.0
@@ -59,7 +74,7 @@ function Invoke-TestingProcess([string] $Exe, [string[]] $Arguments, [switch] $C
     foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
     # 合并发现与首模式时，首次导入和用例写入的资产都可能留下正在正常退出的导入进程。
     $importsAssets = $null -ne $OnPoll -or $Module -cin @('Core', 'CoreUIPlayer') -or ($Suite -ceq 'Special' -and $Module -ceq 'ResourceUpdates')
-    $grace = if ($importsAssets -and '-batchmode' -cin $Arguments) { 45000 } else { 2000 }
+    $grace = if (($Action -ceq 'Probe' -or $importsAssets) -and '-batchmode' -cin $Arguments) { 45000 } else { 2000 }
     $fact = Invoke-YLTestProcess -StartInfo $start -Log (Join-Path $run.path "process-$script:processStep.log") `
         -TimeoutMilliseconds ($TimeoutSeconds * 1000) -DescendantGraceMilliseconds $grace -CleanupOwnedUnityHub:$CleanupOwnedUnityHub -OnPoll $OnPoll
     $summary.processes += $fact
@@ -83,6 +98,9 @@ function Get-OfflineSelection([string] $Executable, [object] $InputIdentity) {
 }
 
 try {
+    if ($Action -cne 'Probe' -and ($ProbeRoot -or $ProbeMethod -or $Baseline -or $KeepWarm -or $RetryProbe)) {
+        throw 'Probe options require -Action Probe.'
+    }
     $focused = [bool]($TestClass.Count -or $TestName.Count)
     if ($TestClass.Count -and $TestName.Count) { throw 'Use one filter: TestClass or TestName.' }
     if ($focused -and ($Action -cnotin 'Run','Discover' -or $Suite -ceq 'Special')) {
@@ -95,14 +113,14 @@ try {
         throw 'Selection requires an absolute path. To pass several filters, invoke the script with a PowerShell array.'
     }
     if ($Capture -and -not $Window) { throw 'Capture requires Window.' }
-    if ($Window -and (-not $IsWindows -or $Action -cne 'Run' -or $Suite -cne 'Daily' -or -not $focused -or $InputSystemOnly)) {
+    if ($Window -and $Action -cne 'Probe' -and (-not $IsWindows -or $Action -cne 'Run' -or $Suite -cne 'Daily' -or -not $focused -or $InputSystemOnly)) {
         throw 'Window requires a focused Daily Run on Windows, without a separate input profile.'
     }
     if ($PSBoundParameters.ContainsKey('Report') -and $Action -cne 'Check') { throw 'Report is only for Check.' }
     if ($Action -ceq 'Check' -and ($KeepArtifacts -or $Apply -or $Selection)) { throw 'Check is read-only and uses a Run summary.' }
     $summary['scope'] = if ($focused) { 'Focused' } else { 'Full' }
     if ($focused) { $summary['filter'] = @{ testClass = $TestClass; testName = $TestName } }
-    if ($KeepReport -and ($KeepArtifacts -or $Action -cnotin @('Discover','Run'))) {
+    if ($KeepReport -and ($KeepArtifacts -or $Action -cnotin @('Discover','Run','Probe'))) {
         throw 'Use KeepReport for Run or Discover without KeepArtifacts.'
     }
     if ($UpmReport -and $Action -cnotin @('Discover','Run')) { throw 'UpmReport requires offline discovery or execution.' }
@@ -115,8 +133,42 @@ try {
     $configuration = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'TestSuites.json')) | ConvertFrom-Json -DateKind String
     if ($configuration.schemaVersion -ne 1) { throw 'Unsupported suite definition schema.' }
     if ($Action -ceq 'List') {
-        $summary = [ordered]@{ action = 'List'; status = 'Completed'; suites = @($configuration.suites); modules = @($configuration.modules | Select-Object name, category, description, suites) }
+        # 放在模块列表之前，终端只展示前几行时也能看到宿主选法。
+        $summary = [ordered]@{
+            action = 'List'; status = 'Completed'
+            hostGuide = [ordered]@{
+                reuse = '复用同一 -WorkspaceRoot。不要按窗口、截图、主题或修复轮次另建工程。'
+                window = '已有 YL.Window 用例用 -Action Run -Suite Daily -Window -Capture，指定 -Module 和 -TestClass 或 -TestName。'
+                probe = '独立实拍用 -Action Probe -Window -Capture，指定 -ProbeRoot 和 -ProbeMethod。改造前对照加 -Baseline。'
+                finish = '探针仅中间轮用 -KeepWarm，末轮去掉。仅留证据用 -KeepReport。检查 host.created 和 retention，未回收先看原因。'
+                preview = '中途结束或回收失败时，在原工作根用 Tools/Testing/Invoke-YLTestMaintenance.ps1 -ProbeCache 预览。'
+                guide = 'Tools/Testing/README.md#独立实拍宿主'
+            }
+            suites = @($configuration.suites)
+            modules = @($configuration.modules | Select-Object name, category, description, suites)
+        }
         $exitCode = 0
+    } elseif ($Action -ceq 'Probe') {
+        if (!$IsWindows -or !$ProbeRoot -or !$ProbeMethod -or $Apply -or $Selection -or $InputSystemOnly -or
+            $PSBoundParameters.ContainsKey('Suite') -or $PSBoundParameters.ContainsKey('Module') -or ($KeepArtifacts -and $KeepWarm)) {
+            throw 'Probe requires Windows, ProbeRoot and ProbeMethod. Do not mix suite options or KeepWarm with KeepArtifacts.'
+        }
+        . (Join-Path $PSScriptRoot 'UnityHost.ps1')
+        . (Join-Path $PSScriptRoot 'Common/Check.ps1')
+        . (Join-Path $PSScriptRoot 'Common/ProbeCache.ps1')
+        . (Join-Path $PSScriptRoot 'Common/Probe.ps1')
+        $Unity = Get-YLTestPath $Unity -ReadOnly
+        if ([IO.Path]::GetFileName($Unity) -ine 'Unity.exe') { throw 'Probe requires Unity.exe.' }
+        $editor = Get-YLTestEditorProfile $configuration.editors ([Diagnostics.FileVersionInfo]::GetVersionInfo($Unity))
+        $summary = [ordered]@{
+            schemaVersion = 1; action = 'Probe'; status = 'PrerequisiteNotMet'; reason = $null
+            retentionFile = $null; processes = @()
+        }
+        $definition = [pscustomobject]@{ name = 'Probe' }
+        Invoke-YLWindowProbe -Repository $repository -WorkspaceRoot $WorkspaceRoot -EditorProfile $editor -Unity $Unity `
+            -ProbeRoot $ProbeRoot -ProbeMethod $ProbeMethod -Summary $summary -Baseline:$Baseline -Window:$Window -Capture:$Capture `
+            -KeepWarm:$KeepWarm -KeepReport:$KeepReport -KeepArtifacts:$KeepArtifacts -RetryProbe:$RetryProbe
+        $exitCode = if ($summary.retention.reason -eq 'CleanupFailed') { 1 } else { 0 }
     } else {
         $definitions = @($configuration.modules | Where-Object { $_.name -ceq $Module })
         if ($definitions.Count -ne 1 -or $Suite -cnotin $definitions[0].suites) { throw "No defined $Suite selection for module $Module." }
@@ -143,7 +195,12 @@ try {
                     }
                 }
             }
-            $summary = [ordered]@{ action = 'Clean'; suite = $Suite; module = $Module; workspace = $root; status = 'Completed'; apply = [bool]$Apply; candidates = $rows.ToArray() }
+            $summary = [ordered]@{
+                action = 'Clean'; suite = $Suite; module = $Module; workspace = $root; status = 'Completed'
+                scope = 'Results'
+                hint = 'Clean 只轮换结果。探针 Library 用 Tools/Testing/Invoke-YLTestMaintenance.ps1 -ProbeCache 在同一工作根预览。'
+                apply = [bool]$Apply; candidates = $rows.ToArray()
+            }
             $exitCode = 0
         } else {
             $Unity = Get-YLTestPath -Path $Unity -ReadOnly

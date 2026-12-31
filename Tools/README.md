@@ -6,7 +6,7 @@
 
 ## 按任务找入口
 
-在仓库根目录用 Windows PowerShell Core 7.6+ 执行。先列出可用的模块和测试层级，这条命令只读清单，不启动 Unity。
+在仓库根目录用 Windows PowerShell Core 7.6+ 执行。用下方命令查看宿主选择提示 `hostGuide`、测试层级和模块。命令只读清单，不启动 Unity。
 
 ```powershell
 pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Invoke-YLTests.ps1 -Action List
@@ -15,6 +15,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -File Tools/Testing/Invoke-YLTests.ps1 -
 | 要做的事 | 入口与核对重点 |
 | --- | --- |
 | 验证本次改动 | 按[分级验证](Testing/README.md#分级验证)选择入口，按[快速开始](Testing/README.md#快速开始)运行。先看 [`summary.json` 的终态](Testing/README.md#结果解释)，再对照选集与 XML。 |
+| Unity 窗口验收与实拍 | 先看[宿主选择](Testing/README.md#快速开始)，复用同一工作根。批末核对[探针缓存回收](Testing/README.md#空间盘点与缓存回收)。 |
 | 新增或调整测试 | 先查[测试与夹具归属](#测试与夹具归属)，更新 [TestSuites.json](Testing/TestSuites.json)，执行[测试入口完整性检查](Testing/README.md#测试入口完整性)。 |
 | 排查测试工具 | [工具自检](Testing/README.md#工具自检)覆盖运行器和回执规则。[CI 工作流](../.github/workflows/dotnet.yml)列出仓库离线检查。 |
 | 检查 C# 改动 | [格式工具](Packaging/README.md#格式工具)的 `Check` 模式检查编码与排版。按[代码规范](../PackageSources/com.kano.ylframework/Documentation~/CodingStyle.md)复核命名、调用顺序与契约。 |

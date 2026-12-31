@@ -72,7 +72,7 @@ try {
     $repo = Join-Path $sandbox 'Repo'
     $tools = Join-Path $repo 'Tools/Testing'
     $null = [IO.Directory]::CreateDirectory("$tools\Common")
-    foreach ($file in 'Invoke-YLTestMaintenance.ps1','UnityHost.ps1','Common/Results.ps1','Common/Check.ps1',
+    foreach ($file in 'Common/CacheReferences.ps1','Invoke-YLTestMaintenance.ps1','UnityHost.ps1','Common/Results.ps1','Common/Check.ps1',
         'Common/Workspace.ps1','Common/Process.ps1','Common/Packages.ps1') {
         Copy-Item -LiteralPath (Join-Path "$PSScriptRoot/.." $file) -Destination (Join-Path $tools $file)
     }

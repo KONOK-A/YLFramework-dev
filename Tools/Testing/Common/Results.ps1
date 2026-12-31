@@ -962,7 +962,8 @@ function Get-YLTestRotation {
             if ($summary['schemaVersion'] -isnot [long] -or $summary['schemaVersion'] -ne 1 -or $summary['ownerId'] -cne $owner.id -or
                 -not [DateTimeOffset]::TryParseExact($summary['endUtc'], 'o', [Globalization.CultureInfo]::InvariantCulture,
                     [Globalization.DateTimeStyles]::None, [ref]$end)) { throw 'Summary identity or terminal timestamp is invalid.' }
-            $ordinary = $summary['status'] -ceq 'Passed' -and $summary['action'] -ceq 'Run'
+            $ordinary = $summary['status'] -ceq 'Passed' -and ($summary['action'] -ceq 'Run' -or
+                ($Key.StartsWith('Probe-', [StringComparison]::Ordinal) -and $summary['action'] -ceq 'Probe'))
             $completed = $summary['status'] -ceq 'Completed' -and $summary['action'] -cin @('Discover', 'Compile', 'Check')
             if (-not $ordinary -and -not $completed -and $summary['status'] -cnotin @('Failed', 'PrerequisiteNotMet', 'Accepted')) {
                 throw 'Unknown/inconsistent summary outcome is not automatically rotated.'

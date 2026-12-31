@@ -513,6 +513,36 @@ function Assert-YLWindowSelection([object[]] $Tests, [object[]] $Discovered) {
     }
 }
 
+# 常规窗口用例与独立实拍共用图片和布局校验。
+function Read-YLWindowCapturePair($Execution, [string] $Name, [string] $Test) {
+    $image = Get-YLTestPath (Join-Path $Execution.output "$name.png")
+    $layout = Get-YLTestPath (Join-Path $Execution.output "$name.json")
+    if (-not [IO.File]::Exists($layout) -or -not [IO.File]::Exists($image) -or -not ([IO.FileInfo]$image).Length) {
+        throw 'Missing window capture pair.'
+    }
+    $data = [IO.File]::ReadAllText($layout) | ConvertFrom-Json -DateKind String
+    if ($data.pid -ne $Execution.process.pid -or $data.unityVersion -cne $Execution.response.unityVersion -or
+        $data.width -lt 2 -or $data.height -lt 2 -or [string]::IsNullOrEmpty($data.windowType)) {
+        throw 'Mismatched window capture identity.'
+    }
+    # 解码器有时能容忍截断，另核对 PNG 结尾的 IEND 块。
+    $bytes = [IO.File]::ReadAllBytes($image)
+    if ($bytes.Length -lt 12 -or [Convert]::ToHexString($bytes, $bytes.Length - 12, 12) -cne '0000000049454E44AE426082') {
+        throw 'Invalid window PNG ending.'
+    }
+    $stream = [IO.MemoryStream]::new($bytes, $false)
+    $decoded = $null
+    try {
+        $decoded = [Drawing.Image]::FromStream($stream, $false, $true)
+        if ($decoded.RawFormat.Guid -ne [Drawing.Imaging.ImageFormat]::Png.Guid -or
+            $decoded.Width -ne $data.width -or $decoded.Height -ne $data.height) { throw 'Invalid window PNG size or format.' }
+    } finally {
+        if ($decoded) { $decoded.Dispose() }
+        $stream.Dispose()
+    }
+    return @{ test = $Test; image = $image; layout = $layout }
+}
+
 # UTF 的 XML 负责断言和总数。这里把每项清理记录、可选实拍与本进程关联。
 function Read-YLWindowEvidence([object] $Execution, [object] $Selection, [switch] $Capture) {
     if ($Execution.process.isolatedDesktop -ne $true) { throw 'Window tests require an isolated Editor process.' }
@@ -528,32 +558,7 @@ function Read-YLWindowEvidence([object] $Execution, [object] $Selection, [switch
             if (-not $Capture -or $name -cnotmatch '^window-[0-9]{3,}-[A-Za-z0-9_-]+$' -or -not $remaining.Contains($event.fullName)) {
                 throw 'Unexpected window capture.'
             }
-            $image = Get-YLTestPath (Join-Path $Execution.output "$name.png")
-            $layout = Get-YLTestPath (Join-Path $Execution.output "$name.json")
-            if (-not [IO.File]::Exists($layout) -or -not [IO.File]::Exists($image) -or -not ([IO.FileInfo]$image).Length) {
-                throw 'Missing window capture pair.'
-            }
-            $data = [IO.File]::ReadAllText($layout) | ConvertFrom-Json -DateKind String
-            if ($data.pid -ne $Execution.process.pid -or $data.unityVersion -cne $Execution.response.unityVersion -or
-                $data.width -lt 2 -or $data.height -lt 2 -or [string]::IsNullOrEmpty($data.windowType)) {
-                throw 'Mismatched window capture identity.'
-            }
-            # 解码器有时能容忍截断，另核对 PNG 结尾的 IEND 块。
-            $bytes = [IO.File]::ReadAllBytes($image)
-            if ($bytes.Length -lt 12 -or [Convert]::ToHexString($bytes, $bytes.Length - 12, 12) -cne '0000000049454E44AE426082') {
-                throw 'Invalid window PNG ending.'
-            }
-            $stream = [IO.MemoryStream]::new($bytes, $false)
-            $decoded = $null
-            try {
-                $decoded = [Drawing.Image]::FromStream($stream, $false, $true)
-                if ($decoded.RawFormat.Guid -ne [Drawing.Imaging.ImageFormat]::Png.Guid -or
-                    $decoded.Width -ne $data.width -or $decoded.Height -ne $data.height) { throw 'Invalid window PNG size or format.' }
-            } finally {
-                if ($decoded) { $decoded.Dispose() }
-                $stream.Dispose()
-            }
-            $captures.Add(@{ test = $event.fullName; image = $image; layout = $layout })
+            $captures.Add((Read-YLWindowCapturePair $Execution $name $event.fullName))
         }
     }
     if ($remaining.Count) { throw 'Incomplete window test cleanup.' }
@@ -620,13 +625,15 @@ function Invoke-YLUnitySuite {
         $keyHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($hostKey)))
         $hostKey = 'R' + $keyHash.Substring(0, 6)
     }
+    $newHost = ![IO.Path]::Exists((Join-Path $workspace.root "Hosts/$hostKey"))
     $hostRecord = New-YLTestDirectory -Workspace $workspace -Kind Host -Key $hostKey
     $hostLease = Lock-YLTestDirectory -Workspace $workspace -Path $hostRecord.path
     $run = $null
     $runLease = $null
     $reportPin = $previousPlayers = $null
     $Summary['profile'] = $profile
-    $Summary['host'] = [ordered]@{ path = $hostRecord.path; id = $hostRecord.id }
+    $Summary['host'] = [ordered]@{ path = $hostRecord.path; id = $hostRecord.id; created = $newHost
+        libraryReused = [IO.Directory]::Exists((Join-Path $hostRecord.path 'Library')); retention = 'Reusable' }
     $Summary['unity'] = [ordered]@{ executable = $Unity; requestedVersion = $EditorProfile.version; actualVersion = $null; execution = 'Unity Editor EditMode/PlayMode' }
     try {
         if ($shortHost) {

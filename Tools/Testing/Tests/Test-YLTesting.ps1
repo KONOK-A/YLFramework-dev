@@ -1596,10 +1596,17 @@ class DataRows {
             $older = New-RotationFixture $outer 'Passed' 0 $key
             $newer = New-RotationFixture $outer 'Passed' 1 $key
             $missing = Join-Path $base 'NotCreated'
+            $entry = Join-Path $testing 'Invoke-YLTests.ps1'
+            $list = & $pwsh -NoLogo -NoProfile -NonInteractive -File $entry -Action List -WorkspaceRoot $missing | ConvertFrom-Json
+            Assert-That ($LASTEXITCODE -eq 0 -and $list.modules.Count -gt 0 -and $list.suites.Count -gt 0 -and
+                $list.hostGuide.window.Contains('-Window -Capture') -and $list.hostGuide.probe.Contains('-Action Probe') -and
+                $list.hostGuide.finish.Contains('-KeepWarm') -and $list.hostGuide.finish.Contains('-KeepReport') -and
+                ![IO.Path]::Exists($missing)) 'List must expose host selection and retention without creating a workspace.'
             $null = & $pwsh @arguments -WorkspaceRoot $missing -Apply
             Assert-That ($LASTEXITCODE -eq 0 -and -not [IO.Path]::Exists($missing)) 'Clean must not create a missing workspace.'
-            $null = & $pwsh @arguments -WorkspaceRoot $outer.root
+            $preview = & $pwsh @arguments -WorkspaceRoot $outer.root | ConvertFrom-Json
             Assert-That ($LASTEXITCODE -eq 0 -and [IO.Directory]::Exists($older.path)) 'Clean preview must leave eligible evidence untouched.'
+            Assert-That ($preview.scope -ceq 'Results' -and $preview.hint.Contains('-ProbeCache')) 'Clean must distinguish result rotation from probe retirement.'
             $null = & $pwsh @arguments -WorkspaceRoot $outer.root -Apply
             Assert-That ($LASTEXITCODE -eq 0 -and -not [IO.Directory]::Exists($older.path) -and [IO.Directory]::Exists($newer.path)) 'Clean did not rotate a valid independent workspace.'
             foreach ($area in @('Hosts', 'Cache')) {
@@ -3059,6 +3066,9 @@ if ($mode -eq 'failed') { exit 17 }
                 @{ options = @('-Action','Run','-Suite','Special','-Module','Gameplay','-TestClass','Shape'); error = 'Special' },
                 @{ options = @('-Action','Run','-Suite','Daily','-Module','Gameplay','-Window'); error = 'focused Daily' },
                 @{ options = @('-Action','Run','-Suite','Daily','-Module','Gameplay','-Capture'); error = 'requires Window' },
+                @{ options = @('-Action','Probe'); error = 'ProbeRoot' },
+                @{ options = @('-Action','Probe','-ProbeRoot',$never,'-ProbeMethod','Test.Run','-KeepWarm','-KeepArtifacts'); error = 'KeepWarm' },
+                @{ options = @('-Action','Run','-KeepWarm'); error = 'require -Action Probe' },
                 @{ options = @('-Action','Check','-TestName','Example'); error = 'Focused tests' }
             )) {
                 $options = $attempt.options
@@ -3071,6 +3081,9 @@ if ($mode -eq 'failed') { exit 17 }
         }
         Test-Case 'Maintenance preserves referenced, fixed, busy and unknown outputs and refuses stale previews' {
             $null = & (Join-Path $PSScriptRoot 'Test-YLTestMaintenance.ps1') -TemporaryRoot $sandbox
+        }
+        Test-Case 'Window probes reuse compatible hosts and retire only verified disposable caches' {
+            $null = & (Join-Path $PSScriptRoot 'Test-YLWindowProbe.ps1') -TemporaryRoot $sandbox
         }
         Test-Case 'Graphical host restores only its own default layout' {
             $null = & (Join-Path $PSScriptRoot 'Test-YLWindowLayout.ps1') -TemporaryRoot $sandbox

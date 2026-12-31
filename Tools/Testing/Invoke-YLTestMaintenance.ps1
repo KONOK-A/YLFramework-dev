@@ -1,11 +1,22 @@
 #requires -Version 7.6
 #requires -PSEdition Core
+
+<#
+.SYNOPSIS
+预览 YL 测试空间占用。独立实拍宿主收尾用 -ProbeCache。
+.DESCRIPTION
+按原 -WorkspaceRoot 盘点。默认筛选离线缓存，-ProbeCache 单独检查探针 Library。
+先核对受保护项和引用，只有获授权后才能用 -Apply 和对应的 -PlanId。
+.LINK
+Tools/Testing/README.md#空间盘点与缓存回收
+#>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $WorkspaceRoot,
     [string] $BeeReport,
     [switch] $Apply,
-    [ValidatePattern('^[0-9a-fA-F]{64}$')][string] $PlanId
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string] $PlanId,
+    [switch] $ProbeCache
 )
 
 Set-StrictMode -Version 3.0
@@ -14,6 +25,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Common/Results.ps1')
 . (Join-Path $PSScriptRoot 'Common/Check.ps1')
 . (Join-Path $PSScriptRoot 'UnityHost.ps1')
+
+. (Join-Path $PSScriptRoot 'Common/CacheReferences.ps1')
 
 function Get-YLMaintenanceHash([string[]] $Values) {
     $bytes = [Text.Encoding]::UTF8.GetBytes(($Values -join [char]10))
@@ -35,6 +48,7 @@ function Measure-YLTestArea($Workspace, [string] $Name, $References) {
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
                 # 第三方构建目录可能包含头文件别名。只计数，不进入链接。常规运行回执不能被链接替换。
                 if ($Name -eq 'Results' -and ($item.FullName.Substring($path.Length + 1) -match '^(Run|Discover)-' -or
+                    ($ProbeCache -and $item.FullName.Substring($path.Length + 1) -like 'Probe-*') -or
                     $References.extensions.Contains($item.Extension))) { throw "Linked evidence: $($item.FullName)" }
                 $links++
                 continue
@@ -57,59 +71,19 @@ function Measure-YLTestArea($Workspace, [string] $Name, $References) {
     if ($Name -eq 'Cache') { $References.sizes = $sizes }
     $total = 0L
     foreach ($size in $sizes.Values) { $total += $size }
-    return [ordered]@{ bytes = $total; largest = $largest; skippedWorkspaces = $nested; skippedLinks = $links }
-}
-
-function Read-YLCacheReferences([IO.FileInfo] $File, $References) {
-    if ($File.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked record: $($File.FullName)" }
-    if ($File.Length -gt 64MB) { throw "Oversized record requires manual inspection: $($File.FullName)" }
-    $text = [IO.File]::ReadAllText($File.FullName)
-    if ($text.Contains('Offline-', [StringComparison]::OrdinalIgnoreCase)) {
-        foreach ($match in [regex]::Matches($text, '(?i)Offline-[a-f0-9]{32}')) {
-            $null = $References.offline.Add($match.Value)
+    $area = [ordered]@{ bytes = $total; largest = $largest; skippedWorkspaces = $nested; skippedLinks = $links }
+    if ($Name -eq 'Hosts') {
+        # 分组只用于盘点。目录名不证明所有权，回收还需要租约和通过的实拍回执。
+        $area.probes = @{ count = 0; bytes = 0L }
+        $area.otherHosts = @{ count = 0; bytes = 0L }
+        foreach ($key in $sizes.Keys) {
+            if (![IO.Directory]::Exists([IO.Path]::Combine($path, $key))) { continue }
+            $group = if ($key -like 'Probe-*') { $area.probes } else { $area.otherHosts }
+            $group.count++
+            $group.bytes += $sizes[$key]
         }
     }
-    if (!$References.hostKey) { return }
-    if ($File.Name -eq 'request.json' -and $File.Directory.Name -eq 'Discover' -and
-        $text.Contains($References.hostId) -and ![IO.File]::Exists((Join-Path $File.Directory.Parent.FullName 'summary.json'))) {
-        $References.beeUsed = $true
-    }
-    if (!$text.Contains($References.hostKey, [StringComparison]::OrdinalIgnoreCase)) { return }
-    $normalized = $text.Replace('\\', '/').Replace('\', '/')
-    if ($normalized.Contains("$($References.hostKey)/Library/Bee", [StringComparison]::OrdinalIgnoreCase)) {
-        $References.beeUsed = $true
-    }
-    if ($File.Name -ieq 'summary.json') { $References.reports.Add($File.FullName) }
-}
-
-function Read-YLAdditionalReferences($References) {
-    $index = Get-YLTestPath (Join-Path $root 'workspace-index.json')
-    if ([IO.File]::Exists($index)) {
-        $history = Read-YLCheckJson $index
-        if ($history.workspaceRoot -ine $root -or $history.repository -ine $repo) { throw 'Historical index identity mismatch.' }
-        foreach ($record in @($history.entries) + @($history.additionalArtifacts)) {
-            foreach ($path in $record.path, $record.originalPath) {
-                # 已回收的历史宿主只有原路径，没有迁移目标。
-                if ([string]::IsNullOrEmpty($path) -and $record.status -ceq 'Removed' -and $record.originalPath) { continue }
-                if (![IO.Path]::IsPathFullyQualified($path)) { throw 'Unknown historical path.' }
-                $References.history.Add([IO.Path]::GetFullPath($path).TrimEnd('\'))
-            }
-        }
-    }
-    foreach ($file in ([IO.DirectoryInfo]::new($root)).EnumerateFiles()) {
-        if ($References.extensions.Contains($file.Extension)) { Read-YLCacheReferences $file $References }
-    }
-    $docs = Get-YLTestPath (Join-Path $repo 'LocalDocs')
-    if (![IO.Directory]::Exists($docs)) { return }
-    $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
-    $pending.Push([IO.DirectoryInfo]::new($docs))
-    while ($pending.Count) {
-        foreach ($entry in $pending.Pop().EnumerateFileSystemInfos()) {
-            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked local evidence.' }
-            if ($entry -is [IO.DirectoryInfo]) { $pending.Push($entry) }
-            elseif ($References.extensions.Contains($entry.Extension)) { Read-YLCacheReferences $entry $References }
-        }
-    }
+    return $area
 }
 
 function Get-YLOfflineCacheHashes($Owner, [string[]] $Files) {
@@ -230,6 +204,12 @@ function Open-YLCacheCandidate($Workspace, [string] $Path, [string] $Kind) {
     $row = [ordered]@{ kind = $Kind; path = $Path; bytes = $null; status = 'Protected'; reason = ''; fingerprint = $null }
     try {
         $ownerPath = if ($Kind -eq 'Bee') { [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($Path)) } else { $Path }
+        if ($Kind -eq 'Probe') {
+            $row.path = Join-Path $Path 'Library'
+            $null = Get-YLTestPath $row.path
+            if (![IO.Path]::Exists($row.path)) { return }
+            if ([IO.Path]::Exists((Join-Path $Path '.yl-workspace.json'))) { throw 'Nested workspace.' }
+        }
         $owner = Get-YLTestDirectory $Workspace $ownerPath
         if ([IO.Path]::Exists((Join-Path $ownerPath '.pinned'))) { throw 'Pinned output.' }
         if ($Kind -eq 'Offline' -and ($owner.kind -cne 'Cache' -or $owner.key -cnotmatch '^Offline-[a-f0-9]{32}$')) { throw 'Unknown offline cache.' }
@@ -244,16 +224,21 @@ function Test-YLCacheCandidate($Workspace, $Row, $References) {
     if ($Row.reason) { return }
     try {
         if (!$Apply) { $Row.lease = Lock-YLTestDirectory $Workspace $Row.owner.path }
-        foreach ($historical in $References.history) {
-            if ($historical -ieq $Row.owner.path -or $historical.StartsWith($Row.owner.path + '\', [StringComparison]::OrdinalIgnoreCase) -or
-                $Row.owner.path.StartsWith($historical + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Historical output.' }
-        }
-        if ($Row.kind -eq 'Offline') {
-            if ($References.offline.Contains($Row.owner.key)) { throw 'Referenced by a report or local record.' }
+        Assert-YLCacheHistory $Row.owner $References
+        if ($Row.kind -eq 'Probe') {
+            if ($References.probes.Contains($Row.owner.key)) { throw 'Probe Library referenced by evidence.' }
+            $tree = Get-YLProbeCache -Workspace $Workspace -Owner $Row.owner -Lease $Row.lease
+            if ($tree.path -ine $Row.path -or !$tree.fingerprint) { throw 'Unexpected probe cache identity.' }
+            $Row.bytes = $tree.bytes
+            $Row.fingerprint = $tree.fingerprint
         } else {
-            $Row.end = Assert-YLBeeReport $Workspace $Row.owner $BeeReport $References
+            if ($Row.kind -eq 'Offline') {
+                if ($References.offline.Contains($Row.owner.key)) { throw 'Referenced by a report or local record.' }
+            } else {
+                $Row.end = Assert-YLBeeReport $Workspace $Row.owner $BeeReport $References
+            }
+            $Row.fingerprint = Get-YLCacheFingerprint $Row
         }
-        $Row.fingerprint = Get-YLCacheFingerprint $Row
         $Row.status = 'Eligible'
     } catch { $Row.reason = $_.Exception.Message }
     finally {
@@ -262,6 +247,12 @@ function Test-YLCacheCandidate($Workspace, $Row, $References) {
 }
 
 function Remove-YLReviewedCache($Workspace, $Row) {
+    if ($Row.kind -eq 'Probe') {
+        $removed = Remove-YLProbeCache -Workspace $Workspace -Owner $Row.owner -Lease $Row.lease -Fingerprint $Row.fingerprint
+        $Row.bytes = $removed.bytes
+        $Row.status = 'Removed'
+        return
+    }
     $owner = Get-YLTestDirectory $Workspace $Row.owner.path
     if ($Row.kind -eq 'Bee') {
         Assert-YLUnityHostIdle $owner
@@ -284,26 +275,32 @@ function Remove-YLReviewedCache($Workspace, $Row) {
 }
 
 if ([bool]$Apply -ne [bool]$PlanId) { throw 'Use -Apply and the reviewed -PlanId together.' }
+if ($ProbeCache) {
+    if ($PSBoundParameters.ContainsKey('BeeReport')) { throw 'ProbeCache and BeeReport cannot be combined.' }
+    . (Join-Path $PSScriptRoot 'Common/ProbeCache.ps1')
+}
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root = (Get-YLTestWorkspacePaths $WorkspaceRoot $repo).root
 $workspace = Read-YLCheckJson (Join-Path $root '.yl-workspace.json')
 if ($workspace.root -ine $root -or $workspace.repository -ine $repo) { throw 'Workspace repository/identity mismatch.' }
 Assert-YLTestWorkspace $workspace
 
-$refs = @{
-    offline = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    history = [Collections.Generic.List[string]]::new()
-    extensions = [Collections.Generic.HashSet[string]]::new([string[]]@('.json','.jsonl','.md','.txt','.xml','.tsv','.sha256','.html'), [StringComparer]::OrdinalIgnoreCase)
-    hostKey = $null; beeUsed = $false; reports = [Collections.Generic.List[string]]::new()
-}
+$refs = New-YLCacheReferences -ProbeCache:$ProbeCache
 $areas = [ordered]@{}
 $rows = [Collections.Generic.List[object]]::new()
 try {
     $areas.Cache = Measure-YLTestArea $workspace 'Cache' $refs
     $areas.Hosts = Measure-YLTestArea $workspace 'Hosts' $refs
     # 实际回收时先取得输出租约，再盘点引用。预览仅在核实单个候选时短暂占用。
-    foreach ($path in ([IO.Directory]::EnumerateDirectories((Join-Path $root 'Cache'), 'Offline-*') | Sort-Object)) {
-        $rows.Add((Open-YLCacheCandidate $workspace $path Offline))
+    if ($ProbeCache) {
+        foreach ($path in ([IO.Directory]::EnumerateDirectories((Join-Path $root 'Hosts'), 'Probe-*') | Sort-Object)) {
+            $candidate = Open-YLCacheCandidate $workspace $path Probe
+            if ($candidate) { $rows.Add($candidate) }
+        }
+    } else {
+        foreach ($path in ([IO.Directory]::EnumerateDirectories((Join-Path $root 'Cache'), 'Offline-*') | Sort-Object)) {
+            $rows.Add((Open-YLCacheCandidate $workspace $path Offline))
+        }
     }
     if ($BeeReport) {
         $BeeReport = Get-YLTestPath $BeeReport
@@ -316,26 +313,51 @@ try {
         $refs.hostId = $hostRecord.id
         $rows.Add((Open-YLCacheCandidate $workspace (Get-YLHostManagedPath $hostRecord 'Library/Bee') Bee))
     }
-    Read-YLAdditionalReferences $refs
+    Read-YLAdditionalReferences $refs $workspace
     $areas.Results = Measure-YLTestArea $workspace 'Results' $refs
     foreach ($row in $rows) { Test-YLCacheCandidate $workspace $row $refs }
     $eligible = @($rows | Where-Object { $_.status -eq 'Eligible' })
     $identity = @($workspace.id, $root, $BeeReport) + @($eligible | ForEach-Object { $_.fingerprint })
+    if ($ProbeCache) { $identity += 'ProbeCache' }
     $plan = Get-YLMaintenanceHash $identity
     if ($Apply -and $plan -cne $PlanId) { throw 'Cache candidates changed. Preview again before applying.' }
     $bytes = 0L
+    $removedBytes = 0L
+    $removedCount = 0
+    $failure = $null
     foreach ($row in $eligible) {
         $bytes += $row.bytes
-        if ($Apply) { Remove-YLReviewedCache $workspace $row }
+        if (!$Apply) { continue }
+        if ($failure) {
+            $row.status = 'NotAttempted'
+            $row.reason = 'Stopped after a previous cleanup failure.'
+            continue
+        }
+        try {
+            Remove-YLReviewedCache $workspace $row
+            $removedBytes += $row.bytes
+            $removedCount++
+        } catch {
+            if (!$ProbeCache) { throw }
+            $failure = $_
+            $row.status = 'CleanupFailed'
+            $row.reason = $_.Exception.Message
+        }
     }
     $summary = [ordered]@{
         workspace = $root; areas = $areas; planId = $plan; apply = [bool]$Apply
-        eligibleBytes = $bytes; removedBytes = $(if ($Apply) { $bytes } else { 0L })
+        eligibleBytes = $bytes; removedBytes = $removedBytes
         candidates = @($rows | ForEach-Object {
             [ordered]@{ path = $_.path; kind = $_.kind; bytes = $_.bytes; status = $_.status; reason = $_.reason }
         })
     }
+    if ($ProbeCache) {
+        $summary.eligibleCount = $eligible.Count
+        $summary.removedCount = $removedCount
+        $summary.protectedCount = $rows.Count - $eligible.Count
+    }
     ConvertTo-Json -InputObject $summary -Depth 8
+    if ($failure) { throw $failure }
 } finally {
     foreach ($row in $rows) { if ($row['lease']) { $row.lease.Dispose() } }
 }
