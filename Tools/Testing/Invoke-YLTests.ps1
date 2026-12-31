@@ -73,8 +73,9 @@ function Invoke-TestingProcess([string] $Exe, [string[]] $Arguments, [switch] $C
     }
     foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
     # 合并发现与首模式时，首次导入和用例写入的资产都可能留下正在正常退出的导入进程。
-    $importsAssets = $null -ne $OnPoll -or $Module -cin @('Core', 'CoreUIPlayer') -or ($Suite -ceq 'Special' -and $Module -ceq 'ResourceUpdates')
-    $grace = if (($Action -ceq 'Probe' -or $importsAssets) -and '-batchmode' -cin $Arguments) { 45000 } else { 2000 }
+    $importsAssets = $null -ne $OnPoll -or $definition.name -cin @('Core', 'CoreUIPlayer', 'Probe') -or
+        ($Suite -ceq 'Special' -and $definition.name -ceq 'ResourceUpdates')
+    $grace = if ($importsAssets -and '-batchmode' -cin $Arguments) { 45000 } else { 2000 }
     $fact = Invoke-YLTestProcess -StartInfo $start -Log (Join-Path $run.path "process-$script:processStep.log") `
         -TimeoutMilliseconds ($TimeoutSeconds * 1000) -DescendantGraceMilliseconds $grace -CleanupOwnedUnityHub:$CleanupOwnedUnityHub -OnPoll $OnPoll
     $summary.processes += $fact
